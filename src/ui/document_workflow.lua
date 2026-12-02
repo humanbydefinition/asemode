@@ -67,8 +67,17 @@ function M.new(deps)
     return selection ~= nil and not selection.isEmpty
   end
 
+  ---Commit any uncommitted Aseprite floating pixel move (MovingPixelsState)
+  ---so sprite transactions can lock the document without clearing the selection mask.
+  local function commitFloatingSelection()
+    if app and app.command and app.command.Cancel then
+      pcall(app.command.Cancel, { type = "noop" })
+    end
+  end
+
   ---Copy selected textmode cells into the clipboard buffer.
   function self:copyCells()
+    commitFloatingSelection()
     local sprite, layer = self.drawing:target()
     self.drawing:ensureActive()
     self.drawing:flush()
@@ -82,6 +91,7 @@ function M.new(deps)
 
   ---Paste cells from clipboard into the active document selection.
   function self:pasteCells()
+    commitFloatingSelection()
     local sprite, layer = self.drawing:target()
     self.drawing:ensureActive()
     self.drawing:flush()
@@ -662,6 +672,7 @@ function M.new(deps)
           if spec.replaceGlyph then
             U.check(spec.glyphValid, "Select a primary stamp")
           end
+          commitFloatingSelection()
           Edit.recolor(
             sprite,
             layer,
