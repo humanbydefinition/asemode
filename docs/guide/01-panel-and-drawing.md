@@ -18,10 +18,14 @@ Toggle the panel at any time via **Sprite > Asemode > Open/Close Asemode Panel**
   <img alt="The Asemode main dockable panel showing active primary and secondary stamps, stamp transform icons, and the glyph grid." src="../images/screenshots/dark/asemode.png" width="560">
 </picture>
 
-1. **Stamp Preview & Orientation:** Displays active **Primary** (left-click) and **Secondary** (right-click) stamps along with flip/rotation indicators.
-2. **Ink & Cell Colors:** Use Aseprite's native color picker. The glyph uses **Foreground Color** (ink) and the cell uses **Background Color** (cell).
-3. **Stamp Transform Controls:** Quick-action buttons to swap colors, flip stamps horizontally/vertically, and rotate 90° clockwise or counter-clockwise.
-4. **Interactive Glyph Browser:** Searchable character grid with Unicode block filtering.
+1. **Document Header & Filters:** Displays the active layer name, font profile, and cell dimensions (or contextual status warnings), followed by stacked character-name search and Unicode block filter controls.
+2. **Interactive Glyph Viewport & Embedded Footer:** Maximized scrollable glyph grid paired with an embedded bottom status bar showing live **Primary** (left-click) and **Secondary** (right-click) stamp swatches, the active or hovered character name with orientation badge, and a clickable tile-size pill (`12px` / `20px` / `28px` / `36px`).
+3. **Right Vertical Tool Rail:** Compact `18×18` segmented Aseprite toolbuttons organized into four groups:
+   - **Stamp Click Target Toggle:** Switches left-click stamp transforms between **Primary** and **Both** stamps (right-clicking any transform icon always targets the Secondary stamp).
+   - **Stamp Transforms:** Swap ink/cell colors, flip horizontal/vertical, rotate 90° CCW/CW, and reset orientation.
+   - **Selection Actions:** Replace in selection, copy selected cells, and paste cells.
+   - **Settings Anchor:** Opens **Asemode Settings** from the bottom-right corner.
+4. **Ink & Cell Colors:** Use Aseprite's native color picker. The glyph uses **Foreground Color** (ink) and the cell uses **Background Color** (cell).
 
 ---
 

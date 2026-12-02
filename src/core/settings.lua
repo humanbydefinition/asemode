@@ -2,7 +2,6 @@ local U = require("src.core.util")
 local M = {
   GRID_CELL_SIZES = { 12, 20, 28, 36 },
   GRID_CELL_DEFAULT = 20,
-  STAMP_CLICK_TARGETS = { "primary", "both" },
   STAMP_CLICK_DEFAULT = "primary",
 }
 
@@ -170,12 +169,10 @@ function M.update(preferences, library, field, value)
   return ok, message
 end
 
----Restore new-sprite defaults and the glyph grid size.
+---Restore new-sprite defaults.
 ---@param preferences table Plugin preferences to update.
 function M.reset(preferences)
   preferences.newSpriteDefaults = M.defaults()
-  preferences.glyphGridSize = M.GRID_CELL_DEFAULT
-  preferences.stampClickTarget = M.STAMP_CLICK_DEFAULT
 end
 
 ---Validate and save all new-sprite defaults.

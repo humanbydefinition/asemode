@@ -5,19 +5,60 @@ local UnicodeNames = require("src.unicode.names")
 local Settings = require("src.core.settings")
 local Transforms = require("src.document.transforms")
 local Theme = require("src.ui.theme")
+local ToolRail = require("src.ui.tool_rail")
 local M = {}
 local GRID_CELL_SIZES, GRID_CELL_DEFAULT = Settings.GRID_CELL_SIZES, Settings.GRID_CELL_DEFAULT
 local GRID_PADDING, SCROLL_WIDTH, SCROLL_GAP, SCROLL_GUTTER = 4, 8, 3, 3
 local SCROLL_TRACK_WIDTH = 9
+local FOOTER_HEIGHT = 18
+local SWATCH_SIZE = 10
 local GRID_MIN_COLUMNS = 6
-local GRID_DEFAULT_COLUMNS, GRID_DEFAULT_ROWS = 8, 6
+local GRID_DEFAULT_COLUMNS, GRID_DEFAULT_ROWS = 8, 9
+local GRID_BOTTOM_MARGIN = 2
 local GRID_MIN_WIDTH = GRID_MIN_COLUMNS * GRID_CELL_DEFAULT
   + 2 * GRID_PADDING
   + SCROLL_TRACK_WIDTH
   + SCROLL_GAP
   + SCROLL_GUTTER
 local GRID_MIN_ROWS = 4
-local GRID_MIN_HEIGHT = GRID_MIN_ROWS * GRID_CELL_DEFAULT + 2 * GRID_PADDING
+local GRID_MIN_HEIGHT = math.max(
+  ToolRail.MIN_HEIGHT,
+  GRID_MIN_ROWS * GRID_CELL_DEFAULT + GRID_PADDING + GRID_BOTTOM_MARGIN + FOOTER_HEIGHT
+)
+local GRID_DEFAULT_HEIGHT = math.max(
+  GRID_MIN_HEIGHT,
+  GRID_DEFAULT_ROWS * GRID_CELL_DEFAULT + GRID_PADDING + GRID_BOTTOM_MARGIN + FOOTER_HEIGHT
+)
+
+---Format native tile transform flags into a concise orientation badge.
+---@param flags? integer Native tile transform flags.
+---@return string badge Compact orientation string, or empty string when upright.
+local function orientationBadge(flags)
+  if not flags or flags == 0 then
+    return ""
+  end
+  local pc = app and app.pixelColor
+  if not pc then
+    return ""
+  end
+  local X, Y, D = pc.TILE_XFLIP, pc.TILE_YFLIP, pc.TILE_DFLIP
+  if flags == X then
+    return "H"
+  elseif flags == Y then
+    return "V"
+  elseif flags == (X | Y) then
+    return "180°"
+  elseif flags == (D | X) then
+    return "90°"
+  elseif flags == (D | Y) then
+    return "270°"
+  elseif flags == D then
+    return "90°H"
+  elseif flags == (D | X | Y) then
+    return "270°H"
+  end
+  return ""
+end
 
 ---Find the nearest valid grid cell size from supported presets.
 ---@param value any Target numeric size.
@@ -34,6 +75,24 @@ local function validGridCellSize(value)
     end
   end
   return nearest
+end
+
+---Step to the next or previous supported grid cell size preset.
+---@param current integer Current grid cell size.
+---@param delta integer Step direction (+1 for larger, -1 for smaller).
+---@return integer nextSize Next grid cell size preset.
+function M.nextGridCellSize(current, delta)
+  local count = #GRID_CELL_SIZES
+  local index = 1
+  for i, size in ipairs(GRID_CELL_SIZES) do
+    if size == current then
+      index = i
+      break
+    end
+  end
+  local step = delta < 0 and -1 or 1
+  local target = ((index - 1 + step) % count) + 1
+  return GRID_CELL_SIZES[target]
 end
 
 ---Organize font glyphs into Unicode block groups ordered by first codepoint.
@@ -66,6 +125,19 @@ local function unicodeGroups(index)
   return groups
 end
 
+---Check whether coordinates fall inside a rectangle.
+---@param rect table? Rectangle with x, y, width, height.
+---@param x number Horizontal coordinate.
+---@param y number Vertical coordinate.
+---@return boolean hit True when point lies within rect.
+local function pointInRect(rect, x, y)
+  return rect ~= nil
+    and x >= rect.x
+    and x < rect.x + rect.width
+    and y >= rect.y
+    and y < rect.y + rect.height
+end
+
 ---Create a glyph browser using the supplied selection and repaint callbacks.
 ---@param options table Grid size and host callbacks.
 ---@return table browser Glyph browser.
@@ -75,10 +147,13 @@ function M.new(options)
     groupList = {},
     filtered = {},
     previews = {},
+    swatchCache = {},
     currentScrollRow = 0,
     gridLayoutCellSize = validGridCellSize(options.gridCellSize),
     query = "",
     groupName = "All characters",
+    sizePillRect = nil,
+    sizePillHot = false,
   }
 
   ---Bind an active font profile index and rebuild character groups.
@@ -88,6 +163,7 @@ function M.new(options)
       return
     end
     self.index, self.groupList, self.filtered, self.previews = index, {}, {}, {}
+    self.swatchCache = {}
     self.filterValid = false
     self.previewKey = nil
     if index then
@@ -165,16 +241,45 @@ function M.new(options)
       and y < grid.trackY + grid.trackHeight
   end
 
-  ---Handle mouse down event for glyph selection or scrollbar interaction.
+  ---Clear hover state when the pointer moves outside the glyph viewport.
+  ---@return boolean changed True when any hover state changed.
+  function self:clearHover()
+    local changed = self.hoverGlyph ~= nil or self.scrollbarHot or self.sizePillHot
+    self.hoverGlyph = nil
+    self.scrollbarHot = false
+    self.sizePillHot = false
+    if changed and options.changed then
+      options.changed()
+    end
+    return changed
+  end
+
+  ---Handle mouse down event for glyph selection, footer tile-size pill, or scrollbar interaction.
   ---@param ev table Mouse event.
   function self:handleMouseDown(ev)
+    if pointInRect(self.sizePillRect, ev.x, ev.y) then
+      local leftBtn = MouseButton and MouseButton.LEFT or 1
+      local rightBtn = MouseButton and MouseButton.RIGHT or 2
+      if ev.button == leftBtn or ev.button == rightBtn then
+        local delta = ev.button == rightBtn and -1 or 1
+        local nextSize = M.nextGridCellSize(self.gridLayoutCellSize, delta)
+        if options.onGridSizeChange then
+          options.onGridSizeChange(nextSize)
+        else
+          self:setGridCellSize(nextSize)
+          options.changed()
+        end
+      end
+      return
+    end
     local grid = self.gridLayout
     if not grid then
       return
     end
     if trackAt(grid, ev.x, ev.y) then
       local thumbY, thumbHeight = self:scrollMetrics()
-      if self:maxScrollRow() == 0 or ev.button ~= MouseButton.LEFT then
+      local leftBtn = MouseButton and MouseButton.LEFT or 1
+      if self:maxScrollRow() == 0 or ev.button ~= leftBtn then
         return
       end
       if ev.y >= thumbY and ev.y < thumbY + thumbHeight then
@@ -190,16 +295,28 @@ function M.new(options)
     end
   end
 
+  ---Handle mouse movement across the glyph viewport, scrollbar, and footer controls.
+  ---@param ev table Mouse event.
   function self:handleMouseMove(ev)
     local grid = self.gridLayout
     if not grid then
       return
     end
-    local key = self:glyphAt(ev.x, ev.y)
+    local pillHot = pointInRect(self.sizePillRect, ev.x, ev.y)
+    if self.sizePillHot ~= pillHot then
+      self.sizePillHot = pillHot
+      if pillHot and options.tooltip then
+        options.tooltip(
+          string.format("Glyph tile size: %dpx (click to cycle)", self.gridLayoutCellSize)
+        )
+      end
+      options.changed()
+    end
+    local key = pillHot and nil or self:glyphAt(ev.x, ev.y)
     if key ~= self.hoverGlyph then
       self.hoverGlyph = key
       local source = self.index and self.index.glyphs[key]
-      if source and source.meta.renderFallback then
+      if source and source.meta.renderFallback and options.tooltip then
         local cp = utf8.codepoint(key)
         options.tooltip(
           string.format(
@@ -209,6 +326,7 @@ function M.new(options)
           )
         )
       end
+      options.changed()
     end
     local hot = trackAt(grid, ev.x, ev.y)
     if self.scrollbarHot ~= hot then
@@ -222,8 +340,10 @@ function M.new(options)
 
   ---Handle mouse release to terminate scrollbar thumb drag.
   function self:handleMouseUp()
-    self.scrollbarDrag = nil
-    options.changed()
+    if self.scrollbarDrag ~= nil then
+      self.scrollbarDrag = nil
+      options.changed()
+    end
   end
 
   ---Scroll the grid vertically on mouse wheel motion.
@@ -234,28 +354,38 @@ function M.new(options)
     end
   end
 
-  ---Compute grid column, row, and scrollbar layout for given canvas dimensions.
-  ---@param width number Canvas pixel width.
-  ---@param height number Canvas pixel height.
-  function self:layoutGrid(width, height)
+  ---Compute grid column, row, scrollbar, and footer layout for given viewport dimensions.
+  ---@param width number Viewport pixel width.
+  ---@param height number Viewport pixel height.
+  ---@param originX? number Optional viewport left offset; defaults to 0.
+  ---@param originY? number Optional viewport top offset; defaults to 0.
+  function self:layoutGrid(width, height, originX, originY)
+    originX = originX or 0
+    originY = originY or 0
     local old = self.gridLayout
     local cell = self.gridLayoutCellSize
     local available =
       math.max(cell, width - 2 * GRID_PADDING - SCROLL_TRACK_WIDTH - SCROLL_GAP - SCROLL_GUTTER)
     local columns = math.max(1, available // cell)
-    local rows = math.max(1, (height - 2 * GRID_PADDING) // cell)
+    local footerHeight = math.min(FOOTER_HEIGHT, math.max(0, height - cell - GRID_PADDING - 4))
+    local gridAreaHeight = math.max(cell + GRID_PADDING, height - footerHeight)
+    local rows = math.max(1, (gridAreaHeight - GRID_PADDING - GRID_BOTTOM_MARGIN) // cell)
     self.gridLayout = {
       columns = columns,
       rows = rows,
       canvasWidth = width,
       canvasHeight = height,
-      x = GRID_PADDING + (available - columns * cell) // 2,
-      y = GRID_PADDING,
+      viewportX = originX,
+      viewportY = originY,
+      x = originX + GRID_PADDING + (available - columns * cell) // 2,
+      y = originY + GRID_PADDING,
       width = columns * cell,
       height = rows * cell,
-      trackX = width - GRID_PADDING - SCROLL_GUTTER - SCROLL_TRACK_WIDTH,
-      trackY = GRID_PADDING,
-      trackHeight = math.max(1, height - 2 * GRID_PADDING),
+      trackX = originX + width - GRID_PADDING - SCROLL_GUTTER - SCROLL_TRACK_WIDTH,
+      trackY = originY + GRID_PADDING,
+      trackHeight = math.max(1, gridAreaHeight - GRID_PADDING - GRID_BOTTOM_MARGIN),
+      footerY = originY + gridAreaHeight,
+      footerHeight = footerHeight,
     }
     if old and old.columns ~= columns then
       -- Keep the same part of the font in view when columns wrap.
@@ -323,75 +453,240 @@ function M.new(options)
     self:setScrollRow(position / travel * maxRow + 0.5)
   end
 
-  ---Paint the visible grid of glyph cells, active selections, and scrollbar.
+  ---Render and cache a colorized, transformed glyph preview image for a swatch.
+  ---@param slot string Cache slot identifier ("primary" or "secondary").
+  ---@param glyphKey string? Glyph key.
+  ---@param fg string Foreground RGBA hex string.
+  ---@param bg string Background RGBA hex string.
+  ---@param flags integer Native tile transform flags.
+  ---@return Image? image Rendered preview image or nil.
+  local function swatchImage(slot, glyphKey, fg, bg, flags)
+    if not (self.index and glyphKey and glyphKey ~= "") then
+      return nil
+    end
+    local source = self.index.glyphs[glyphKey]
+    if not source then
+      return nil
+    end
+    local cacheKey = table.concat({ glyphKey, fg or "", bg or "", tostring(flags or 0) }, "\0")
+    local cached = self.swatchCache[slot]
+    if cached and cached.key == cacheKey then
+      return cached.image
+    end
+    local mask = source.tile.image
+    local transformed = (flags and flags ~= 0) and Transforms.renderMask(mask, flags) or mask
+    local image = Profile.colorize(transformed, fg, bg)
+    self.swatchCache[slot] = { key = cacheKey, image = image }
+    return image
+  end
+
+  ---Paint one framed live stamp swatch inside the embedded footer.
+  ---@param gc GraphicsContext Canvas graphics context.
+  ---@param x integer Swatch left edge.
+  ---@param y integer Swatch top edge.
+  ---@param image Image? Rendered glyph image.
+  ---@param borderColor Color|table Frame outline color.
+  ---@param emptyColor Color|table Fill color when no image is available.
+  local function paintSwatch(gc, x, y, image, borderColor, emptyColor)
+    gc.color = borderColor
+    gc:fillRect(Rectangle(x, y, SWATCH_SIZE, SWATCH_SIZE))
+    local inner = SWATCH_SIZE - 2
+    gc.color = emptyColor
+    gc:fillRect(Rectangle(x + 1, y + 1, inner, inner))
+    if image then
+      local scale = math.min(inner / image.width, inner / image.height)
+      local w = math.max(1, math.floor(image.width * scale))
+      local h = math.max(1, math.floor(image.height * scale))
+      gc:drawImage(
+        image,
+        Rectangle(0, 0, image.width, image.height),
+        Rectangle(x + 1 + (inner - w) // 2, y + 1 + (inner - h) // 2, w, h)
+      )
+    end
+  end
+
+  ---Paint the embedded bottom status bar inside the sunken glyph frame.
+  ---@param gc GraphicsContext Canvas graphics context.
+  ---@param bounds table Viewport bounds `{ x, y, width, height }`.
+  ---@param drawing table Drawing session snapshot.
+  local function paintFooter(gc, bounds, drawing)
+    local grid = self.gridLayout
+    local footerHeight = grid and grid.footerHeight or 0
+    if footerHeight < 12 then
+      self.sizePillRect = nil
+      return
+    end
+    local colors = gc.theme.color
+    local innerX = bounds.x + 3
+    local innerW = math.max(0, bounds.width - 6)
+    local fy = grid.footerY
+    local fh = math.max(0, bounds.y + bounds.height - fy - 3)
+    if innerW <= 0 or fh <= 0 then
+      self.sizePillRect = nil
+      return
+    end
+
+    -- Top hairline divider + native window_face fill for guaranteed text contrast in dark & light themes.
+    gc.color = Theme.disabledIconColor(colors)
+    gc:fillRect(Rectangle(innerX, fy, innerW, 1))
+    gc.color = colors.window_face
+    gc:fillRect(Rectangle(innerX, fy + 1, innerW, math.max(0, fh - 1)))
+
+    -- Right-anchored clickable tile-size pill (e.g. "20px").
+    local pillLabel = tostring(self.gridLayoutCellSize) .. "px"
+    local measuredPill = gc:measureText(pillLabel)
+    local pillW = measuredPill.width + 8
+    local pillH = math.min(12, math.max(10, fh - 2))
+    local pillX = innerX + innerW - pillW - 2
+    local pillY = fy + 1 + math.max(0, (fh - 1 - pillH) // 2)
+    self.sizePillRect = { x = pillX, y = pillY, width = pillW, height = pillH }
+
+    gc.color = self.sizePillHot and colors.selected or Theme.disabledIconColor(colors)
+    gc:fillRect(Rectangle(pillX, pillY, pillW, pillH))
+    gc.color = colors.window_face
+    gc:fillRect(Rectangle(pillX + 1, pillY + 1, math.max(0, pillW - 2), math.max(0, pillH - 2)))
+    gc.color = self.sizePillHot and (colors.button_hot_text or colors.text) or colors.text
+    local pillTextY = pillY + math.max(0, (pillH - (measuredPill.height or 8)) // 2)
+    Theme.drawCenteredText(gc, self.sizePillRect, pillLabel, pillTextY)
+
+    -- Left-anchored live Primary & Secondary stamp swatches when profile is available.
+    local contentX = innerX + 3
+    local showSwatches = self.index ~= nil
+      and not drawing.missingPrimary
+      and not drawing.invalidSaved
+    if showSwatches then
+      local swatchY = fy + 1 + math.max(0, (fh - 1 - SWATCH_SIZE) // 2)
+      local primaryImg = not drawing.primaryEmpty
+          and swatchImage("primary", drawing.glyph, drawing.fg, drawing.bg, drawing.flags)
+        or nil
+      local secondaryImg = swatchImage(
+        "secondary",
+        drawing.bgGlyph,
+        drawing.secondaryFg or drawing.fg,
+        drawing.secondaryBg or drawing.bg,
+        drawing.bgFlags or 0
+      )
+      paintSwatch(gc, contentX, swatchY, primaryImg, colors.selected, colors.editor_face)
+      paintSwatch(
+        gc,
+        contentX + SWATCH_SIZE + 2,
+        swatchY,
+        secondaryImg,
+        Theme.disabledIconColor(colors),
+        colors.editor_face
+      )
+      contentX = contentX + SWATCH_SIZE * 2 + 6
+    end
+
+    -- Middle status text: warning, hovered glyph name, or active primary glyph name + orientation badge.
+    local label
+    if drawing.missingPrimary then
+      label = "Select a primary stamp"
+    elseif drawing.missingSecondary then
+      label = "Right-click a glyph for secondary"
+    elseif drawing.invalidSaved then
+      label = "Select a glyph to restore stamps"
+    elseif self.hoverGlyph then
+      local cp = utf8.codepoint(self.hoverGlyph)
+      label = UnicodeNames.name(cp) or "UNKNOWN CHARACTER"
+    else
+      local name = self:glyphInfo(drawing)
+      local badge = orientationBadge(drawing.flags)
+      label = badge ~= "" and (name .. " · " .. badge) or name
+    end
+
+    local maxLabelW = pillX - contentX - 4
+    if maxLabelW > 0 then
+      local fitted = Theme.fitText(gc, label, maxLabelW)
+      if fitted ~= "" then
+        local textSize = gc:measureText(fitted)
+        local textY = fy + 1 + math.max(0, (fh - 1 - (textSize.height or 8)) // 2)
+        gc.color = (drawing.missingPrimary or drawing.missingSecondary or drawing.invalidSaved)
+            and colors.selected
+          or colors.text
+        gc:fillText(fitted, contentX, textY)
+      end
+    end
+  end
+
+  ---Paint the visible grid of glyph cells, active selections, scrollbar, and embedded footer.
   ---@param ev table Canvas paint event with graphics context.
   ---@param drawing table Drawing session snapshot containing selected glyphs and colors.
-  function self:paint(ev, drawing)
+  ---@param bounds? table Optional sub-rectangle `{ x, y, width, height }` within the canvas.
+  function self:paint(ev, drawing, bounds)
     local key = drawing.fg .. "\0" .. drawing.bg .. "\0" .. drawing.flags
     if key ~= self.previewKey then
       self.previews = {}
       self.previewKey = key
     end
     local gc = ev.context
-    self:layoutGrid(gc.width, gc.height)
+    local rect = bounds or { x = 0, y = 0, width = gc.width, height = gc.height }
+    self:layoutGrid(rect.width, rect.height, rect.x, rect.y)
     local grid = self.gridLayout
-    Theme.previewSurface(gc, nil, GRID_PADDING)
-    if not self.index then
-      return
-    end
-    local cell = self.gridLayoutCellSize
-    local visible = {}
-    for n = 0, grid.columns * grid.rows - 1 do
-      local key = self.filtered[self.currentScrollRow * grid.columns + n + 1]
-      if not key then
-        break
-      end
-      local x, y = grid.x + n % grid.columns * cell + 1, grid.y + n // grid.columns * cell + 1
-      local source = self.index.glyphs[key]
-      if source then
-        visible[key] = true
-        local image = self.previews[key]
-        if not image then
-          local mask = source.tile.image
-          local transformed = drawing.flags ~= 0 and Transforms.renderMask(mask, drawing.flags)
-            or mask
-          image = Profile.colorize(transformed, drawing.fg, drawing.bg)
-          self.previews[key] = image
+    Theme.previewSurface(gc, rect, GRID_PADDING)
+    if self.index then
+      local cell = self.gridLayoutCellSize
+      local visible = {}
+      for n = 0, grid.columns * grid.rows - 1 do
+        local glyphKey = self.filtered[self.currentScrollRow * grid.columns + n + 1]
+        if not glyphKey then
+          break
         end
-        local previewSize = math.max(1, cell - 4)
-        local scale = math.min(previewSize / image.width, previewSize / image.height)
-        local w, h =
-          math.max(1, math.floor(image.width * scale)),
-          math.max(1, math.floor(image.height * scale))
-        gc:drawImage(
-          image,
-          Rectangle(0, 0, image.width, image.height),
-          Rectangle(x + (cell - 2 - w) // 2, y + (cell - 2 - h) // 2, w, h)
+        local x, y = grid.x + n % grid.columns * cell + 1, grid.y + n // grid.columns * cell + 1
+        local source = self.index.glyphs[glyphKey]
+        if source then
+          visible[glyphKey] = true
+          local image = self.previews[glyphKey]
+          if not image then
+            local mask = source.tile.image
+            local transformed = drawing.flags ~= 0 and Transforms.renderMask(mask, drawing.flags)
+              or mask
+            image = Profile.colorize(transformed, drawing.fg, drawing.bg)
+            self.previews[glyphKey] = image
+          end
+          local previewSize = math.max(1, cell - 4)
+          local scale = math.min(previewSize / image.width, previewSize / image.height)
+          local w, h =
+            math.max(1, math.floor(image.width * scale)),
+            math.max(1, math.floor(image.height * scale))
+          gc:drawImage(
+            image,
+            Rectangle(0, 0, image.width, image.height),
+            Rectangle(x + (cell - 2 - w) // 2, y + (cell - 2 - h) // 2, w, h)
+          )
+          Theme.glyphSelection(
+            gc,
+            x,
+            y,
+            cell,
+            glyphKey == drawing.glyph,
+            glyphKey == drawing.bgGlyph
+          )
+        end
+      end
+      for glyphKey in pairs(self.previews) do
+        if not visible[glyphKey] then
+          self.previews[glyphKey] = nil
+        end
+      end
+      if self:maxScrollRow() > 0 then
+        local thumbY, thumbHeight = self:scrollMetrics()
+        local suffix = (self.scrollbarHot or self.scrollbarDrag ~= nil) and "_hot" or ""
+        gc.color = gc.theme.color.editor_face
+        gc:fillRect(
+          Rectangle(grid.trackX + SCROLL_TRACK_WIDTH, grid.trackY, SCROLL_GUTTER, grid.trackHeight)
         )
-        Theme.glyphSelection(gc, x, y, cell, key == drawing.glyph, key == drawing.bgGlyph)
+        gc:drawThemeRect(
+          "mini_scrollbar_bg" .. suffix,
+          Rectangle(grid.trackX, grid.trackY, SCROLL_TRACK_WIDTH, grid.trackHeight)
+        )
+        gc:drawThemeRect(
+          "mini_scrollbar_thumb" .. suffix,
+          Rectangle(grid.trackX, thumbY, SCROLL_WIDTH, thumbHeight)
+        )
       end
     end
-    for key in pairs(self.previews) do
-      if not visible[key] then
-        self.previews[key] = nil
-      end
-    end
-    if self:maxScrollRow() > 0 then
-      local thumbY, thumbHeight = self:scrollMetrics()
-      local suffix = (self.scrollbarHot or self.scrollbarDrag ~= nil) and "_hot" or ""
-      gc.color = gc.theme.color.editor_face
-      gc:fillRect(
-        Rectangle(grid.trackX + SCROLL_TRACK_WIDTH, grid.trackY, SCROLL_GUTTER, grid.trackHeight)
-      )
-      gc:drawThemeRect(
-        "mini_scrollbar_bg" .. suffix,
-        Rectangle(grid.trackX, grid.trackY, SCROLL_TRACK_WIDTH, grid.trackHeight)
-      )
-      gc:drawThemeRect(
-        "mini_scrollbar_thumb" .. suffix,
-        Rectangle(grid.trackX, thumbY, SCROLL_WIDTH, thumbHeight)
-      )
-    end
+    paintFooter(gc, rect, drawing)
   end
 
   ---Format character name and pagination range for the info strip.
@@ -463,13 +758,13 @@ function M.new(options)
     return self.gridLayoutCellSize
   end
 
-  ---Return the minimum allowable width for the glyph canvas.
+  ---Return the minimum allowable width for the glyph viewport.
   ---@return integer width Minimum width in pixels.
   function self:minimumWidth()
     return GRID_MIN_WIDTH
   end
 
-  ---Return default canvas width matching standard column presets.
+  ---Return default viewport width matching standard column presets.
   ---@return integer width Default width in pixels.
   function self:defaultWidth()
     return GRID_DEFAULT_COLUMNS * GRID_CELL_DEFAULT
@@ -480,15 +775,27 @@ function M.new(options)
       + 3
   end
 
-  ---Return minimum allowable height for the canvas.
+  ---Return minimum allowable height for the glyph viewport including embedded footer.
   ---@return integer height Minimum height in pixels.
   function self:minimumHeight()
     return GRID_MIN_HEIGHT
   end
 
+  ---Return default viewport height fitting GRID_DEFAULT_ROWS rows with no bottom gap.
+  ---@return integer height Default height in pixels.
+  function self:defaultHeight()
+    return GRID_DEFAULT_HEIGHT
+  end
+
+  ---Return default target row count for fresh panels.
+  ---@return integer rows Default grid row count.
+  function self:defaultRows()
+    return GRID_DEFAULT_ROWS
+  end
+
   ---Forward layout computation for given dimensions.
-  ---@param width number Canvas width.
-  ---@param height number Canvas height.
+  ---@param width number Viewport width.
+  ---@param height number Viewport height.
   function self:layout(width, height)
     self:layoutGrid(width, height)
   end
@@ -548,10 +855,11 @@ function M.new(options)
     return self:navigateGlyphs(ev)
   end
 
-  ---Clear active profile, cached previews, and scrollbar state.
+  ---Clear active profile, cached previews, and transient pointer state.
   function self:clear()
     self:setProfile(nil)
     self.scrollbarDrag, self.scrollbarHot = nil, false
+    self.hoverGlyph, self.sizePillHot, self.sizePillRect = nil, false, nil
   end
 
   return self
