@@ -3,7 +3,6 @@ local Model = require("src.document.model")
 local Profile = require("src.document.profile")
 local Library = require("src.fonts.library")
 local About = require("src.ui.about")
-local Stamps = require("src.actions.stamps")
 local PortableUI = require("src.ui.portable")
 local FontWorkflow = require("src.ui.font_workflow")
 local DocumentWorkflow = require("src.ui.document_workflow")
@@ -12,6 +11,7 @@ local TaskRunner = require("src.ui.task_runner")
 local Drawing = require("src.session.drawing")
 local Projects = require("src.session.projects")
 local GlyphBrowser = require("src.ui.glyph_browser")
+local ToolRail = require("src.ui.tool_rail")
 local Settings = require("src.core.settings")
 local Theme = require("src.ui.theme")
 local SettingsDialog = require("src.ui.settings_dialog")
@@ -21,37 +21,20 @@ local DialogRegistry = require("src.ui.dialog_registry")
 local M = {}
 
 local GRID_CELL_DEFAULT = Settings.GRID_CELL_DEFAULT
-local GRID_DEFAULT_ROWS = 6
-local ACTION_ICON_SIZE = 16
-local ACTION_ROW_HEIGHT = 24
+local DOCUMENT_HEADER_HEIGHT = 14
 
----Truncate text with an ellipsis to fit within a given horizontal pixel budget.
----@param gc GraphicsContext Canvas graphics context for text measurement.
----@param text string Original text string.
----@param maxWidth number Maximum width in pixels.
----@return string fitted Fitted text with ellipsis or empty string.
-local function fitText(gc, text, maxWidth)
-  if gc:measureText(text).width <= maxWidth then
-    return text
-  end
-  local suffix = "..."
-  if gc:measureText(suffix).width > maxWidth then
-    return ""
-  end
-  local length = utf8.len(text) or #text
-  local low, high = 0, length
-  while low < high do
-    local middle = (low + high + 1) // 2
-    local nextByte = utf8.offset(text, middle + 1)
-    local prefix = nextByte and text:sub(1, nextByte - 1) or text
-    if gc:measureText(prefix .. suffix).width <= maxWidth then
-      low = middle
-    else
-      high = middle - 1
-    end
-  end
-  local nextByte = utf8.offset(text, low + 1)
-  return (nextByte and text:sub(1, nextByte - 1) or text) .. suffix
+---Split the unified workspace canvas into left glyph viewport and right tool rail rectangles.
+---@param width number Total workspace canvas width.
+---@param height number Total workspace canvas height.
+---@return table viewport Left sunken glyph viewport rectangle.
+---@return table rail Right vertical tool rail rectangle.
+local function workspaceRects(width, height)
+  local railW = ToolRail.WIDTH
+  local gap = ToolRail.GAP
+  local viewportWidth = math.max(1, width - railW - gap)
+  local viewport = { x = 0, y = 0, width = viewportWidth, height = height }
+  local rail = { x = viewportWidth + gap, y = 0, width = railW, height = height }
+  return viewport, rail
 end
 
 ---Create the Asemode UI controller and its drawing, font, and task services.
@@ -130,8 +113,74 @@ function M.new(plugin, options)
     select = function(key, button)
       self.drawing:selectGlyph(button, key)
     end,
+    onGridSizeChange = function(size)
+      self:setGlyphGridSize(size)
+    end,
     tooltip = function(message)
       app.tip(message)
+    end,
+  })
+
+  self.rail = ToolRail.new({
+    stampClickTarget = function()
+      return self:getStampClickTarget()
+    end,
+    toggleTarget = function()
+      local nextTarget = self:getStampClickTarget() == "both" and "primary" or "both"
+      self:setStampClickTarget(nextTarget)
+    end,
+    canRunStampAction = function(id, target)
+      return self.drawing:canRunAction(id, target)
+    end,
+    hasOrientationFlags = function(target)
+      local snapshot = self.drawing:snapshot()
+      local rightBtn = MouseButton and MouseButton.RIGHT or 2
+      if target == "secondary" or target == rightBtn then
+        return (snapshot.bgFlags or 0) ~= 0
+      end
+      if target == "both" then
+        return (snapshot.flags or 0) ~= 0 or (snapshot.bgFlags or 0) ~= 0
+      end
+      return (snapshot.flags or 0) ~= 0
+    end,
+    runStampAction = function(id, target)
+      self:guard(function()
+        self.drawing:runAction(id, target)
+      end)()
+    end,
+    canRunSelectionAction = function(id)
+      if id == "replaceSelection" then
+        return self.replaceSelectionEnabled == true
+      elseif id == "copySelection" then
+        return self.copySelectionEnabled == true
+      elseif id == "pasteSelection" then
+        return self.pasteSelectionEnabled == true
+      end
+      return false
+    end,
+    runSelectionAction = function(id)
+      self:guard(function()
+        if id == "replaceSelection" then
+          self.document:replaceSelection()
+        elseif id == "copySelection" then
+          self.document:copyCells()
+        elseif id == "pasteSelection" then
+          self.document:pasteCells()
+        end
+      end)()
+    end,
+    openSettings = function()
+      self:guard(function()
+        self:settings()
+      end)()
+    end,
+    tooltip = function(message)
+      app.tip(message)
+    end,
+    repaint = function()
+      if self.panel then
+        self.panel:repaint()
+      end
     end,
   })
 
@@ -141,6 +190,14 @@ function M.new(plugin, options)
   function self:setGlyphGridSize(value)
     local size = self.browser:setGridCellSize(tonumber(value))
     self.plugin.preferences.glyphGridSize = size
+    local settingsDialog = self.singletons and self.singletons.settings
+    if settingsDialog and self.openDialogs[settingsDialog] and settingsDialog.modify then
+      pcall(
+        settingsDialog.modify,
+        settingsDialog,
+        { id = "glyphGridSize", option = tostring(size) }
+      )
+    end
     self.dirty = true
     if self.panel then
       self.panel:repaint()
@@ -164,6 +221,11 @@ function M.new(plugin, options)
   function self:setStampClickTarget(target)
     local applied = target == "both" and "both" or Settings.STAMP_CLICK_DEFAULT
     self.plugin.preferences.stampClickTarget = applied
+    local settingsDialog = self.singletons and self.singletons.settings
+    if settingsDialog and self.openDialogs[settingsDialog] and settingsDialog.modify then
+      local label = applied == "both" and "Both stamps" or "Primary stamp only"
+      pcall(settingsDialog.modify, settingsDialog, { id = "stampClickTarget", option = label })
+    end
     self.dirty = true
     if self.panel then
       self.panel:repaint()
@@ -271,8 +333,8 @@ function M.new(plugin, options)
     if leftWidth + rightWidth > available then
       local half = available // 2
       local leftLimit = math.min(leftWidth, math.max(half, available - rightWidth))
-      left = fitText(gc, left, leftLimit)
-      right = fitText(gc, right, available - gc:measureText(left).width)
+      left = Theme.fitText(gc, left, leftLimit)
+      right = Theme.fitText(gc, right, available - gc:measureText(left).width)
     end
     local rightSize = gc:measureText(right)
     local lineSize = gc:measureText(left .. " " .. right)
@@ -286,21 +348,6 @@ function M.new(plugin, options)
     end
   end
 
-  ---Paint the selected glyph and visible range labels.
-  ---@param ev table Canvas paint event.
-  function self:paintInfo(ev)
-    local snapshot = self.drawing:snapshot()
-    local name, range = self.browser:information(snapshot)
-    if snapshot.missingPrimary then
-      name, range = "Select a primary stamp", ""
-    elseif snapshot.missingSecondary then
-      name, range = "Right-click a glyph for secondary", ""
-    elseif snapshot.invalidSaved then
-      name, range = "Select a glyph to restore stamps", ""
-    end
-    self:paintAlignedLabels(ev, name, range)
-  end
-
   ---Paint the active layer and font labels.
   ---@param ev table Canvas paint event.
   function self:paintDocumentInfo(ev)
@@ -311,84 +358,15 @@ function M.new(plugin, options)
     )
   end
 
-  local iconActions = Stamps.icons
-  -- Each four hexadecimal digits encode one 16-pixel row, left to right.
-  local pixelIcons = {
-    "00000010000800047ffe0004000800100800100020007ffe2000100008000000",
-    "00000000000001000100092011103d7811100920010001000000000000000000",
-    "00000000010003800540010000001ff000000100054003800100000000000000",
-    "0000000001e006180804100210027c023802100200020004061801e000000000",
-    "0000000007801860201040084008403e401c4008400020001860078000000000",
-  }
-  ---Calculate the horizontal bounds for a stamp action icon button.
-  ---@param index integer 1-based action icon index.
-  ---@param width number Total available container width.
-  ---@return integer left Left x offset.
-  ---@return integer width Width in pixels.
-  local function actionBounds(index, width)
-    local gap, count = 4, #iconActions
-    local available = width - gap * (count - 1)
-    local left = (index - 1) * available // count + (index - 1) * gap
-    local right = index * available // count + (index - 1) * gap
-    return left, right - left
-  end
-
-  ---Check whether a given stamp action is currently executable.
-  ---@param index integer 1-based action icon index.
-  ---@param button? integer Mouse button.
-  ---@return boolean enabled True if action can run.
-  local function actionEnabled(index, button)
-    local target = button
-    if (not button or button == MouseButton.LEFT) and self:getStampClickTarget() == "both" then
-      target = "both"
-    end
-    return self.drawing:canRunAction(iconActions[index].id, target)
-  end
-
-  ---Resolve the action index under the pointer coordinates.
-  ---@param x number Horizontal coordinate.
-  ---@param y number Vertical coordinate.
-  ---@param width number Total canvas width.
-  ---@param height number Total canvas height.
-  ---@param button? integer Optional mouse button to check enablement for.
-  ---@return integer? index 1-based action index if hit and enabled.
-  local function actionAt(x, y, width, height, button)
-    if y < 0 or y >= height then
-      return nil
-    end
-    for i = 1, #iconActions do
-      local left, itemWidth = actionBounds(i, width)
-      if x >= left and x < left + itemWidth then
-        local enabled = button and actionEnabled(i, button)
-          or (actionEnabled(i, MouseButton.LEFT) or actionEnabled(i, MouseButton.RIGHT))
-        return enabled and i or nil
-      end
-    end
-  end
-
-  ---Paint the stamp action icons for the current state.
+  ---Paint the unified glyph browser viewport and right vertical tool rail.
   ---@param ev table Canvas paint event.
-  function self:paintActionIcons(ev)
+  function self:paintWorkspace(ev)
     local gc = ev.context
-    gc.antialias = false
-    self.actionWidth, self.actionHeight = gc.width, gc.height
-    for i = 1, #iconActions do
-      local x, itemWidth = actionBounds(i, gc.width)
-      local enabled = actionEnabled(i, MouseButton.LEFT) or actionEnabled(i, MouseButton.RIGHT)
-      local state = enabled and (self.actionDown == i and self.actionHot == i) and "button_selected"
-        or (enabled and self.actionHot == i and "button_hot" or "button_normal")
-      gc:drawThemeRect(state, Rectangle(x, 0, itemWidth, gc.height))
-      gc.color = Theme.actionColor(gc.theme.color, state, enabled)
-      local left, top = x + (itemWidth - ACTION_ICON_SIZE) // 2, (gc.height - ACTION_ICON_SIZE) // 2
-      for row = 0, 15 do
-        local bits = tonumber(pixelIcons[i]:sub(row * 4 + 1, row * 4 + 4), 16)
-        for column = 0, 15 do
-          if bits & (1 << (15 - column)) ~= 0 then
-            gc:fillRect(Rectangle(left + column, top + row, 1, 1))
-          end
-        end
-      end
-    end
+    local vpRect, railRect = workspaceRects(gc.width, gc.height)
+    gc.color = gc.theme.color.window_face
+    gc:fillRect(Rectangle(0, 0, gc.width, gc.height))
+    self.browser:paint(ev, self.drawing:snapshot(), vpRect)
+    self.rail:paint(gc, railRect)
   end
 
   ---Refresh panel controls and repaint the active drawing state.
@@ -430,9 +408,6 @@ function M.new(plugin, options)
     elseif not Model.markedLayer(app.sprite, app.layer) then
       self.documentFontName = ""
     end
-    self.panel:modify({ id = "replaceSelection", enabled = replaceEnabled })
-    self.panel:modify({ id = "copySelection", enabled = self.copySelectionEnabled })
-    self.panel:modify({ id = "pasteSelection", enabled = self.pasteSelectionEnabled })
     local options, selected = { "All characters" }, self.panel.data.group or "All characters"
     local found = selected == "All characters"
     for _, group in ipairs(self.browser:groups()) do
@@ -450,12 +425,12 @@ function M.new(plugin, options)
       self.groupOptionsKey = optionKey
       self.panel:modify({ id = "group", options = options, option = selected })
     end
-    if not self.panelBounds and (self.fitDefaultPanelWidth or optionsChanged) then
+    if not self.panelBounds and (self.fitDefaultPanelSize or optionsChanged) then
       local bounds, size = self.panel.bounds, self.panel.sizeHint
-      if size.width > bounds.width then
-        self.panel.bounds = Rectangle(bounds.x, bounds.y, size.width, bounds.height)
+      if size and (size.width > bounds.width or size.height > bounds.height) then
+        self.panel.bounds = PanelGeometry.fitMinimum(bounds, size)
       end
-      self.fitDefaultPanelWidth = false
+      self.fitDefaultPanelSize = false
     end
     self.panel:repaint()
     self.dirty = false
@@ -490,6 +465,7 @@ function M.new(plugin, options)
         self.drawing:panelClosed()
         self.panel = nil
         self.browser:clear()
+        self.rail:clear()
         if self.timer then
           self.timer:stop()
           self.timer = nil
@@ -497,18 +473,19 @@ function M.new(plugin, options)
       end,
     })
     self.panel = d
-    self.fitDefaultPanelWidth = not self.panelBounds
-    local sprite, layer = self.drawing:active()
+    self.fitDefaultPanelSize = not self.panelBounds
+    local sprite = self.drawing:active()
     if sprite and not self.initialPanelReady then
       self.drawing:panelOpened(true)
       self.initialPanelReady = true
     else
       self.drawing:panelOpened(false)
     end
+    local workspaceMinWidth = self.browser:minimumWidth() + ToolRail.GAP + ToolRail.WIDTH
     d:canvas({
       id = "document",
-      width = self.browser:minimumWidth(),
-      height = 16,
+      width = workspaceMinWidth,
+      height = DOCUMENT_HEADER_HEIGHT,
       hexpand = true,
       vexpand = false,
       onpaint = self:guard(function(ev)
@@ -536,21 +513,34 @@ function M.new(plugin, options)
       })
       :canvas({
         id = "glyphs",
-        width = self.browser:minimumWidth(),
+        width = workspaceMinWidth,
         height = self.browser:minimumHeight(),
         hexpand = true,
         vexpand = true,
         onpaint = self:guard(function(ev)
-          self.browser:paint(ev, self.drawing:snapshot())
+          self:paintWorkspace(ev)
         end),
         onmousedown = self:guard(function(ev)
-          self.browser:handleMouseDown(ev)
+          if not self.rail:handleMouseDown(ev) then
+            self.browser:handleMouseDown(ev)
+          end
         end),
         onmousemove = function(ev)
-          self.browser:handleMouseMove(ev)
+          if self.rail:handleMouseMove(ev) then
+            if self.browser:clearHover() and self.panel then
+              self.panel:repaint()
+            end
+          else
+            if self.rail:clearHover() and self.panel then
+              self.panel:repaint()
+            end
+            self.browser:handleMouseMove(ev)
+          end
         end,
         onmouseup = function(ev)
-          self.browser:handleMouseUp(ev)
+          if not self.rail:handleMouseUp(ev) then
+            self.browser:handleMouseUp()
+          end
         end,
         onwheel = function(ev)
           self.browser:handleWheel(ev)
@@ -559,115 +549,35 @@ function M.new(plugin, options)
           self.browser:handleKeyDown(ev)
         end),
       })
-      :newrow()
-      :canvas({
-        id = "glyphInfo",
-        width = self.browser:minimumWidth(),
-        height = 16,
-        hexpand = true,
-        vexpand = false,
-        onpaint = self:guard(function(ev)
-          self:paintInfo(ev)
-        end),
-      })
-      :newrow()
-      :canvas({
-        id = "actions",
-        width = self.browser:minimumWidth(),
-        height = ACTION_ROW_HEIGHT,
-        hexpand = true,
-        vexpand = false,
-        onpaint = self:guard(function(ev)
-          self:paintActionIcons(ev)
-        end),
-        onmousemove = function(ev)
-          local hot = actionAt(ev.x, ev.y, self.actionWidth or 320, self.actionHeight or 28)
-          if hot ~= self.actionHot then
-            self.actionHot = hot
-            if hot then
-              app.tip(iconActions[hot].title)
-            end
-            if self.panel then
-              self.panel:repaint()
-            end
-          end
-        end,
-        onmousedown = function(ev)
-          if ev.button == MouseButton.LEFT or ev.button == MouseButton.RIGHT then
-            self.actionButton = ev.button
-            self.actionDown =
-              actionAt(ev.x, ev.y, self.actionWidth or 320, self.actionHeight or 28, ev.button)
-            if self.panel then
-              self.panel:repaint()
-            end
-          end
-        end,
-        onmouseup = function(ev)
-          local button = self.actionButton
-          local index = (ev.button == button)
-              and actionAt(ev.x, ev.y, self.actionWidth or 320, self.actionHeight or 28, button)
-            or nil
-          local pressed = self.actionDown
-          self.actionDown, self.actionHot, self.actionButton = nil, index, nil
-          if self.panel then
-            self.panel:repaint()
-          end
-          if index and index == pressed then
-            self:guard(function()
-              local target = button
-              if button == MouseButton.LEFT and self:getStampClickTarget() == "both" then
-                target = "both"
-              end
-              self.drawing:runAction(iconActions[index].id, target)
-            end)()
-          end
-        end,
-      })
-      :newrow()
-      :separator({ text = "Selection" })
-      :newrow()
-      :button({
-        id = "replaceSelection",
-        text = "Replace..",
-        enabled = sprite ~= nil,
-        onclick = self:guard(function()
-          self.document:replaceSelection()
-        end),
-      })
-      :button({
-        id = "copySelection",
-        text = "Copy",
-        enabled = false,
-        onclick = self:guard(function()
-          self.document:copyCells()
-        end),
-      })
-      :button({
-        id = "pasteSelection",
-        text = "Paste",
-        enabled = false,
-        onclick = self:guard(function()
-          self.document:pasteCells()
-        end),
-      })
       :show({
         wait = false,
-        autoscrollbars = true,
         bounds = PanelGeometry.keepOnscreen(self.panelBounds),
       })
-    if self.positionPanelLeftOnOpen then
-      d.bounds = PanelGeometry.atLeftSidebar(d.bounds)
-      self.positionPanelLeftOnOpen = nil
-    end
-    local initialGrid = self.browser:geometry()
-    if not self.panelBounds and initialGrid then
-      local bounds, grid = d.bounds, initialGrid
-      d.bounds = Rectangle(
+    local sizeHint = d.sizeHint
+    if self.panelBounds then
+      d.bounds = PanelGeometry.fitMinimum(d.bounds, sizeHint)
+    else
+      local scale = app.uiScale or 1
+      local bounds = PanelGeometry.fitMinimum(d.bounds, sizeHint)
+      local initialGrid = self.browser:geometry()
+      local extraWidth = initialGrid
+          and math.max(0, self.browser:defaultWidth() - initialGrid.canvasWidth) * scale
+        or math.max(0, self.browser:defaultWidth() - self.browser:minimumWidth()) * scale
+      local extraHeight = initialGrid
+          and math.max(0, self.browser:defaultHeight() - initialGrid.canvasHeight) * scale
+        or math.max(0, self.browser:defaultHeight() - self.browser:minimumHeight()) * scale
+      bounds = Rectangle(
         bounds.x,
         bounds.y,
-        bounds.width + math.max(0, self.browser:defaultWidth() - grid.canvasWidth) * app.uiScale,
-        bounds.height + math.max(0, GRID_DEFAULT_ROWS - grid.rows) * GRID_CELL_DEFAULT * app.uiScale
+        bounds.width + math.floor(extraWidth),
+        bounds.height + math.floor(extraHeight)
       )
+      if self.positionPanelLeftOnOpen then
+        local minHeight = math.max(sizeHint and sizeHint.height or 0, bounds.height)
+        bounds = PanelGeometry.atLeftSidebar(bounds, minHeight)
+        self.positionPanelLeftOnOpen = nil
+      end
+      d.bounds = PanelGeometry.keepOnscreen(bounds)
     end
     self.timer = Timer({
       interval = 0.15,
