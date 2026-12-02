@@ -190,14 +190,6 @@ function M.new(plugin, options)
   function self:setGlyphGridSize(value)
     local size = self.browser:setGridCellSize(tonumber(value))
     self.plugin.preferences.glyphGridSize = size
-    local settingsDialog = self.singletons and self.singletons.settings
-    if settingsDialog and self.openDialogs[settingsDialog] and settingsDialog.modify then
-      pcall(
-        settingsDialog.modify,
-        settingsDialog,
-        { id = "glyphGridSize", option = tostring(size) }
-      )
-    end
     self.dirty = true
     if self.panel then
       self.panel:repaint()
@@ -221,11 +213,6 @@ function M.new(plugin, options)
   function self:setStampClickTarget(target)
     local applied = target == "both" and "both" or Settings.STAMP_CLICK_DEFAULT
     self.plugin.preferences.stampClickTarget = applied
-    local settingsDialog = self.singletons and self.singletons.settings
-    if settingsDialog and self.openDialogs[settingsDialog] and settingsDialog.modify then
-      local label = applied == "both" and "Both stamps" or "Primary stamp only"
-      pcall(settingsDialog.modify, settingsDialog, { id = "stampClickTarget", option = label })
-    end
     self.dirty = true
     if self.panel then
       self.panel:repaint()

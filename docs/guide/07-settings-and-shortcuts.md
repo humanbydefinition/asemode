@@ -4,7 +4,7 @@
 
 ---
 
-Asemode is built to adapt to your creative pace. Through the **Settings** dialog and Aseprite's native keyboard shortcut configuration, you can establish global defaults for new projects, tune picker sizing, and map hotkeys for instant stamp transformations.
+Asemode is built to adapt to your creative pace. Through the **Settings** dialog and Aseprite's native keyboard shortcut configuration, you can establish global defaults for new projects and map hotkeys for instant stamp transformations.
 
 ---
 
@@ -15,7 +15,7 @@ To open preferences, select **Sprite > Asemode > Settings..** (Command: `Asemode
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../images/screenshots/dark/settings.png">
   <source media="(prefers-color-scheme: light)" srcset="../images/screenshots/light/settings.png">
-  <img alt="Asemode Settings dialog showing configuration fields for new sprite defaults, font selection, and grid cell size options." src="../images/screenshots/dark/settings.png" width="520">
+  <img alt="Asemode Settings dialog showing configuration fields for new textmode sprite defaults, font selection, and keyboard shortcuts." src="../images/screenshots/dark/settings.png" width="520">
 </picture>
 
 ### Configuration Options
@@ -27,8 +27,6 @@ To open preferences, select **Sprite > Asemode > Settings..** (Command: `Asemode
 | | **Font** | Any registered font | `ATASCII` | Initial typeface assigned to new textmode layers. |
 | | **Font size** | `8` to `128` px | `8` | Default font rendering size. |
 | | **Background** | Valid `#rrggbbaa` hex | `#ffffff00` (Transparent) | Initial background fill color for canvas cells. |
-| **Asemode Panel defaults** | **Glyph tile size** | `12`, `20`, `28`, `36` | `20` | Display size (px) of character boxes in the glyph browser grid. |
-| | **Stamp action click** | `Primary stamp only`, `Both stamps` | `Primary stamp only` | Determines whether picking a glyph updates only the primary stamp or synchronizes both stamps. |
 
 Click **Reset defaults** at the bottom of the dialog to restore all settings to their factory defaults.
 
