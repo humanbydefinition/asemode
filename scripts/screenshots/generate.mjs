@@ -45,13 +45,17 @@ async function run(theme, temp, plan) {
 	const output = join(temp, theme);
 	await mkdir(profile);
 	await mkdir(output);
-	const authorizedFiles = [...(await collectLuaFiles(currentDir)), join(root, 'src/core/util.lua')];
+	const authorizedFiles = [
+		...(await collectLuaFiles(currentDir)),
+		join(root, 'src/core/util.lua'),
+		join(root, 'src/unicode/names.lua'),
+	];
 	const permissions = authorizedFiles
 		.map((path) => `${createHash('sha1').update(path).digest('hex')} = 6`)
 		.join('\n');
 	await writeFile(
 		join(profile, 'aseprite.ini'),
-		`[theme]\nselected = ${theme === 'dark' ? 'default-dark' : 'default'}\n\n[script_access]\n${permissions}\n`
+		`[theme]\nselected = ${theme === 'dark' ? 'default-dark' : 'default'}\n\n[extensions]\nasemode = false\n\n[script_access]\n${permissions}\n`
 	);
 	const args = [
 		'--script-param',
