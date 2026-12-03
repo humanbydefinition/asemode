@@ -453,10 +453,11 @@ function M.new(plugin, options)
   function self:paintWorkspace(ev)
     local gc = ev.context
     local vpRect, railRect = workspaceRects(gc.width, gc.height)
+    local canvasRect = { x = 0, y = 0, width = gc.width, height = gc.height }
     gc.color = gc.theme.color.window_face
     gc:fillRect(Rectangle(0, 0, gc.width, gc.height))
     self.browser:paint(ev, self.drawing:snapshot(), vpRect)
-    self.rail:paint(gc, railRect)
+    self.rail:paint(gc, railRect, canvasRect)
   end
 
   ---Refresh panel controls and repaint the active drawing state.
@@ -657,6 +658,7 @@ function M.new(plugin, options)
         text = "",
         placeholder = "Character name",
         onchange = function()
+          self.rail:closeOverflow(true)
           self.browser:setScrollRow(0)
           self.dirty = true
         end,
@@ -666,6 +668,7 @@ function M.new(plugin, options)
         options = { "All characters", RECENTLY_USED, USED_ALL_FRAMES, USED_CURRENT_FRAME },
         option = "All characters",
         onchange = function()
+          self.rail:closeOverflow(true)
           local previous = self.lastGroup or "All characters"
           local nextGroup = d.data.group or "All characters"
           self.viewScroll = self.viewScroll or {}
@@ -743,10 +746,14 @@ function M.new(plugin, options)
           end
         end,
         onwheel = function(ev)
-          self.browser:handleWheel(ev)
+          if not self.rail:handleWheel(ev) then
+            self.browser:handleWheel(ev)
+          end
         end,
         onkeydown = self:guard(function(ev)
-          self.browser:handleKeyDown(ev)
+          if not self.rail:handleKeyDown(ev) then
+            self.browser:handleKeyDown(ev)
+          end
         end),
       })
       :show({
