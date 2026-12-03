@@ -47,6 +47,27 @@
 			"variant": "Used glyphs"
 		},
 		{
+			"id": "asemode-panel-overflow",
+			"category": "panel",
+			"suite": "panel",
+			"kind": "dialog",
+			"variant": "Tool rail overflow"
+		},
+		{
+			"id": "asemode-panel-overflow-flyout",
+			"category": "panel",
+			"suite": "panel",
+			"kind": "dialog",
+			"variant": "Tool rail overflow flyout"
+		},
+		{
+			"id": "asemode-panel-overflow-compact",
+			"category": "panel",
+			"suite": "panel",
+			"kind": "dialog",
+			"variant": "Compact tool rail overflow"
+		},
+		{
 			"id": "asemode-panel-locked",
 			"category": "panel",
 			"suite": "panel",

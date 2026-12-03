@@ -25,7 +25,12 @@ Toggle the panel at any time via **Sprite > Asemode > Open/Close Asemode Panel**
    - **Stamp Transforms:** Swap ink/cell colors, flip horizontal/vertical, rotate 90° CCW/CW, and reset orientation.
    - **Selection Actions:** Replace in selection, copy selected cells, and paste cells.
    - **Settings Anchor:** Opens **Asemode Settings** from the bottom-right corner.
+   - **Compact Overflow (`...`):** When you reduce the panel height below the full rail height, inter-group gaps tighten smoothly and overflowed buttons move into a bottom **`...` (More Tools)** button. Clicking **`...`** opens an in-canvas flyout strip to the left of the rail that preserves full left/right-click stamp transforms, stays open for repeated stamp adjustments, wraps button groups cleanly onto multiple rows in narrow panels, and dismisses automatically on one-shot actions, outside clicks, or `Escape`.
 4. **Ink & Cell Colors:** Use Aseprite's native color picker. The glyph uses **Foreground Color** (ink) and the cell uses **Background Color** (cell).
+
+| Overflow collapsed (`...`) | 1-row overflow flyout | Compact 2-row wrapped flyout |
+| :---: | :---: | :---: |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="../images/screenshots/dark/asemode-panel-overflow.png"><source media="(prefers-color-scheme: light)" srcset="../images/screenshots/light/asemode-panel-overflow.png"><img alt="The Asemode panel resized shorter with the bottom More Tools overflow button." src="../images/screenshots/dark/asemode-panel-overflow.png" width="220"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="../images/screenshots/dark/asemode-panel-overflow-flyout.png"><source media="(prefers-color-scheme: light)" srcset="../images/screenshots/light/asemode-panel-overflow-flyout.png"><img alt="The Asemode panel with the horizontal tool rail overflow flyout open." src="../images/screenshots/dark/asemode-panel-overflow-flyout.png" width="220"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="../images/screenshots/dark/asemode-panel-overflow-compact.png"><source media="(prefers-color-scheme: light)" srcset="../images/screenshots/light/asemode-panel-overflow-compact.png"><img alt="The compact Asemode panel with the overflow flyout wrapped into two grouped rows." src="../images/screenshots/dark/asemode-panel-overflow-compact.png" width="175"></picture> |
 
 ---
 

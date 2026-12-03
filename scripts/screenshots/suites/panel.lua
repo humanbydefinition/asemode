@@ -101,6 +101,56 @@ return function(ctx)
   panel:set("group", "All characters")
   controller:refresh()
 
+  -- Capture Priority+ vertical tool rail overflow states across compact panel dimensions.
+  local originalBounds = panel.dialog.bounds
+  local scale = app.uiScale or 1
+  local shortBounds = Rectangle(
+    originalBounds.x,
+    originalBounds.y,
+    originalBounds.width,
+    originalBounds.height - math.floor(95 * scale)
+  )
+  panel.dialog.bounds = shortBounds
+  panel.dialog:repaint()
+  harness:wait(2)
+  local overflowTrigger = controller.rail.items[#controller.rail.items]
+  assert(
+    overflowTrigger and overflowTrigger.id == "moreTools",
+    "Expected tool rail overflow trigger after shrinking panel height"
+  )
+  capturePanel("asemode-panel-overflow")
+
+  controller.rail:handleMouseDown({
+    x = overflowTrigger.x + 4,
+    y = overflowTrigger.y + 4,
+    button = MouseButton.LEFT,
+  })
+  controller.rail:handleMouseUp({
+    x = overflowTrigger.x + 4,
+    y = overflowTrigger.y + 4,
+    button = MouseButton.LEFT,
+  })
+  panel.dialog:repaint()
+  harness:wait(2)
+  assert(controller.rail:isOverflowOpen(), "Expected overflow flyout to open")
+  capturePanel("asemode-panel-overflow-flyout")
+
+  panel.dialog.bounds = Rectangle(
+    shortBounds.x,
+    shortBounds.y,
+    shortBounds.width - math.floor(45 * scale),
+    shortBounds.height - math.floor(55 * scale)
+  )
+  panel.dialog:repaint()
+  harness:wait(2)
+  assert(controller.rail:isOverflowOpen(), "Expected overflow flyout to remain open when compacted")
+  capturePanel("asemode-panel-overflow-compact")
+
+  controller.rail:closeOverflow(true)
+  panel.dialog.bounds = originalBounds
+  panel.dialog:repaint()
+  harness:wait(2)
+
   layer.isEditable = false
   controller:refresh()
   capturePanel("asemode-panel-locked")
