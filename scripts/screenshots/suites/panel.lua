@@ -20,6 +20,87 @@ return function(ctx)
   end
   capturePanel("asemode")
 
+  local imageBeforeUsed = layer:cel(1).image:clone()
+  local usedImage = imageBeforeUsed:clone()
+  local flipped = Profile.orientedTile(
+    sprite,
+    fixtures.profileId,
+    "A",
+    "#ffffffff",
+    "#000000ff",
+    app.pixelColor.TILE_XFLIP
+  )
+  usedImage:clear()
+  for i = 0, 90 do
+    local tile = i < 36 and fixtures.tileA or (i < 64 and fixtures.tileB or flipped)
+    usedImage:drawPixel(i % usedImage.width, i // usedImage.width, tile)
+  end
+  layer:cel(1).image = usedImage
+  controller.drawing:selectGlyph(MouseButton.LEFT, "A")
+  controller.drawing:selectGlyph(MouseButton.RIGHT, "B")
+  panel:set("group", "Most used: all frames")
+  controller:tickUsed()
+  controller:tickUsed()
+  while controller.used and controller.used.task do
+    controller:tickUsed()
+  end
+  controller:refresh()
+  harness:wait(20)
+  assert(controller.used and controller.used.result and #controller.used.result.entries > 0)
+  local cached = controller.used.result
+  local function total(result)
+    local count = 0
+    for _, item in ipairs(result.entries) do
+      count = count + item.count
+    end
+    return count
+  end
+  local cachedCount = total(cached)
+  local generation = controller.used.generation
+  local grid = controller.browser:geometry()
+  controller.browser:handleMouseDown({ x = grid.x + 1, y = grid.y + 1, button = MouseButton.LEFT })
+  controller.drawing:persist()
+  harness:wait(6)
+  assert(
+    controller.used.result == cached
+      and controller.used.generation == generation
+      and not controller.used.stale,
+    "Selecting a used glyph restarted scanning"
+  )
+  local edited = layer:cel(1).image:clone()
+  edited:drawPixel(0, 0, 0)
+  app.transaction("Test Used Refresh", function()
+    layer:cel(1).image = edited
+  end)
+  assert(
+    controller.used.result == cached and controller.used.stale,
+    "The last result should remain visible while updating"
+  )
+  harness:wait(4)
+  assert(
+    controller.used.result
+      and controller.used.result ~= cached
+      and not controller.used.stale
+      and total(controller.used.result) == cachedCount - 1,
+    "The edited artwork was not rescanned"
+  )
+  app.transaction("Restore Used Screenshot", function()
+    layer:cel(1).image = usedImage
+  end)
+  harness:wait(8)
+  assert(
+    controller.used.result
+      and not controller.used.stale
+      and total(controller.used.result) == cachedCount
+  )
+  controller.timer:stop()
+  controller:refresh()
+  capturePanel("asemode-panel-used")
+  controller.timer:start()
+  layer:cel(1).image = imageBeforeUsed
+  panel:set("group", "All characters")
+  controller:refresh()
+
   layer.isEditable = false
   controller:refresh()
   capturePanel("asemode-panel-locked")
@@ -57,4 +138,5 @@ return function(ctx)
   controller:refresh()
   controller.timer:start()
   panel:close()
+  assert(not controller.usedTimer, "Used scan timer must stop when the panel closes")
 end

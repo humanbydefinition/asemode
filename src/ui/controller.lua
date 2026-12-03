@@ -11,6 +11,7 @@ local TaskRunner = require("src.ui.task_runner")
 local Drawing = require("src.session.drawing")
 local Projects = require("src.session.projects")
 local GlyphBrowser = require("src.ui.glyph_browser")
+local UsedGlyphs = require("src.document.used_glyphs")
 local ToolRail = require("src.ui.tool_rail")
 local Settings = require("src.core.settings")
 local Theme = require("src.ui.theme")
@@ -22,6 +23,16 @@ local M = {}
 
 local GRID_CELL_DEFAULT = Settings.GRID_CELL_DEFAULT
 local DOCUMENT_HEADER_HEIGHT = 14
+local RECENTLY_USED = "Recently used"
+local USED_ALL_FRAMES = "Most used: all frames"
+local USED_CURRENT_FRAME = "Most used: current frame"
+
+---Check whether a group dropdown option selects a Used-glyphs view.
+---@param option? string Selected option in the category dropdown.
+---@return boolean isUsed True when option selects a Used-glyphs view.
+local function isUsedGroup(option)
+  return option == USED_ALL_FRAMES or option == USED_CURRENT_FRAME
+end
 
 ---Split the unified workspace canvas into left glyph viewport and right tool rail rectangles.
 ---@param width number Total workspace canvas width.
@@ -94,10 +105,13 @@ function M.new(plugin, options)
       end
     end,
     remember = function(key)
+      if type(key) ~= "string" or key == "" then
+        return
+      end
       local recent = self.plugin.preferences.recent or {}
       local result = { key }
       for _, old in ipairs(recent) do
-        if old ~= key and #result < 64 then
+        if type(old) == "string" and old ~= key and #result < 64 then
           result[#result + 1] = old
         end
       end
@@ -110,8 +124,14 @@ function M.new(plugin, options)
     changed = function()
       self.dirty = true
     end,
-    select = function(key, button)
-      self.drawing:selectGlyph(button, key)
+    select = function(key, button, flags)
+      if flags ~= nil then
+        self.drawing:withUsageUnchanged(function()
+          self.drawing:selectGlyph(button, key, flags)
+        end)
+      else
+        self.drawing:selectGlyph(button, key)
+      end
     end,
     onGridSizeChange = function(size)
       self:setGlyphGridSize(size)
@@ -121,6 +141,89 @@ function M.new(plugin, options)
     end,
   })
 
+  -- Sprite changes do not identify cells. Keep the old result visible while a
+  -- new read-only scan runs, and never publish a result from an older change.
+  function self:invalidateUsed()
+    local used = self.used
+    if not used then
+      return
+    end
+    used.generation = used.generation + 1
+    if used.result then
+      used.scroll = self.browser:scrollRow()
+    end
+    if used.task then
+      used.task:cancel()
+    end
+    used.task, used.error = nil, nil
+    used.stale = true
+    self.dirty = true
+  end
+
+  function self:closeUsed()
+    local used = self.used
+    if not used then
+      return
+    end
+    if used.task then
+      used.task:cancel()
+    end
+    if used.sprite and used.sprite.isValid and used.listener then
+      used.sprite.events:off(used.listener)
+    end
+    self.used = nil
+  end
+
+  function self:tickUsed()
+    if not self.panel then
+      return
+    end
+    local mode = self.panel.data.group or "All characters"
+    if not isUsedGroup(mode) then
+      self:closeUsed()
+      return
+    end
+    local sprite, layer = self.drawing:active()
+    local frame = mode == USED_CURRENT_FRAME and app.frame and app.frame.frameNumber or nil
+    local used = self.used
+    if not used or used.sprite ~= sprite or used.layer ~= layer or used.frame ~= frame then
+      self:closeUsed()
+      used = { sprite = sprite, layer = layer, frame = frame, generation = 0 }
+      self.used = used
+      if sprite then
+        used.listener = sprite.events:on("change", function(ev)
+          if not self.drawing:isUsageUnchanged() or (ev and ev.fromUndo) then
+            self:invalidateUsed()
+          end
+        end)
+      end
+      self.dirty = true
+    end
+    if not sprite or not layer then
+      return
+    end
+    if not used.task and (not used.result or used.stale) and not used.error then
+      used.task = UsedGlyphs.new(sprite, layer, frame)
+      used.taskGeneration = used.generation
+    end
+    if used.task then
+      local task, generation = used.task, used.taskGeneration
+      local ok, done = pcall(function()
+        return task:step(6)
+      end)
+      if self.used ~= used or used.task ~= task or generation ~= used.generation then
+        return
+      end
+      if not ok then
+        used.task, used.result, used.error = nil, nil, U.cleanError(done)
+        self.dirty = true
+      elseif done then
+        used.result, used.task, used.stale = task.result, nil, false
+        self.pendingUsedScroll = used.scroll
+        self.dirty = true
+      end
+    end
+  end
   self.rail = ToolRail.new({
     stampClickTarget = function()
       return self:getStampClickTarget()
@@ -368,7 +471,59 @@ function M.new(plugin, options)
     self.pasteSelectionEnabled = replaceEnabled and self.document:canPasteCells() or false
     local index = sprite and Profile.index(sprite, Model.meta(layer).fontProfileId) or nil
     self.browser:setProfile(index)
-    self.browser:setQuery(self.panel.data.search or "", self.panel.data.group or "All characters")
+    local selected = self.panel.data.group or "All characters"
+    local options = { "All characters", RECENTLY_USED, USED_ALL_FRAMES, USED_CURRENT_FRAME }
+    local found = selected == "All characters" or selected == RECENTLY_USED or isUsedGroup(selected)
+    for _, group in ipairs(self.browser:groups()) do
+      options[#options + 1] = group
+      if group == selected then
+        found = true
+      end
+    end
+    if not found then
+      selected = "All characters"
+    end
+    local usingUsedView = isUsedGroup(selected)
+    if selected == RECENTLY_USED then
+      self.browser:setUsed(nil, nil)
+      if not self.recentSnapshot or #self.recentSnapshot == 0 then
+        self.recentSnapshot = U.copy(self.plugin.preferences.recent or {})
+      end
+      local status
+      if not sprite then
+        status = Model.markedLayer(app.sprite, app.layer) and "Asemode layer unavailable"
+          or "Select an Asemode layer"
+      end
+      self.browser:setRecent(self.recentSnapshot, status)
+      self.browser:setQuery(self.panel.data.search or "", "All characters")
+    elseif not usingUsedView then
+      self.browser:setUsed(nil, nil)
+      self.browser:setRecent(nil, nil)
+      self.browser:setQuery(self.panel.data.search or "", selected)
+    else
+      self.browser:setRecent(nil, nil)
+      local used = self.used
+      local status
+      if not sprite then
+        status = Model.markedLayer(app.sprite, app.layer) and "Asemode layer unavailable"
+          or "Select an Asemode layer"
+      elseif used and used.error then
+        status = "Cannot read used glyphs"
+      elseif not used or not used.result then
+        status = "Scanning used glyphs..."
+      elseif used.stale then
+        status = "Updating used glyphs..."
+      elseif used.result.invalid > 0 then
+        status = tostring(used.result.invalid) .. " invalid cells skipped"
+      end
+      self.browser:setUsed(used and used.result or { entries = {} }, status, used and used.error)
+      self.browser:setQuery(self.panel.data.search or "", "All characters")
+    end
+    local scroll = self.pendingViewScroll or self.pendingUsedScroll
+    if scroll ~= nil and (not usingUsedView or self.used and self.used.result) then
+      self.pendingViewScroll, self.pendingUsedScroll = nil, nil
+      self.browser:setScrollRow(scroll)
+    end
     self.documentLayerName = sprite and layer.name or "Select an Asemode layer"
     if not sprite and Model.markedLayer(app.sprite, app.layer) then
       self.documentLayerName = "Asemode layer unavailable"
@@ -394,17 +549,6 @@ function M.new(plugin, options)
       end
     elseif not Model.markedLayer(app.sprite, app.layer) then
       self.documentFontName = ""
-    end
-    local options, selected = { "All characters" }, self.panel.data.group or "All characters"
-    local found = selected == "All characters"
-    for _, group in ipairs(self.browser:groups()) do
-      options[#options + 1] = group
-      if group == selected then
-        found = true
-      end
-    end
-    if not found then
-      selected = "All characters"
     end
     local optionKey = table.concat(options, "\0")
     local optionsChanged = optionKey ~= self.groupOptionsKey
@@ -451,6 +595,16 @@ function M.new(plugin, options)
         self:savePanelBounds(d.bounds)
         self.drawing:panelClosed()
         self.panel = nil
+        self.recentSnapshot = nil
+        self:closeUsed()
+        if self.usedTimer then
+          self.usedTimer:stop()
+          self.usedTimer = nil
+        end
+        if self.usedSiteListener then
+          app.events:off(self.usedSiteListener)
+          self.usedSiteListener = nil
+        end
         self.browser:clear()
         self.rail:clear()
         if self.timer then
@@ -460,6 +614,24 @@ function M.new(plugin, options)
       end,
     })
     self.panel = d
+    self.usedSiteListener = app.events:on("sitechange", function()
+      local used = self.used
+      if not used then
+        return
+      end
+      local currentFrame = app.frame and app.frame.frameNumber or nil
+      if
+        app.sprite ~= used.sprite
+        or app.layer ~= used.layer
+        or (used.frame and used.frame ~= currentFrame)
+      then
+        self:closeUsed()
+        self.dirty = true
+      end
+    end)
+    self.lastGroup = "All characters"
+    self.recentSnapshot = nil
+    self.pendingViewScroll, self.pendingUsedScroll = nil, nil
     self.fitDefaultPanelSize = not self.panelBounds
     local sprite = self.drawing:active()
     if sprite and not self.initialPanelReady then
@@ -491,13 +663,54 @@ function M.new(plugin, options)
       })
       :combobox({
         id = "group",
-        options = { "All characters" },
+        options = { "All characters", RECENTLY_USED, USED_ALL_FRAMES, USED_CURRENT_FRAME },
         option = "All characters",
         onchange = function()
-          self.browser:setScrollRow(0)
+          local previous = self.lastGroup or "All characters"
+          local nextGroup = d.data.group or "All characters"
+          self.viewScroll = self.viewScroll or {}
+          self.viewScroll[previous] = self.browser:scrollRow()
+          self.lastGroup = nextGroup
+          self.pendingViewScroll = self.viewScroll[nextGroup] or 0
+          self.pendingUsedScroll = nil
+          self:closeUsed()
+          if nextGroup == RECENTLY_USED then
+            self.recentSnapshot = U.copy(self.plugin.preferences.recent or {})
+          else
+            self.recentSnapshot = nil
+          end
+          if isUsedGroup(nextGroup) then
+            if not self.usedTimer then
+              self.usedTimer = Timer({
+                interval = 0.025,
+                ontick = self:backgroundGuard(function()
+                  if self.panel then
+                    self:tickUsed()
+                    if self.dirty then
+                      self:refresh()
+                    end
+                  end
+                end),
+              })
+            end
+            self.usedTimer:start()
+          else
+            if self.usedTimer then
+              self.usedTimer:stop()
+            end
+            if
+              not isUsedGroup(previous)
+              and previous ~= RECENTLY_USED
+              and nextGroup ~= RECENTLY_USED
+            then
+              self.pendingViewScroll = nil
+              self.browser:setScrollRow(0)
+            end
+          end
           self.dirty = true
         end,
       })
+      :newrow()
       :canvas({
         id = "glyphs",
         width = workspaceMinWidth,
@@ -609,6 +822,7 @@ function M.new(plugin, options)
       self.dirty = true
     end
     self.drawing:tick(self.panel ~= nil)
+    self:tickUsed()
     if self.dirty then
       self:refresh()
     end
@@ -632,6 +846,15 @@ function M.new(plugin, options)
   function self:close()
     self.closing = true
     self.projects:close()
+    self:closeUsed()
+    if self.usedTimer then
+      self.usedTimer:stop()
+      self.usedTimer = nil
+    end
+    if self.usedSiteListener then
+      app.events:off(self.usedSiteListener)
+      self.usedSiteListener = nil
+    end
     self.tasks:close()
     self.drawing:close()
     if self.themeTimer then

@@ -175,6 +175,31 @@ function M.new(options)
     end
   end
 
+  ---Set the current usage result. Nil disables the Used view.
+  ---@param result? table Scan result `{ entries = table[], invalid = integer }`, or nil.
+  ---@param status? string Optional status message shown in footer/empty grid.
+  ---@param detail? string Optional detailed error message for tooltip.
+  function self:setUsed(result, status, detail)
+    if self.used == result and self.usedStatus == status and self.usedDetail == detail then
+      return
+    end
+    self.used, self.usedStatus, self.usedDetail, self.hoverGlyph = result, status, detail, nil
+    self.errorTipShown = false
+    self.filterValid, self.previewKey = false, nil
+  end
+
+  ---Set the ordered list of recently used glyph keys. Nil disables the Recently used view.
+  ---@param keys? string[] MRU list of glyph keys, or nil to disable.
+  ---@param status? string Optional status message when no active layer is selected.
+  function self:setRecent(keys, status)
+    local keySig = keys and table.concat(keys, "\0") or nil
+    if self.recentKey == keySig and self.recentStatus == status then
+      return
+    end
+    self.recent, self.recentKey, self.recentStatus, self.hoverGlyph = keys, keySig, status, nil
+    self.filterValid = false
+  end
+
   ---Filter visible glyphs by search query and group category.
   ---@param query? string Substring or codepoint query.
   ---@param groupName? string Category group name.
@@ -185,20 +210,47 @@ function M.new(options)
     end
     self.query, self.groupName, self.filtered, self.filterValid = query, groupName, {}, true
     if self.index then
-      local selected
-      for _, group in ipairs(self.groupList) do
-        if group.name == groupName then
-          selected = group
-          break
+      if self.recent and not self.used then
+        local seen = {}
+        for _, key in ipairs(self.recent) do
+          if type(key) == "string" and not seen[key] then
+            seen[key] = true
+            local source = self.index.glyphs[key]
+            if source and not source.meta.renderFallback then
+              local cp = utf8.codepoint(key)
+              local codepointMatch = tonumber(query:match("^u%+(%x+)$") or "", 16) == cp
+              if UnicodeNames.matches(cp, query) or codepointMatch then
+                self.filtered[#self.filtered + 1] = key
+              end
+            end
+          end
         end
-      end
-      local order = selected and selected.glyphs or self.index.supportedOrder
-      for _, key in ipairs(order) do
-        local cp = utf8.codepoint(key)
-        local missingMatch = groupName == "Missing in font"
-          and (query == key:lower() or tonumber(query:match("^u%+(%x+)$") or "", 16) == cp)
-        if self.index.glyphs[key] and (UnicodeNames.matches(cp, query) or missingMatch) then
-          self.filtered[#self.filtered + 1] = key
+      else
+        local selected
+        for _, group in ipairs(self.groupList) do
+          if group.name == groupName then
+            selected = group
+            break
+          end
+        end
+        local order = selected and selected.glyphs or self.index.supportedOrder
+        local allowed = {}
+        for _, key in ipairs(order) do
+          allowed[key] = true
+        end
+        local items = self.used and self.used.entries or order
+        for _, item in ipairs(items) do
+          local key = type(item) == "table" and item.glyph or item
+          local cp = utf8.codepoint(key)
+          local codepointMatch = tonumber(query:match("^u%+(%x+)$") or "", 16) == cp
+          local missingMatch = groupName == "Missing in font" and query == key:lower()
+          if
+            self.index.glyphs[key]
+            and (not self.used or groupName == "All characters" or allowed[key])
+            and (UnicodeNames.matches(cp, query) or codepointMatch or missingMatch)
+          then
+            self.filtered[#self.filtered + 1] = item
+          end
         end
       end
     end
@@ -291,7 +343,11 @@ function M.new(options)
     end
     local key = self:glyphAt(ev.x, ev.y)
     if key then
-      options.select(key, ev.button)
+      options.select(
+        type(key) == "table" and key.glyph or key,
+        ev.button,
+        type(key) == "table" and key.flags or nil
+      )
     end
   end
 
@@ -313,15 +369,32 @@ function M.new(options)
       options.changed()
     end
     local key = pillHot and nil or self:glyphAt(ev.x, ev.y)
+    if not key and self.usedDetail and not self.errorTipShown and options.tooltip then
+      options.tooltip(self.usedDetail)
+      self.errorTipShown = true
+    end
     if key ~= self.hoverGlyph then
       self.hoverGlyph = key
+      options.changed()
+      local item = key
+      key = type(item) == "table" and item.glyph or item
       local source = self.index and self.index.glyphs[key]
-      if source and source.meta.renderFallback and options.tooltip then
+      if type(item) == "table" and options.tooltip then
+        local cp = utf8.codepoint(key)
+        local missing = source and source.meta.renderFallback and " · Missing in font" or ""
+        options.tooltip(
+          string.format(
+            "%s · %d cells%s",
+            UnicodeNames.name(cp) or "Unnamed character",
+            item.count,
+            missing
+          )
+        )
+      elseif source and source.meta.renderFallback and options.tooltip then
         local cp = utf8.codepoint(key)
         options.tooltip(
           string.format(
-            "U+%04X · %s · Missing in font · shown as space",
-            cp,
+            "%s · Missing in font · shown as space",
             UnicodeNames.name(cp) or "Unnamed character"
           )
         )
@@ -546,7 +619,8 @@ function M.new(options)
     gc.color = colors.window_face
     gc:fillRect(Rectangle(pillX + 1, pillY + 1, math.max(0, pillW - 2), math.max(0, pillH - 2)))
     gc.color = self.sizePillHot and (colors.button_hot_text or colors.text) or colors.text
-    local pillTextY = pillY + math.max(0, (pillH - (measuredPill.height or 8)) // 2)
+    -- Shift +1px downward to optically center cap-height on the shared footer baseline.
+    local pillTextY = pillY + math.max(0, (pillH - (measuredPill.height or 8)) // 2) + 1
     Theme.drawCenteredText(gc, self.sizePillRect, pillLabel, pillTextY)
 
     -- Left-anchored live Primary & Secondary stamp swatches when profile is available.
@@ -580,15 +654,21 @@ function M.new(options)
 
     -- Middle status text: warning, hovered glyph name, or active primary glyph name + orientation badge.
     local label
-    if drawing.missingPrimary then
+    if self.usedStatus then
+      label = self.usedStatus
+    elseif drawing.missingPrimary then
       label = "Select a primary stamp"
     elseif drawing.missingSecondary then
       label = "Right-click a glyph for secondary"
     elseif drawing.invalidSaved then
       label = "Select a glyph to restore stamps"
     elseif self.hoverGlyph then
-      local cp = utf8.codepoint(self.hoverGlyph)
+      local item = self.hoverGlyph
+      local cp = utf8.codepoint(type(item) == "table" and item.glyph or item)
       label = UnicodeNames.name(cp) or "UNKNOWN CHARACTER"
+      if type(item) == "table" then
+        label = string.format("%s: %d cells", label, item.count)
+      end
     else
       local name = self:glyphInfo(drawing)
       local badge = orientationBadge(drawing.flags)
@@ -600,7 +680,7 @@ function M.new(options)
       local fitted = Theme.fitText(gc, label, maxLabelW)
       if fitted ~= "" then
         local textSize = gc:measureText(fitted)
-        local textY = fy + 1 + math.max(0, (fh - 1 - (textSize.height or 8)) // 2)
+        local textY = fy + 1 + math.max(0, (fh - 1 - (textSize.height or 8)) // 2) + 1
         gc.color = (drawing.missingPrimary or drawing.missingSecondary or drawing.invalidSaved)
             and colors.selected
           or colors.text
@@ -624,67 +704,96 @@ function M.new(options)
     self:layoutGrid(rect.width, rect.height, rect.x, rect.y)
     local grid = self.gridLayout
     Theme.previewSurface(gc, rect, GRID_PADDING)
-    if self.index then
-      local cell = self.gridLayoutCellSize
-      local visible = {}
-      for n = 0, grid.columns * grid.rows - 1 do
-        local glyphKey = self.filtered[self.currentScrollRow * grid.columns + n + 1]
-        if not glyphKey then
-          break
-        end
-        local x, y = grid.x + n % grid.columns * cell + 1, grid.y + n // grid.columns * cell + 1
-        local source = self.index.glyphs[glyphKey]
-        if source then
-          visible[glyphKey] = true
-          local image = self.previews[glyphKey]
-          if not image then
-            local mask = source.tile.image
-            local transformed = drawing.flags ~= 0 and Transforms.renderMask(mask, drawing.flags)
-              or mask
-            image = Profile.colorize(transformed, drawing.fg, drawing.bg)
-            self.previews[glyphKey] = image
+    if (self.used or self.recent) and #self.filtered == 0 then
+      local message
+      if self.used then
+        message = self.usedStatus
+          or (#self.used.entries == 0 and "No used glyphs" or "No matching glyphs")
+      else
+        local hasSupportedRecent = false
+        if self.index then
+          for _, rkey in ipairs(self.recent) do
+            local source = self.index.glyphs[rkey]
+            if source and not source.meta.renderFallback then
+              hasSupportedRecent = true
+              break
+            end
           end
-          local previewSize = math.max(1, cell - 4)
-          local scale = math.min(previewSize / image.width, previewSize / image.height)
-          local w, h =
-            math.max(1, math.floor(image.width * scale)),
-            math.max(1, math.floor(image.height * scale))
-          gc:drawImage(
-            image,
-            Rectangle(0, 0, image.width, image.height),
-            Rectangle(x + (cell - 2 - w) // 2, y + (cell - 2 - h) // 2, w, h)
-          )
-          Theme.glyphSelection(
-            gc,
-            x,
-            y,
-            cell,
-            glyphKey == drawing.glyph,
-            glyphKey == drawing.bgGlyph
-          )
         end
+        message = self.recentStatus
+          or (hasSupportedRecent and "No matching glyphs" or "No recently used glyphs")
       end
-      for glyphKey in pairs(self.previews) do
-        if not visible[glyphKey] then
-          self.previews[glyphKey] = nil
+      if gc:measureText(message).width > rect.width - 12 then
+        while #message > 0 and gc:measureText(message .. "...").width > rect.width - 12 do
+          message = message:sub(1, -2)
         end
+        message = message .. "..."
       end
-      if self:maxScrollRow() > 0 then
-        local thumbY, thumbHeight = self:scrollMetrics()
-        local suffix = (self.scrollbarHot or self.scrollbarDrag ~= nil) and "_hot" or ""
-        gc.color = gc.theme.color.editor_face
-        gc:fillRect(
-          Rectangle(grid.trackX + SCROLL_TRACK_WIDTH, grid.trackY, SCROLL_GUTTER, grid.trackHeight)
-        )
-        gc:drawThemeRect(
-          "mini_scrollbar_bg" .. suffix,
-          Rectangle(grid.trackX, grid.trackY, SCROLL_TRACK_WIDTH, grid.trackHeight)
-        )
-        gc:drawThemeRect(
-          "mini_scrollbar_thumb" .. suffix,
-          Rectangle(grid.trackX, thumbY, SCROLL_WIDTH, thumbHeight)
-        )
+      gc.color = gc.theme.color.text
+      Theme.drawCenteredText(
+        gc,
+        { x = rect.x, y = rect.y, width = rect.width, height = grid.height },
+        message
+      )
+    end
+    local cell = self.gridLayoutCellSize
+    local visible = {}
+    for n = 0, (self.index and grid.columns * grid.rows or 0) - 1 do
+      local item = self.filtered[self.currentScrollRow * grid.columns + n + 1]
+      if not item then
+        break
       end
+      local key = type(item) == "table" and item.glyph or item
+      local flags = type(item) == "table" and item.flags or drawing.flags
+      local previewId = key .. "\0" .. flags
+      local x, y = grid.x + n % grid.columns * cell + 1, grid.y + n // grid.columns * cell + 1
+      local source = self.index.glyphs[key]
+      if source then
+        visible[previewId] = true
+        local image = self.previews[previewId]
+        if not image then
+          local mask = source.tile.image
+          local transformed = flags ~= 0 and Transforms.renderMask(mask, flags) or mask
+          image = Profile.colorize(transformed, drawing.fg, drawing.bg)
+          self.previews[previewId] = image
+        end
+        local previewSize = math.max(1, cell - 4)
+        local scale = math.min(previewSize / image.width, previewSize / image.height)
+        local w, h =
+          math.max(1, math.floor(image.width * scale)),
+          math.max(1, math.floor(image.height * scale))
+        local previewX = x + (cell - 2 - w) // 2
+        local previewY = y + (cell - 2 - h) // 2
+        gc:drawImage(
+          image,
+          Rectangle(0, 0, image.width, image.height),
+          Rectangle(previewX, previewY, w, h)
+        )
+        local primary = key == drawing.glyph and (not self.used or flags == drawing.flags)
+        local secondary = key == drawing.bgGlyph and (not self.used or flags == drawing.bgFlags)
+        Theme.glyphSelection(gc, x, y, cell, primary, secondary)
+      end
+    end
+    for previewId in pairs(self.previews) do
+      if not visible[previewId] then
+        self.previews[previewId] = nil
+      end
+    end
+    if self.index and self:maxScrollRow() > 0 then
+      local thumbY, thumbHeight = self:scrollMetrics()
+      local suffix = (self.scrollbarHot or self.scrollbarDrag ~= nil) and "_hot" or ""
+      gc.color = gc.theme.color.editor_face
+      gc:fillRect(
+        Rectangle(grid.trackX + SCROLL_TRACK_WIDTH, grid.trackY, SCROLL_GUTTER, grid.trackHeight)
+      )
+      gc:drawThemeRect(
+        "mini_scrollbar_bg" .. suffix,
+        Rectangle(grid.trackX, grid.trackY, SCROLL_TRACK_WIDTH, grid.trackHeight)
+      )
+      gc:drawThemeRect(
+        "mini_scrollbar_thumb" .. suffix,
+        Rectangle(grid.trackX, thumbY, SCROLL_WIDTH, thumbHeight)
+      )
     end
     paintFooter(gc, rect, drawing)
   end
@@ -702,6 +811,15 @@ function M.new(options)
     -- fallback font with different baseline metrics in Aseprite.
     local range = first == 0 and "0 glyphs"
       or string.format("%d-%d of %d glyphs", first, last, #self.filtered)
+    if self.used and self.usedStatus then
+      return self.usedStatus, range
+    end
+    if self.used and type(self.hoverGlyph) == "table" then
+      local item = self.hoverGlyph
+      local codepoint = utf8.codepoint(item.glyph)
+      local name = UnicodeNames.name(codepoint) or "UNKNOWN CHARACTER"
+      return string.format("%s: %d cells", name, item.count), range
+    end
     if drawing.primaryEmpty then
       return "NO PRIMARY STAMP", range
     end
@@ -712,7 +830,7 @@ function M.new(options)
       and self.index.glyphs[drawing.glyph]
       and self.index.glyphs[drawing.glyph].meta.renderFallback
     then
-      name = string.format("U+%04X · %s · Missing in font · shown as space", codepoint, name)
+      name = string.format("%s · Missing in font · shown as space", name)
     end
     return name, range
   end
@@ -858,6 +976,8 @@ function M.new(options)
   ---Clear active profile, cached previews, and transient pointer state.
   function self:clear()
     self:setProfile(nil)
+    self:setUsed(nil, nil)
+    self:setRecent(nil, nil)
     self.scrollbarDrag, self.scrollbarHot = nil, false
     self.hoverGlyph, self.sizePillHot, self.sizePillRect = nil, false, nil
   end

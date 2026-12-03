@@ -36,6 +36,7 @@ function M.new(options)
     secondaryFg = "#ffffffff",
     secondaryBg = "#000000ff",
     suppressionDepth = 0,
+    usageUnchangedDepth = 0,
     subscriptions = {},
     spriteListeners = {},
     deferred = {},
@@ -115,6 +116,25 @@ function M.new(options)
       error(result, 0)
     end
     return result
+  end
+
+  ---Run a known stamp-only operation without invalidating cell usage.
+  ---@param fn fun(): any Stamp-only callback.
+  ---@return any result Callback result.
+  function session:withUsageUnchanged(fn)
+    state.usageUnchangedDepth = state.usageUnchangedDepth + 1
+    local ok, result = pcall(fn)
+    state.usageUnchangedDepth = state.usageUnchangedDepth - 1
+    if not ok then
+      error(result, 0)
+    end
+    return result
+  end
+
+  ---Check whether the current synchronous change only prepares or saves stamps.
+  ---@return boolean unchanged Whether cell usage is unaffected.
+  function session:isUsageUnchanged()
+    return state.usageUnchangedDepth > 0
   end
 
   ---Find the active valid text layer and its sprite.
@@ -257,18 +277,19 @@ function M.new(options)
   ---Select and prepare a glyph for the requested mouse button.
   ---@param button integer Native mouse button.
   ---@param key string Glyph key.
-  function session:selectGlyph(button, key)
+  ---@param orientation? integer Explicit orientation, or nil for the current grid orientation.
+  function session:selectGlyph(button, key, orientation)
     if self:isBusy() then
       return
     end
     self:ensureActive()
+    local flags = orientation == nil and (state.flags or 0) or orientation
     if button == MouseButton.RIGHT then
-      state.bgFlags = state.flags or 0
-      self:prepare(MouseButton.RIGHT, key, state.flags or 0)
+      self:prepare(MouseButton.RIGHT, key, flags)
     else
       state.glyph = key
       changed()
-      self:prepare(MouseButton.LEFT, key, state.flags or 0)
+      self:prepare(MouseButton.LEFT, key, flags)
     end
   end
 
@@ -392,7 +413,9 @@ function M.new(options)
       return
     end
     self:withSuppression(function()
-      StampState.write(sprite, layer, snapshot)
+      self:withUsageUnchanged(function()
+        StampState.write(sprite, layer, snapshot)
+      end)
     end)
     state.lastPersisted = encoded
     state.deferred[layerKey(layer)] = nil
@@ -627,7 +650,9 @@ function M.new(options)
           state.deferred[key] = nil
         else
           self:withSuppression(function()
-            StampState.write(sprite, deferred.layer, deferred.snapshot)
+            self:withUsageUnchanged(function()
+              StampState.write(sprite, deferred.layer, deferred.snapshot)
+            end)
           end)
           state.deferred[key] = nil
         end
@@ -648,8 +673,10 @@ function M.new(options)
     end
     state.spriteListeners, state.observedSprite = {}, sprite
     if sprite then
-      state.spriteListeners[#state.spriteListeners + 1] = sprite.events:on("change", function()
-        Profile.invalidate()
+      state.spriteListeners[#state.spriteListeners + 1] = sprite.events:on("change", function(ev)
+        if not self:isUsageUnchanged() or (ev and ev.fromUndo) then
+          Profile.invalidate()
+        end
         changed()
       end)
       state.spriteListeners[#state.spriteListeners + 1] = sprite.events:on("beforesave", function()

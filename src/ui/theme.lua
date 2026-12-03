@@ -182,7 +182,8 @@ function M.fitText(gc, text, maxWidth)
   while low < high do
     local middle = (low + high + 1) // 2
     local nextByte = utf8.offset(text, middle + 1)
-    local prefix = nextByte and text:sub(1, nextByte - 1) or text
+    local raw = nextByte and text:sub(1, nextByte - 1) or text
+    local prefix = raw:gsub("%s+$", "")
     if gc:measureText(prefix .. suffix).width <= maxWidth then
       low = middle
     else
@@ -190,7 +191,8 @@ function M.fitText(gc, text, maxWidth)
     end
   end
   local nextByte = utf8.offset(text, low + 1)
-  return (nextByte and text:sub(1, nextByte - 1) or text) .. suffix
+  local prefix = (nextByte and text:sub(1, nextByte - 1) or text):gsub("%s+$", "")
+  return prefix .. suffix
 end
 
 ---Select a legible disabled icon color that maintains contrast in both dark and light themes.
