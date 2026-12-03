@@ -58,7 +58,7 @@ assert(
     and cropped.entries[2].glyph == "B"
 )
 layer.isVisible, layer.isEditable = true, true
-controller.panel = { data = { glyphView = "Used: current frame" } }
+controller.panel = { data = { group = "Most used: current frame" } }
 app.frame = sprite.frames[1]
 controller.drawing:panelOpened(false)
 controller:tickUsed()
@@ -250,7 +250,7 @@ rect:deleteLayer(otherLayer)
 rect:deleteLayer(raster)
 app.layer = text
 -- The panel scan invalidates on edits and cancels stale work on site changes.
-controller.panel = { data = { glyphView = "Used: all frames" } }
+controller.panel = { data = { group = "Most used: all frames" } }
 controller:tickUsed()
 controller:tickUsed()
 while controller.used.task do
@@ -338,29 +338,9 @@ function context:restore()
 end
 function context:drawImage(image, x, y)
   if type(x) == "number" then
-    assert(self.blendMode == BlendMode.DIFFERENCE)
-    local preview = assert(self.lastPreview)
-    assert(
-      x > preview.x
-        and y > preview.y
-        and x + image.width < preview.x + preview.width
-        and y + image.height < preview.y + preview.height,
-      "Count overlay must fit inside the glyph preview"
-    )
-    local transparent, opaque = false, false
-    for y = 0, image.height - 1 do
-      for col = 0, image.width - 1 do
-        if pc.rgbaA(image:getPixel(col, y)) == 0 then
-          transparent = true
-        else
-          opaque = true
-        end
-      end
-    end
-    assert(transparent and opaque, "Count overlay must have a transparent background")
     self.counts = self.counts + 1
   else
-    assert(self.blendMode == BlendMode.SRC_OVER, "Count blend leaked into a glyph preview")
+    assert(self.blendMode == BlendMode.SRC_OVER, "Unexpected blend mode on glyph preview")
     self.lastPreview = y
     self.glyphs = self.glyphs + 1
   end
@@ -374,7 +354,7 @@ browser:paint({ context = context }, {
   bgGlyph = "A",
   missingPrimary = true,
 })
-assert(context.glyphs == 8 and context.counts == 8 and context.blendMode == BlendMode.SRC_OVER)
+assert(context.glyphs == 8 and context.counts == 0 and context.blendMode == BlendMode.SRC_OVER)
 local firstEntry = controller.used.result.entries[1]
 firstEntry.count = 36
 for _, cellSize in ipairs({ 12, 20, 28, 36 }) do
@@ -389,7 +369,7 @@ for _, cellSize in ipairs({ 12, 20, 28, 36 }) do
     bgGlyph = "A",
     missingPrimary = true,
   })
-  assert(context.glyphs == 8 and context.blendMode == BlendMode.SRC_OVER)
+  assert(context.glyphs == 8 and context.counts == 0 and context.blendMode == BlendMode.SRC_OVER)
 end
 firstEntry.count = 2
 browser:setGridCellSize(20)
@@ -431,7 +411,7 @@ controller.used.task = {
     canceled = true
   end,
 }
-controller.panel.data.glyphView = "All characters"
+controller.panel.data.group = "All characters"
 controller:tickUsed()
 assert(canceled and not controller.used)
 controller.panel = nil

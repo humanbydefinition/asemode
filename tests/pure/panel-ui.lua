@@ -442,4 +442,129 @@ return function(test)
       error(err)
     end
   end)
+
+  test(
+    "recently used view preserves MRU order, filters to active font, and stays stable while open",
+    function()
+      local previousApp, previousRectangle = app, Rectangle
+      app = {
+        pixelColor = { TILE_XFLIP = 0x10000000, TILE_YFLIP = 0x20000000, TILE_DFLIP = 0x40000000 },
+      }
+      Rectangle = makeRect
+      local ok, err = pcall(function()
+        local GlyphBrowser = require("src.ui.glyph_browser")
+        local browser = GlyphBrowser.new({
+          gridCellSize = 20,
+          changed = function() end,
+          select = function() end,
+        })
+        local index = {
+          profile = { name = "TestFont" },
+          supportedOrder = { "A", "B", "C" },
+          missingOrder = { "🦄" },
+          glyphs = {
+            A = { meta = {}, tile = { image = { width = 8, height = 8 } } },
+            B = { meta = {}, tile = { image = { width = 8, height = 8 } } },
+            C = { meta = {}, tile = { image = { width = 8, height = 8 } } },
+            ["🦄"] = {
+              meta = { renderFallback = "space" },
+              tile = { image = { width = 8, height = 8 } },
+            },
+          },
+        }
+        browser:setProfile(index)
+        -- Includes unsupported glyph "Ω", fallback glyph "🦄", and duplicate "A".
+        browser:setRecent({ "C", "Ω", "A", "🦄", "A", "B" })
+        browser:setQuery("", "All characters")
+        local keys = browser:keys()
+        assert(#keys == 3 and keys[1] == "C" and keys[2] == "A" and keys[3] == "B")
+
+        -- Search filters inside Recently used by name and codepoint.
+        browser:setQuery("letter b", "All characters")
+        keys = browser:keys()
+        assert(#keys == 1 and keys[1] == "B")
+        browser:setQuery("U+0043", "All characters")
+        keys = browser:keys()
+        assert(#keys == 1 and keys[1] == "C")
+
+        -- Empty-state text distinguishes empty history vs unmatched search.
+        local paintedTexts = {}
+        local gc = {
+          theme = {
+            color = {
+              window_face = { red = 44, green = 44, blue = 48, alpha = 255 },
+              editor_face = { red = 32, green = 33, blue = 37, alpha = 255 },
+              text = { red = 220, green = 220, blue = 220, alpha = 255 },
+              selected = { red = 240, green = 200, blue = 90, alpha = 255 },
+              disabled = { red = 90, green = 90, blue = 90, alpha = 255 },
+            },
+          },
+          drawThemeRect = function() end,
+          fillRect = function() end,
+          fillText = function(_, text)
+            paintedTexts[#paintedTexts + 1] = text
+          end,
+          measureText = function(_, text)
+            return { width = #text * 6, height = 8 }
+          end,
+        }
+        browser:setQuery("zzzz", "All characters")
+        browser:paint({ context = gc }, {
+          glyph = "A",
+          bgGlyph = "B",
+          fg = "#ffffffff",
+          bg = "#000000ff",
+          flags = 0,
+          bgFlags = 0,
+          missingPrimary = true,
+        }, { x = 0, y = 0, width = 184, height = 200 })
+        local sawNoMatching = false
+        for _, text in ipairs(paintedTexts) do
+          if text == "No matching glyphs" then
+            sawNoMatching = true
+          end
+        end
+        assert(sawNoMatching)
+
+        paintedTexts = {}
+        browser:setRecent({ "Ω", "🦄" })
+        browser:setQuery("", "All characters")
+        browser:paint({ context = gc }, {
+          glyph = "A",
+          bgGlyph = "B",
+          fg = "#ffffffff",
+          bg = "#000000ff",
+          flags = 0,
+          bgFlags = 0,
+          missingPrimary = true,
+        }, { x = 0, y = 0, width = 184, height = 200 })
+        local sawNoRecent = false
+        for _, text in ipairs(paintedTexts) do
+          if text == "No recently used glyphs" then
+            sawNoRecent = true
+          end
+        end
+        assert(sawNoRecent)
+
+        -- Disabling recent view restores normal supported order.
+        browser:setRecent(nil)
+        browser:setQuery("", "All characters")
+        keys = browser:keys()
+        assert(#keys == 3 and keys[1] == "A" and keys[2] == "B" and keys[3] == "C")
+
+        -- Theme.fitText trims trailing spaces before appending the ellipsis.
+        local fitGc = {
+          measureText = function(_, text)
+            return { width = #text * 6, height = 8 }
+          end,
+        }
+        assert(Theme.fitText(fitGc, "LATIN CAPITAL LETTER C", 16 * 6) == "LATIN CAPITAL...")
+        assert(Theme.fitText(fitGc, "LATIN CAPITAL LETTER C", 17 * 6) == "LATIN CAPITAL...")
+      end)
+      app, Rectangle = previousApp, previousRectangle
+      if not ok then
+        error(err)
+      end
+    end
+  )
 end

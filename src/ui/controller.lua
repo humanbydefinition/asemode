@@ -23,6 +23,16 @@ local M = {}
 
 local GRID_CELL_DEFAULT = Settings.GRID_CELL_DEFAULT
 local DOCUMENT_HEADER_HEIGHT = 14
+local RECENTLY_USED = "Recently used"
+local USED_ALL_FRAMES = "Most used: all frames"
+local USED_CURRENT_FRAME = "Most used: current frame"
+
+---Check whether a group dropdown option selects a Used-glyphs view.
+---@param option? string Selected option in the category dropdown.
+---@return boolean isUsed True when option selects a Used-glyphs view.
+local function isUsedGroup(option)
+  return option == USED_ALL_FRAMES or option == USED_CURRENT_FRAME
+end
 
 ---Split the unified workspace canvas into left glyph viewport and right tool rail rectangles.
 ---@param width number Total workspace canvas width.
@@ -95,10 +105,13 @@ function M.new(plugin, options)
       end
     end,
     remember = function(key)
+      if type(key) ~= "string" or key == "" then
+        return
+      end
       local recent = self.plugin.preferences.recent or {}
       local result = { key }
       for _, old in ipairs(recent) do
-        if old ~= key and #result < 64 then
+        if type(old) == "string" and old ~= key and #result < 64 then
           result[#result + 1] = old
         end
       end
@@ -165,13 +178,13 @@ function M.new(plugin, options)
     if not self.panel then
       return
     end
-    local mode = self.panel.data.glyphView or "All characters"
-    if mode == "All characters" then
+    local mode = self.panel.data.group or "All characters"
+    if not isUsedGroup(mode) then
       self:closeUsed()
       return
     end
     local sprite, layer = self.drawing:active()
-    local frame = mode == "Used: current frame" and app.frame and app.frame.frameNumber or nil
+    local frame = mode == USED_CURRENT_FRAME and app.frame and app.frame.frameNumber or nil
     local used = self.used
     if not used or used.sprite ~= sprite or used.layer ~= layer or used.frame ~= frame then
       self:closeUsed()
@@ -458,10 +471,37 @@ function M.new(plugin, options)
     self.pasteSelectionEnabled = replaceEnabled and self.document:canPasteCells() or false
     local index = sprite and Profile.index(sprite, Model.meta(layer).fontProfileId) or nil
     self.browser:setProfile(index)
-    local mode = self.panel.data.glyphView or "All characters"
-    if mode == "All characters" then
+    local selected = self.panel.data.group or "All characters"
+    local options = { "All characters", RECENTLY_USED, USED_ALL_FRAMES, USED_CURRENT_FRAME }
+    local found = selected == "All characters" or selected == RECENTLY_USED or isUsedGroup(selected)
+    for _, group in ipairs(self.browser:groups()) do
+      options[#options + 1] = group
+      if group == selected then
+        found = true
+      end
+    end
+    if not found then
+      selected = "All characters"
+    end
+    local usingUsedView = isUsedGroup(selected)
+    if selected == RECENTLY_USED then
       self.browser:setUsed(nil, nil)
+      if not self.recentSnapshot or #self.recentSnapshot == 0 then
+        self.recentSnapshot = U.copy(self.plugin.preferences.recent or {})
+      end
+      local status
+      if not sprite then
+        status = Model.markedLayer(app.sprite, app.layer) and "Asemode layer unavailable"
+          or "Select an Asemode layer"
+      end
+      self.browser:setRecent(self.recentSnapshot, status)
+      self.browser:setQuery(self.panel.data.search or "", "All characters")
+    elseif not usingUsedView then
+      self.browser:setUsed(nil, nil)
+      self.browser:setRecent(nil, nil)
+      self.browser:setQuery(self.panel.data.search or "", selected)
     else
+      self.browser:setRecent(nil, nil)
       local used = self.used
       local status
       if not sprite then
@@ -477,10 +517,10 @@ function M.new(plugin, options)
         status = tostring(used.result.invalid) .. " invalid cells skipped"
       end
       self.browser:setUsed(used and used.result or { entries = {} }, status, used and used.error)
+      self.browser:setQuery(self.panel.data.search or "", "All characters")
     end
-    self.browser:setQuery(self.panel.data.search or "", self.panel.data.group or "All characters")
     local scroll = self.pendingViewScroll or self.pendingUsedScroll
-    if scroll ~= nil and (mode == "All characters" or self.used and self.used.result) then
+    if scroll ~= nil and (not usingUsedView or self.used and self.used.result) then
       self.pendingViewScroll, self.pendingUsedScroll = nil, nil
       self.browser:setScrollRow(scroll)
     end
@@ -509,17 +549,6 @@ function M.new(plugin, options)
       end
     elseif not Model.markedLayer(app.sprite, app.layer) then
       self.documentFontName = ""
-    end
-    local options, selected = { "All characters" }, self.panel.data.group or "All characters"
-    local found = selected == "All characters"
-    for _, group in ipairs(self.browser:groups()) do
-      options[#options + 1] = group
-      if group == selected then
-        found = true
-      end
-    end
-    if not found then
-      selected = "All characters"
     end
     local optionKey = table.concat(options, "\0")
     local optionsChanged = optionKey ~= self.groupOptionsKey
@@ -566,6 +595,7 @@ function M.new(plugin, options)
         self:savePanelBounds(d.bounds)
         self.drawing:panelClosed()
         self.panel = nil
+        self.recentSnapshot = nil
         self:closeUsed()
         if self.usedTimer then
           self.usedTimer:stop()
@@ -599,7 +629,8 @@ function M.new(plugin, options)
         self.dirty = true
       end
     end)
-    self.lastGlyphView = "All characters"
+    self.lastGroup = "All characters"
+    self.recentSnapshot = nil
     self.pendingViewScroll, self.pendingUsedScroll = nil, nil
     self.fitDefaultPanelSize = not self.panelBounds
     local sprite = self.drawing:active()
@@ -632,30 +663,23 @@ function M.new(plugin, options)
       })
       :combobox({
         id = "group",
-        options = { "All characters" },
+        options = { "All characters", RECENTLY_USED, USED_ALL_FRAMES, USED_CURRENT_FRAME },
         option = "All characters",
         onchange = function()
-          self.browser:setScrollRow(0)
-          self.dirty = true
-        end,
-      })
-      :newrow()
-      :combobox({
-        id = "glyphView",
-        options = { "All characters", "Used: all frames", "Used: current frame" },
-        option = "All characters",
-        onchange = function()
+          local previous = self.lastGroup or "All characters"
+          local nextGroup = d.data.group or "All characters"
           self.viewScroll = self.viewScroll or {}
-          self.viewScroll[self.lastGlyphView or "All characters"] = self.browser:scrollRow()
-          self.lastGlyphView = d.data.glyphView
-          self.pendingViewScroll = self.viewScroll[self.lastGlyphView] or 0
+          self.viewScroll[previous] = self.browser:scrollRow()
+          self.lastGroup = nextGroup
+          self.pendingViewScroll = self.viewScroll[nextGroup] or 0
           self.pendingUsedScroll = nil
           self:closeUsed()
-          if self.lastGlyphView == "All characters" then
-            if self.usedTimer then
-              self.usedTimer:stop()
-            end
+          if nextGroup == RECENTLY_USED then
+            self.recentSnapshot = U.copy(self.plugin.preferences.recent or {})
           else
+            self.recentSnapshot = nil
+          end
+          if isUsedGroup(nextGroup) then
             if not self.usedTimer then
               self.usedTimer = Timer({
                 interval = 0.025,
@@ -670,6 +694,18 @@ function M.new(plugin, options)
               })
             end
             self.usedTimer:start()
+          else
+            if self.usedTimer then
+              self.usedTimer:stop()
+            end
+            if
+              not isUsedGroup(previous)
+              and previous ~= RECENTLY_USED
+              and nextGroup ~= RECENTLY_USED
+            then
+              self.pendingViewScroll = nil
+              self.browser:setScrollRow(0)
+            end
           end
           self.dirty = true
         end,

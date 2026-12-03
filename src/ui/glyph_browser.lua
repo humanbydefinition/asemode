@@ -60,37 +60,6 @@ local function orientationBadge(flags)
   return ""
 end
 
--- Aseprite's canvas text renderer ignores blendMode. Draw a tiny transparent
--- bitmap instead so difference blending affects only the number pixels.
-local DIGITS = {
-  ["0"] = { "111", "101", "101", "101", "111" },
-  ["1"] = { "010", "110", "010", "010", "111" },
-  ["2"] = { "111", "001", "111", "100", "111" },
-  ["3"] = { "111", "001", "111", "001", "111" },
-  ["4"] = { "101", "101", "111", "001", "001" },
-  ["5"] = { "111", "100", "111", "001", "111" },
-  ["6"] = { "111", "100", "111", "101", "111" },
-  ["7"] = { "111", "001", "010", "010", "010" },
-  ["8"] = { "111", "101", "111", "101", "111" },
-  ["9"] = { "111", "101", "111", "001", "111" },
-}
-
-local function countImage(label)
-  local image = Image(#label * 4 - 1, 5, ColorMode.RGB)
-  local white = app.pixelColor.rgba(255, 255, 255, 255)
-  for digit = 1, #label do
-    local rows = DIGITS[label:sub(digit, digit)]
-    for y = 1, 5 do
-      for x = 1, 3 do
-        if rows[y]:sub(x, x) == "1" then
-          image:drawPixel((digit - 1) * 4 + x - 1, y - 1, white)
-        end
-      end
-    end
-  end
-  return image
-end
-
 ---Find the nearest valid grid cell size from supported presets.
 ---@param value any Target numeric size.
 ---@return integer size Closest supported grid cell size.
@@ -207,6 +176,9 @@ function M.new(options)
   end
 
   ---Set the current usage result. Nil disables the Used view.
+  ---@param result? table Scan result `{ entries = table[], invalid = integer }`, or nil.
+  ---@param status? string Optional status message shown in footer/empty grid.
+  ---@param detail? string Optional detailed error message for tooltip.
   function self:setUsed(result, status, detail)
     if self.used == result and self.usedStatus == status and self.usedDetail == detail then
       return
@@ -214,6 +186,18 @@ function M.new(options)
     self.used, self.usedStatus, self.usedDetail, self.hoverGlyph = result, status, detail, nil
     self.errorTipShown = false
     self.filterValid, self.previewKey = false, nil
+  end
+
+  ---Set the ordered list of recently used glyph keys. Nil disables the Recently used view.
+  ---@param keys? string[] MRU list of glyph keys, or nil to disable.
+  ---@param status? string Optional status message when no active layer is selected.
+  function self:setRecent(keys, status)
+    local keySig = keys and table.concat(keys, "\0") or nil
+    if self.recentKey == keySig and self.recentStatus == status then
+      return
+    end
+    self.recent, self.recentKey, self.recentStatus, self.hoverGlyph = keys, keySig, status, nil
+    self.filterValid = false
   end
 
   ---Filter visible glyphs by search query and group category.
@@ -226,30 +210,47 @@ function M.new(options)
     end
     self.query, self.groupName, self.filtered, self.filterValid = query, groupName, {}, true
     if self.index then
-      local selected
-      for _, group in ipairs(self.groupList) do
-        if group.name == groupName then
-          selected = group
-          break
+      if self.recent and not self.used then
+        local seen = {}
+        for _, key in ipairs(self.recent) do
+          if type(key) == "string" and not seen[key] then
+            seen[key] = true
+            local source = self.index.glyphs[key]
+            if source and not source.meta.renderFallback then
+              local cp = utf8.codepoint(key)
+              local codepointMatch = tonumber(query:match("^u%+(%x+)$") or "", 16) == cp
+              if UnicodeNames.matches(cp, query) or codepointMatch then
+                self.filtered[#self.filtered + 1] = key
+              end
+            end
+          end
         end
-      end
-      local order = selected and selected.glyphs or self.index.supportedOrder
-      local allowed = {}
-      for _, key in ipairs(order) do
-        allowed[key] = true
-      end
-      local items = self.used and self.used.entries or order
-      for _, item in ipairs(items) do
-        local key = type(item) == "table" and item.glyph or item
-        local cp = utf8.codepoint(key)
-        local codepointMatch = tonumber(query:match("^u%+(%x+)$") or "", 16) == cp
-        local missingMatch = groupName == "Missing in font" and query == key:lower()
-        if
-          self.index.glyphs[key]
-          and (not self.used or groupName == "All characters" or allowed[key])
-          and (UnicodeNames.matches(cp, query) or codepointMatch or missingMatch)
-        then
-          self.filtered[#self.filtered + 1] = item
+      else
+        local selected
+        for _, group in ipairs(self.groupList) do
+          if group.name == groupName then
+            selected = group
+            break
+          end
+        end
+        local order = selected and selected.glyphs or self.index.supportedOrder
+        local allowed = {}
+        for _, key in ipairs(order) do
+          allowed[key] = true
+        end
+        local items = self.used and self.used.entries or order
+        for _, item in ipairs(items) do
+          local key = type(item) == "table" and item.glyph or item
+          local cp = utf8.codepoint(key)
+          local codepointMatch = tonumber(query:match("^u%+(%x+)$") or "", 16) == cp
+          local missingMatch = groupName == "Missing in font" and query == key:lower()
+          if
+            self.index.glyphs[key]
+            and (not self.used or groupName == "All characters" or allowed[key])
+            and (UnicodeNames.matches(cp, query) or codepointMatch or missingMatch)
+          then
+            self.filtered[#self.filtered + 1] = item
+          end
         end
       end
     end
@@ -618,7 +619,8 @@ function M.new(options)
     gc.color = colors.window_face
     gc:fillRect(Rectangle(pillX + 1, pillY + 1, math.max(0, pillW - 2), math.max(0, pillH - 2)))
     gc.color = self.sizePillHot and (colors.button_hot_text or colors.text) or colors.text
-    local pillTextY = pillY + math.max(0, (pillH - (measuredPill.height or 8)) // 2)
+    -- Shift +1px downward to optically center cap-height on the shared footer baseline.
+    local pillTextY = pillY + math.max(0, (pillH - (measuredPill.height or 8)) // 2) + 1
     Theme.drawCenteredText(gc, self.sizePillRect, pillLabel, pillTextY)
 
     -- Left-anchored live Primary & Secondary stamp swatches when profile is available.
@@ -678,7 +680,7 @@ function M.new(options)
       local fitted = Theme.fitText(gc, label, maxLabelW)
       if fitted ~= "" then
         local textSize = gc:measureText(fitted)
-        local textY = fy + 1 + math.max(0, (fh - 1 - (textSize.height or 8)) // 2)
+        local textY = fy + 1 + math.max(0, (fh - 1 - (textSize.height or 8)) // 2) + 1
         gc.color = (drawing.missingPrimary or drawing.missingSecondary or drawing.invalidSaved)
             and colors.selected
           or colors.text
@@ -702,9 +704,25 @@ function M.new(options)
     self:layoutGrid(rect.width, rect.height, rect.x, rect.y)
     local grid = self.gridLayout
     Theme.previewSurface(gc, rect, GRID_PADDING)
-    if self.used and #self.filtered == 0 then
-      local message = self.usedStatus
-        or (#self.used.entries == 0 and "No used glyphs" or "No matching glyphs")
+    if (self.used or self.recent) and #self.filtered == 0 then
+      local message
+      if self.used then
+        message = self.usedStatus
+          or (#self.used.entries == 0 and "No used glyphs" or "No matching glyphs")
+      else
+        local hasSupportedRecent = false
+        if self.index then
+          for _, rkey in ipairs(self.recent) do
+            local source = self.index.glyphs[rkey]
+            if source and not source.meta.renderFallback then
+              hasSupportedRecent = true
+              break
+            end
+          end
+        end
+        message = self.recentStatus
+          or (hasSupportedRecent and "No matching glyphs" or "No recently used glyphs")
+      end
       if gc:measureText(message).width > rect.width - 12 then
         while #message > 0 and gc:measureText(message .. "...").width > rect.width - 12 do
           message = message:sub(1, -2)
@@ -719,8 +737,7 @@ function M.new(options)
       )
     end
     local cell = self.gridLayoutCellSize
-    local visible, visibleCounts = {}, {}
-    self.countPreviews = self.countPreviews or {}
+    local visible = {}
     for n = 0, (self.index and grid.columns * grid.rows or 0) - 1 do
       local item = self.filtered[self.currentScrollRow * grid.columns + n + 1]
       if not item then
@@ -755,28 +772,6 @@ function M.new(options)
         local primary = key == drawing.glyph and (not self.used or flags == drawing.flags)
         local secondary = key == drawing.bgGlyph and (not self.used or flags == drawing.bgFlags)
         Theme.glyphSelection(gc, x, y, cell, primary, secondary)
-        if type(item) == "table" then
-          local label = tostring(item.count)
-          local width = #label * 4 - 1
-          if width <= w - 2 and 5 <= h - 2 then
-            visibleCounts[label] = true
-            local overlay = self.countPreviews[label]
-            if not overlay then
-              overlay = countImage(label)
-              self.countPreviews[label] = overlay
-            end
-            gc:save()
-            gc.blendMode = BlendMode.DIFFERENCE
-            gc.color = Color({ r = 255, g = 255, b = 255, a = 255 })
-            gc:drawImage(overlay, previewX + w - width - 1, previewY + h - overlay.height - 1)
-            gc:restore()
-          end
-        end
-      end
-    end
-    for label in pairs(self.countPreviews) do
-      if not visibleCounts[label] then
-        self.countPreviews[label] = nil
       end
     end
     for previewId in pairs(self.previews) do
@@ -981,6 +976,8 @@ function M.new(options)
   ---Clear active profile, cached previews, and transient pointer state.
   function self:clear()
     self:setProfile(nil)
+    self:setUsed(nil, nil)
+    self:setRecent(nil, nil)
     self.scrollbarDrag, self.scrollbarHot = nil, false
     self.hoverGlyph, self.sizePillHot, self.sizePillRect = nil, false, nil
   end
