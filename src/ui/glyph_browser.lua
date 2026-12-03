@@ -19,6 +19,37 @@ local GRID_MIN_WIDTH = GRID_MIN_COLUMNS * GRID_CELL_DEFAULT
 local GRID_MIN_ROWS = 4
 local GRID_MIN_HEIGHT = GRID_MIN_ROWS * GRID_CELL_DEFAULT + 2 * GRID_PADDING
 
+-- Aseprite's canvas text renderer ignores blendMode. Draw a tiny transparent
+-- bitmap instead so difference blending affects only the number pixels.
+local DIGITS = {
+  ["0"] = { "111", "101", "101", "101", "111" },
+  ["1"] = { "010", "110", "010", "010", "111" },
+  ["2"] = { "111", "001", "111", "100", "111" },
+  ["3"] = { "111", "001", "111", "001", "111" },
+  ["4"] = { "101", "101", "111", "001", "001" },
+  ["5"] = { "111", "100", "111", "001", "111" },
+  ["6"] = { "111", "100", "111", "101", "111" },
+  ["7"] = { "111", "001", "010", "010", "010" },
+  ["8"] = { "111", "101", "111", "101", "111" },
+  ["9"] = { "111", "101", "111", "001", "111" },
+}
+
+local function countImage(label)
+  local image = Image(#label * 4 - 1, 5, ColorMode.RGB)
+  local white = app.pixelColor.rgba(255, 255, 255, 255)
+  for digit = 1, #label do
+    local rows = DIGITS[label:sub(digit, digit)]
+    for y = 1, 5 do
+      for x = 1, 3 do
+        if rows[y]:sub(x, x) == "1" then
+          image:drawPixel((digit - 1) * 4 + x - 1, y - 1, white)
+        end
+      end
+    end
+  end
+  return image
+end
+
 ---Find the nearest valid grid cell size from supported presets.
 ---@param value any Target numeric size.
 ---@return integer size Closest supported grid cell size.
@@ -99,6 +130,16 @@ function M.new(options)
     end
   end
 
+  ---Set the current usage result. Nil disables the Used view.
+  function self:setUsed(result, status, detail)
+    if self.used == result and self.usedStatus == status and self.usedDetail == detail then
+      return
+    end
+    self.used, self.usedStatus, self.usedDetail, self.hoverGlyph = result, status, detail, nil
+    self.errorTipShown = false
+    self.filterValid, self.previewKey = false, nil
+  end
+
   ---Filter visible glyphs by search query and group category.
   ---@param query? string Substring or codepoint query.
   ---@param groupName? string Category group name.
@@ -117,12 +158,22 @@ function M.new(options)
         end
       end
       local order = selected and selected.glyphs or self.index.supportedOrder
+      local allowed = {}
       for _, key in ipairs(order) do
+        allowed[key] = true
+      end
+      local items = self.used and self.used.entries or order
+      for _, item in ipairs(items) do
+        local key = type(item) == "table" and item.glyph or item
         local cp = utf8.codepoint(key)
-        local missingMatch = groupName == "Missing in font"
-          and (query == key:lower() or tonumber(query:match("^u%+(%x+)$") or "", 16) == cp)
-        if self.index.glyphs[key] and (UnicodeNames.matches(cp, query) or missingMatch) then
-          self.filtered[#self.filtered + 1] = key
+        local codepointMatch = tonumber(query:match("^u%+(%x+)$") or "", 16) == cp
+        local missingMatch = groupName == "Missing in font" and query == key:lower()
+        if
+          self.index.glyphs[key]
+          and (not self.used or groupName == "All characters" or allowed[key])
+          and (UnicodeNames.matches(cp, query) or codepointMatch or missingMatch)
+        then
+          self.filtered[#self.filtered + 1] = item
         end
       end
     end
@@ -186,7 +237,11 @@ function M.new(options)
     end
     local key = self:glyphAt(ev.x, ev.y)
     if key then
-      options.select(key, ev.button)
+      options.select(
+        type(key) == "table" and key.glyph or key,
+        ev.button,
+        type(key) == "table" and key.flags or nil
+      )
     end
   end
 
@@ -196,15 +251,32 @@ function M.new(options)
       return
     end
     local key = self:glyphAt(ev.x, ev.y)
+    if not key and self.usedDetail and not self.errorTipShown then
+      options.tooltip(self.usedDetail)
+      self.errorTipShown = true
+    end
     if key ~= self.hoverGlyph then
       self.hoverGlyph = key
+      options.changed()
+      local item = key
+      key = type(item) == "table" and item.glyph or item
       local source = self.index and self.index.glyphs[key]
-      if source and source.meta.renderFallback then
+      if type(item) == "table" then
+        local cp = utf8.codepoint(key)
+        local missing = source and source.meta.renderFallback and " · Missing in font" or ""
+        options.tooltip(
+          string.format(
+            "%s · %d cells%s",
+            UnicodeNames.name(cp) or "Unnamed character",
+            item.count,
+            missing
+          )
+        )
+      elseif source and source.meta.renderFallback then
         local cp = utf8.codepoint(key)
         options.tooltip(
           string.format(
-            "U+%04X · %s · Missing in font · shown as space",
-            cp,
+            "%s · Missing in font · shown as space",
             UnicodeNames.name(cp) or "Unnamed character"
           )
         )
@@ -336,39 +408,77 @@ function M.new(options)
     self:layoutGrid(gc.width, gc.height)
     local grid = self.gridLayout
     Theme.previewSurface(gc, nil, GRID_PADDING)
-    if not self.index then
-      return
+    if self.used and #self.filtered == 0 then
+      local message = self.usedStatus
+        or (#self.used.entries == 0 and "No used glyphs" or "No matching glyphs")
+      if gc:measureText(message).width > gc.width - 12 then
+        while #message > 0 and gc:measureText(message .. "...").width > gc.width - 12 do
+          message = message:sub(1, -2)
+        end
+        message = message .. "..."
+      end
+      gc.color = gc.theme.color.text
+      Theme.drawCenteredText(gc, { x = 0, y = 0, width = gc.width, height = gc.height }, message)
     end
     local cell = self.gridLayoutCellSize
-    local visible = {}
+    local visible, visibleCounts = {}, {}
+    self.countPreviews = self.countPreviews or {}
     for n = 0, grid.columns * grid.rows - 1 do
-      local key = self.filtered[self.currentScrollRow * grid.columns + n + 1]
-      if not key then
+      local item = self.filtered[self.currentScrollRow * grid.columns + n + 1]
+      if not item then
         break
       end
+      local key = type(item) == "table" and item.glyph or item
+      local flags = type(item) == "table" and item.flags or drawing.flags
+      local previewId = key .. "\0" .. flags
       local x, y = grid.x + n % grid.columns * cell + 1, grid.y + n // grid.columns * cell + 1
       local source = self.index.glyphs[key]
       if source then
-        visible[key] = true
-        local image = self.previews[key]
+        visible[previewId] = true
+        local image = self.previews[previewId]
         if not image then
           local mask = source.tile.image
-          local transformed = drawing.flags ~= 0 and Transforms.renderMask(mask, drawing.flags)
-            or mask
+          local transformed = flags ~= 0 and Transforms.renderMask(mask, flags) or mask
           image = Profile.colorize(transformed, drawing.fg, drawing.bg)
-          self.previews[key] = image
+          self.previews[previewId] = image
         end
         local previewSize = math.max(1, cell - 4)
         local scale = math.min(previewSize / image.width, previewSize / image.height)
         local w, h =
           math.max(1, math.floor(image.width * scale)),
           math.max(1, math.floor(image.height * scale))
+        local previewX = x + (cell - 2 - w) // 2
+        local previewY = y + (cell - 2 - h) // 2
         gc:drawImage(
           image,
           Rectangle(0, 0, image.width, image.height),
-          Rectangle(x + (cell - 2 - w) // 2, y + (cell - 2 - h) // 2, w, h)
+          Rectangle(previewX, previewY, w, h)
         )
-        Theme.glyphSelection(gc, x, y, cell, key == drawing.glyph, key == drawing.bgGlyph)
+        local primary = key == drawing.glyph and (not self.used or flags == drawing.flags)
+        local secondary = key == drawing.bgGlyph and (not self.used or flags == drawing.bgFlags)
+        Theme.glyphSelection(gc, x, y, cell, primary, secondary)
+        if type(item) == "table" then
+          local label = tostring(item.count)
+          local width = #label * 4 - 1
+          if width <= w - 2 and 5 <= h - 2 then
+            visibleCounts[label] = true
+            local overlay = self.countPreviews[label]
+            if not overlay then
+              overlay = countImage(label)
+              self.countPreviews[label] = overlay
+            end
+            gc:save()
+            gc.blendMode = BlendMode.DIFFERENCE
+            gc.color = Color({ r = 255, g = 255, b = 255, a = 255 })
+            gc:drawImage(overlay, previewX + w - width - 1, previewY + h - overlay.height - 1)
+            gc:restore()
+          end
+        end
+      end
+    end
+    for label in pairs(self.countPreviews) do
+      if not visibleCounts[label] then
+        self.countPreviews[label] = nil
       end
     end
     for key in pairs(self.previews) do
@@ -407,6 +517,15 @@ function M.new(options)
     -- fallback font with different baseline metrics in Aseprite.
     local range = first == 0 and "0 glyphs"
       or string.format("%d-%d of %d glyphs", first, last, #self.filtered)
+    if self.used and self.usedStatus then
+      return self.usedStatus, range
+    end
+    if self.used and type(self.hoverGlyph) == "table" then
+      local item = self.hoverGlyph
+      local codepoint = utf8.codepoint(item.glyph)
+      local name = UnicodeNames.name(codepoint) or "UNKNOWN CHARACTER"
+      return string.format("%s: %d cells", name, item.count), range
+    end
     if drawing.primaryEmpty then
       return "NO PRIMARY STAMP", range
     end
@@ -417,7 +536,7 @@ function M.new(options)
       and self.index.glyphs[drawing.glyph]
       and self.index.glyphs[drawing.glyph].meta.renderFallback
     then
-      name = string.format("U+%04X · %s · Missing in font · shown as space", codepoint, name)
+      name = string.format("%s · Missing in font · shown as space", name)
     end
     return name, range
   end

@@ -77,6 +77,15 @@ Manipulate stamps using the panel buttons or menu commands under **Sprite > Asem
 1. **Selecting Glyphs:** Left-click any grid cell to set the **Primary Stamp**; right-click to set the **Secondary Stamp**.
 2. **Filtering by Unicode Block:** Use the category dropdown (default: `"All characters"`) to jump between blocks present in the active font (such as *Basic Latin*, *Latin-1 Supplement*, *Box Drawing*, *Block Elements*, or *Geometric Shapes*).
 3. **Searching:** Type into the search field (`placeholder: "Character name"`) to filter by character name (e.g., `heart`, `arrow`, `box`) or code point (`U+2588`).
+4. **Used glyphs:** Select **Used: all frames** to browse cells on the active text layer across the animation, or **Used: current frame** to limit the list to the active frame. Each count is the number of occupied cells. Hover over a glyph to see its exact count; the grid also shows counts when they fit. A linked cel contributes once for each frame where it appears. Cells outside the canvas are excluded; partly visible cells are included.
+
+The Used view combines color variants and lists each orientation separately. Its previews and selected stamps use the current ink and cell colors. It includes transparent and hidden cells, so a count can include cells that do not change the visible composite. While the view updates after an edit, it keeps the previous counts visible and shows an updating status. A warning indicates when invalid cells were skipped. Repair the document or undo the edit that caused the warning before relying on the count.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../images/screenshots/dark/asemode-panel-used.png">
+  <source media="(prefers-color-scheme: light)" srcset="../images/screenshots/light/asemode-panel-used.png">
+  <img alt="The glyph browser showing counts for glyphs used on the active text layer." src="../images/screenshots/dark/asemode-panel-used.png" width="560">
+</picture>
 
 ---
 

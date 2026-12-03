@@ -99,10 +99,14 @@ end
 
 ---Calculate the FNV-1a hash of binary data.
 ---@param bytes string Input bytes.
+---@param checkpoint? fun() Cooperative callback for long inputs.
 ---@return string hash Eight lowercase hexadecimal digits.
-function M.hash(bytes)
+function M.hash(bytes, checkpoint)
   local value = 2166136261
   for i = 1, #bytes do
+    if checkpoint and i % 4096 == 0 then
+      checkpoint()
+    end
     value = ((value ~ bytes:byte(i)) * 16777619) & 0xffffffff
   end
   return string.format("%08x", value)

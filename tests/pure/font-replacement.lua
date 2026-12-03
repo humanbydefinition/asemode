@@ -918,9 +918,28 @@ return function(test)
         "orientedTile did not receive adopted displayed grid flags"
       )
 
+      drawing:selectGlyph(MouseButton.RIGHT, "1", yflip)
+      local usedSecondary = drawing:snapshot()
+      assert(usedSecondary.bgGlyph == "1" and usedSecondary.bgFlags == yflip)
+      assert(usedSecondary.glyph == "1" and usedSecondary.flags == xflip)
+      drawing:selectGlyph(MouseButton.LEFT, "0", 0)
+      local usedPrimary = drawing:snapshot()
+      assert(usedPrimary.glyph == "0" and usedPrimary.flags == 0)
+      assert(usedPrimary.bgGlyph == "1" and usedPrimary.bgFlags == yflip)
+
       profile.orientedTile = oldOrientedTile
     end
   )
+
+  test("stamp-only change guard resets after an error", function()
+    local ok = pcall(function()
+      drawing:withUsageUnchanged(function()
+        assert(drawing:isUsageUnchanged())
+        error("injected failure")
+      end)
+    end)
+    assert(not ok and not drawing:isUsageUnchanged())
+  end)
 
   test(
     "stamp action transforms can target the secondary stamp exclusively via right-click",

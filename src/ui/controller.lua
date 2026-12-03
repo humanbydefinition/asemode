@@ -12,6 +12,7 @@ local TaskRunner = require("src.ui.task_runner")
 local Drawing = require("src.session.drawing")
 local Projects = require("src.session.projects")
 local GlyphBrowser = require("src.ui.glyph_browser")
+local UsedGlyphs = require("src.document.used_glyphs")
 local Settings = require("src.core.settings")
 local Theme = require("src.ui.theme")
 local SettingsDialog = require("src.ui.settings_dialog")
@@ -127,13 +128,103 @@ function M.new(plugin, options)
     changed = function()
       self.dirty = true
     end,
-    select = function(key, button)
-      self.drawing:selectGlyph(button, key)
+    select = function(key, button, flags)
+      if flags ~= nil then
+        self.drawing:withUsageUnchanged(function()
+          self.drawing:selectGlyph(button, key, flags)
+        end)
+      else
+        self.drawing:selectGlyph(button, key)
+      end
     end,
     tooltip = function(message)
       app.tip(message)
     end,
   })
+
+  -- Sprite changes do not identify cells. Keep the old result visible while a
+  -- new read-only scan runs, and never publish a result from an older change.
+  function self:invalidateUsed()
+    local used = self.used
+    if not used then
+      return
+    end
+    used.generation = used.generation + 1
+    if used.result then
+      used.scroll = self.browser:scrollRow()
+    end
+    if used.task then
+      used.task:cancel()
+    end
+    used.task, used.error = nil, nil
+    used.stale = true
+    self.dirty = true
+  end
+
+  function self:closeUsed()
+    local used = self.used
+    if not used then
+      return
+    end
+    if used.task then
+      used.task:cancel()
+    end
+    if used.sprite and used.sprite.isValid and used.listener then
+      used.sprite.events:off(used.listener)
+    end
+    self.used = nil
+  end
+
+  function self:tickUsed()
+    if not self.panel then
+      return
+    end
+    local mode = self.panel.data.glyphView or "All characters"
+    if mode == "All characters" then
+      self:closeUsed()
+      return
+    end
+    local sprite, layer = self.drawing:active()
+    local frame = mode == "Used: current frame" and app.frame and app.frame.frameNumber or nil
+    local used = self.used
+    if not used or used.sprite ~= sprite or used.layer ~= layer or used.frame ~= frame then
+      self:closeUsed()
+      used = { sprite = sprite, layer = layer, frame = frame, generation = 0 }
+      self.used = used
+      if sprite then
+        used.listener = sprite.events:on("change", function(ev)
+          if not self.drawing:isUsageUnchanged() or (ev and ev.fromUndo) then
+            self:invalidateUsed()
+          end
+        end)
+      end
+      self.dirty = true
+    end
+    if not sprite or not layer then
+      return
+    end
+    if not used.task and (not used.result or used.stale) and not used.error then
+      used.task = UsedGlyphs.new(sprite, layer, frame)
+      used.taskGeneration = used.generation
+    end
+    if used.task then
+      local task, generation = used.task, used.taskGeneration
+      local ok, done = pcall(function()
+        return task:step(6)
+      end)
+      if self.used ~= used or used.task ~= task or generation ~= used.generation then
+        return
+      end
+      if not ok then
+        used.task, used.result, used.error = nil, nil, U.cleanError(done)
+        self.dirty = true
+      elseif done then
+        used.result, used.task, used.stale = task.result, nil, false
+        self.pendingUsedScroll = used.scroll
+        self.dirty = true
+      end
+    end
+  end
 
   ---Set the glyph grid size and persist it in plugin preferences.
   ---@param value number|string Requested grid cell size.
@@ -291,7 +382,9 @@ function M.new(plugin, options)
   function self:paintInfo(ev)
     local snapshot = self.drawing:snapshot()
     local name, range = self.browser:information(snapshot)
-    if snapshot.missingPrimary then
+    if self.browser.usedStatus then
+      -- Show scan errors and progress even when the saved stamp is unavailable.
+    elseif snapshot.missingPrimary then
       name, range = "Select a primary stamp", ""
     elseif snapshot.missingSecondary then
       name, range = "Right-click a glyph for secondary", ""
@@ -403,7 +496,32 @@ function M.new(plugin, options)
     self.pasteSelectionEnabled = replaceEnabled and self.document:canPasteCells() or false
     local index = sprite and Profile.index(sprite, Model.meta(layer).fontProfileId) or nil
     self.browser:setProfile(index)
+    local mode = self.panel.data.glyphView or "All characters"
+    if mode == "All characters" then
+      self.browser:setUsed(nil, nil)
+    else
+      local used = self.used
+      local status
+      if not sprite then
+        status = Model.markedLayer(app.sprite, app.layer) and "Asemode layer unavailable"
+          or "Select an Asemode layer"
+      elseif used and used.error then
+        status = "Cannot read used glyphs"
+      elseif not used or not used.result then
+        status = "Scanning used glyphs..."
+      elseif used.stale then
+        status = "Updating used glyphs..."
+      elseif used.result.invalid > 0 then
+        status = tostring(used.result.invalid) .. " invalid cells skipped"
+      end
+      self.browser:setUsed(used and used.result or { entries = {} }, status, used and used.error)
+    end
     self.browser:setQuery(self.panel.data.search or "", self.panel.data.group or "All characters")
+    local scroll = self.pendingViewScroll or self.pendingUsedScroll
+    if scroll ~= nil and (mode == "All characters" or self.used and self.used.result) then
+      self.pendingViewScroll, self.pendingUsedScroll = nil, nil
+      self.browser:setScrollRow(scroll)
+    end
     self.documentLayerName = sprite and layer.name or "Select an Asemode layer"
     if not sprite and Model.markedLayer(app.sprite, app.layer) then
       self.documentLayerName = "Asemode layer unavailable"
@@ -489,6 +607,15 @@ function M.new(plugin, options)
         self:savePanelBounds(d.bounds)
         self.drawing:panelClosed()
         self.panel = nil
+        self:closeUsed()
+        if self.usedTimer then
+          self.usedTimer:stop()
+          self.usedTimer = nil
+        end
+        if self.usedSiteListener then
+          app.events:off(self.usedSiteListener)
+          self.usedSiteListener = nil
+        end
         self.browser:clear()
         if self.timer then
           self.timer:stop()
@@ -497,6 +624,23 @@ function M.new(plugin, options)
       end,
     })
     self.panel = d
+    self.usedSiteListener = app.events:on("sitechange", function()
+      local used = self.used
+      if not used then
+        return
+      end
+      local currentFrame = app.frame and app.frame.frameNumber or nil
+      if
+        app.sprite ~= used.sprite
+        or app.layer ~= used.layer
+        or (used.frame and used.frame ~= currentFrame)
+      then
+        self:closeUsed()
+        self.dirty = true
+      end
+    end)
+    self.lastGlyphView = "All characters"
+    self.pendingViewScroll, self.pendingUsedScroll = nil, nil
     self.fitDefaultPanelWidth = not self.panelBounds
     local sprite, layer = self.drawing:active()
     if sprite and not self.initialPanelReady then
@@ -534,6 +678,42 @@ function M.new(plugin, options)
           self.dirty = true
         end,
       })
+      :newrow()
+      :combobox({
+        id = "glyphView",
+        options = { "All characters", "Used: all frames", "Used: current frame" },
+        option = "All characters",
+        onchange = function()
+          self.viewScroll = self.viewScroll or {}
+          self.viewScroll[self.lastGlyphView or "All characters"] = self.browser:scrollRow()
+          self.lastGlyphView = d.data.glyphView
+          self.pendingViewScroll = self.viewScroll[self.lastGlyphView] or 0
+          self.pendingUsedScroll = nil
+          self:closeUsed()
+          if self.lastGlyphView == "All characters" then
+            if self.usedTimer then
+              self.usedTimer:stop()
+            end
+          else
+            if not self.usedTimer then
+              self.usedTimer = Timer({
+                interval = 0.025,
+                ontick = self:backgroundGuard(function()
+                  if self.panel then
+                    self:tickUsed()
+                    if self.dirty then
+                      self:refresh()
+                    end
+                  end
+                end),
+              })
+            end
+            self.usedTimer:start()
+          end
+          self.dirty = true
+        end,
+      })
+      :newrow()
       :canvas({
         id = "glyphs",
         width = self.browser:minimumWidth(),
@@ -712,6 +892,7 @@ function M.new(plugin, options)
       self.dirty = true
     end
     self.drawing:tick(self.panel ~= nil)
+    self:tickUsed()
     if self.dirty then
       self:refresh()
     end
@@ -735,6 +916,15 @@ function M.new(plugin, options)
   function self:close()
     self.closing = true
     self.projects:close()
+    self:closeUsed()
+    if self.usedTimer then
+      self.usedTimer:stop()
+      self.usedTimer = nil
+    end
+    if self.usedSiteListener then
+      app.events:off(self.usedSiteListener)
+      self.usedSiteListener = nil
+    end
     self.tasks:close()
     self.drawing:close()
     if self.themeTimer then

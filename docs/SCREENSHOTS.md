@@ -21,6 +21,12 @@ Main dockable and floating panel states, including contextual layer and stamp wa
 | --- | --- |
 | ![Asemode, light theme](images/screenshots/light/asemode.png) | ![Asemode, dark theme](images/screenshots/dark/asemode.png) |
 
+### Asemode: Used glyphs
+
+| Light | Dark |
+| --- | --- |
+| ![Asemode: Used glyphs, light theme](images/screenshots/light/asemode-panel-used.png) | ![Asemode: Used glyphs, dark theme](images/screenshots/dark/asemode-panel-used.png) |
+
 ### Asemode: Locked layer warning
 
 | Light | Dark |

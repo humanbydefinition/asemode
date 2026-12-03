@@ -40,6 +40,13 @@
 			"kind": "dialog"
 		},
 		{
+			"id": "asemode-panel-used",
+			"category": "panel",
+			"suite": "panel",
+			"kind": "dialog",
+			"variant": "Used glyphs"
+		},
+		{
 			"id": "asemode-panel-locked",
 			"category": "panel",
 			"suite": "panel",
