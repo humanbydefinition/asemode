@@ -2,7 +2,7 @@
 	"name": "asemode",
 	"displayName": "Asemode",
 	"description": "Native character-cell drawing, TrueType fonts, and portable textmode tilemaps for Aseprite.",
-	"version": "1.1.1",
+	"version": "1.2.0",
 	"author": "textmode.art",
 	"license": "MIT",
 	"engines": {
@@ -71,7 +71,7 @@
 		"ajv": "^8.20.0",
 		"ajv-formats": "^3.0.1",
 		"eslint": "^10.15.0",
-		"eslint-plugin-jsdoc": "^65.5.1",
+		"eslint-plugin-jsdoc": "^65.5.6",
 		"semantic-release": "^26.0.1",
 		"unicode-name": "1.2.1",
 		"yauzl": "^3.4.0",

@@ -314,12 +314,19 @@ local context = {
   theme = {
     color = {
       editor_face = Color({ r = 0, g = 0, b = 0, a = 255 }),
+      window_face = Color({ r = 0, g = 0, b = 0, a = 255 }),
+      disabled = Color({ r = 120, g = 120, b = 120, a = 255 }),
+      text = Color({ r = 255, g = 255, b = 255, a = 255 }),
       selected = Color({ r = 255, g = 255, b = 255, a = 255 }),
     },
   },
   glyphs = 0,
   counts = 0,
 }
+function context:measureText(value)
+  return { width = #value * 4, height = 8 }
+end
+function context:fillText() end
 function context:drawThemeRect() end
 function context:fillRect() end
 function context:strokeRect() end
@@ -365,6 +372,7 @@ browser:paint({ context = context }, {
   bgFlags = 0,
   glyph = "A",
   bgGlyph = "A",
+  missingPrimary = true,
 })
 assert(context.glyphs == 8 and context.counts == 8 and context.blendMode == BlendMode.SRC_OVER)
 local firstEntry = controller.used.result.entries[1]
@@ -379,6 +387,7 @@ for _, cellSize in ipairs({ 12, 20, 28, 36 }) do
     bgFlags = 0,
     glyph = "A",
     bgGlyph = "A",
+    missingPrimary = true,
   })
   assert(context.glyphs == 8 and context.blendMode == BlendMode.SRC_OVER)
 end

@@ -11,6 +11,8 @@ return function(ctx)
   local panel = harness:open(function()
     controller:open()
   end)
+  controller.drawing:prepareBoth()
+  controller:refresh()
   local function capturePanel(id)
     -- Avoid the search field's blinking caret and focus-dependent placeholder.
     panel.dialog:modify({ id = "group", focus = true })
