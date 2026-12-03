@@ -38,7 +38,7 @@ return function(ctx)
   layer:cel(1).image = usedImage
   controller.drawing:selectGlyph(MouseButton.LEFT, "A")
   controller.drawing:selectGlyph(MouseButton.RIGHT, "B")
-  panel:set("glyphView", "Used: all frames")
+  panel:set("group", "Most used: all frames")
   controller:tickUsed()
   controller:tickUsed()
   while controller.used and controller.used.task do
@@ -98,7 +98,7 @@ return function(ctx)
   capturePanel("asemode-panel-used")
   controller.timer:start()
   layer:cel(1).image = imageBeforeUsed
-  panel:set("glyphView", "All characters")
+  panel:set("group", "All characters")
   controller:refresh()
 
   layer.isEditable = false
