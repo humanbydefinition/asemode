@@ -302,6 +302,28 @@ function M.toolButton(gc, rect, state, clipBottom)
   end
 end
 
+---Paint a native Aseprite floating popup frame (matching `popup_window` style).
+---@param gc GraphicsContext Canvas graphics context.
+---@param rect Rectangle|table Bounding rectangle `{ x, y, width, height }`.
+function M.popupSurface(gc, rect)
+  local bounds = Rectangle(rect.x, rect.y, rect.width, rect.height)
+  gc.color = gc.theme.color.window_face
+  gc:fillRect(
+    Rectangle(rect.x + 1, rect.y + 1, math.max(0, rect.width - 2), math.max(0, rect.height - 3))
+  )
+  local ok = pcall(gc.drawThemeRect, gc, "menu", bounds)
+  if not ok then
+    gc.color = gc.theme.color.window_face
+    gc:fillRect(bounds)
+    gc.color = gc.theme.color.popup_window_border
+      or gc.theme.color.button_normal_text
+      or gc.theme.color.text
+    if gc.strokeRect then
+      gc:strokeRect(bounds)
+    end
+  end
+end
+
 ---Select a legible placeholder color for labels drawn on sunken editor surfaces.
 ---In Aseprite's default dark theme, `disabled` matches `editor_face` (#202125),
 ---so a muted label color such as `tab_normal_text` or `button_normal_text` is used.

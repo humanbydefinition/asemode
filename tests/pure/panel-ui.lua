@@ -29,6 +29,7 @@ return function(test)
         { name = "copySelection", evenHeight = false },
         { name = "pasteSelection", evenHeight = true },
         { name = "settings", evenHeight = true },
+        { name = "moreTools", evenHeight = true },
       }
       for _, spec in ipairs(specs) do
         local rows = Icons.bitmap(spec.name)
@@ -562,6 +563,363 @@ return function(test)
         assert(Theme.fitText(fitGc, "LATIN CAPITAL LETTER C", 17 * 6) == "LATIN CAPITAL...")
       end)
       app, Rectangle = previousApp, previousRectangle
+      if not ok then
+        error(err)
+      end
+    end
+  )
+
+  test(
+    "tool rail compresses gaps smoothly and collapses via Priority+ overflow at short heights",
+    function()
+      local expectedOrder = {
+        "stampTarget",
+        "swapColors",
+        "flipHorizontal",
+        "flipVertical",
+        "rotateCounterclockwise",
+        "rotateClockwise",
+        "resetOrientation",
+        "replaceSelection",
+        "copySelection",
+        "pasteSelection",
+        "settings",
+      }
+
+      -- Smooth monotonic gap compression between COMPACT_HEIGHT (190) and MIN_HEIGHT (198).
+      local prevTopGap, prevMidGap, prevBotGap = 0, 0, 0
+      for h = ToolRail.COMPACT_HEIGHT, ToolRail.MIN_HEIGHT do
+        local items, overflow = ToolRail.layout({ x = 188, y = 0, width = 18, height = h })
+        assert(#items == 11 and #overflow == 0, "all 11 items must fit at height " .. h)
+        assert(items[1].y == 0)
+        assert(items[11].y + items[11].height == h)
+        local topGap = items[2].y - (items[1].y + items[1].height)
+        local midGap = items[8].y - (items[7].y + items[7].height)
+        local botGap = items[11].y - (items[10].y + items[10].height)
+        assert(topGap >= prevTopGap and midGap >= prevMidGap and botGap >= prevBotGap)
+        prevTopGap, prevMidGap, prevBotGap = topGap, midGap, botGap
+      end
+
+      -- Below COMPACT_HEIGHT, Priority+ overflow preserves exact order, never clips, and never
+      -- creates a redundant 1-item overflow menu.
+      for _, h in ipairs({ 189, 170, 140, 120, 100, 70, 38, 24, 18, 12 }) do
+        local items, overflow = ToolRail.layout({ x = 188, y = 0, width = 18, height = h })
+        local trigger = items[#items]
+        assert(trigger and trigger.id == "moreTools" and trigger.kind == "overflow")
+        assert(#overflow >= 2, "overflow must contain at least 2 items at height " .. h)
+        if h >= ToolRail.BUTTON_SIZE then
+          assert(trigger.y + trigger.height == h)
+          for _, item in ipairs(items) do
+            assert(item.y >= 0 and item.y + item.height <= h, "clipped item at height " .. h)
+          end
+        end
+        -- Union of visible non-overflow items + overflow equals all 11 items in exact priority order.
+        local combined = {}
+        for i = 1, #items - 1 do
+          combined[#combined + 1] = items[i].id
+        end
+        for _, def in ipairs(overflow) do
+          combined[#combined + 1] = def.id
+        end
+        assert(#combined == #expectedOrder)
+        for i = 1, #expectedOrder do
+          assert(combined[i] == expectedOrder[i])
+        end
+        -- Last visible item before trigger is never bottom-clipped.
+        if #items >= 2 then
+          local lastVisible = items[#items - 1]
+          assert(not lastVisible.clipBottom and lastVisible.height == ToolRail.BUTTON_SIZE)
+          assert(lastVisible.y + lastVisible.height + ToolRail.COMPACT_GAP <= trigger.y)
+        end
+      end
+
+      -- At height 100, the stamp stack truncates mid-stack cleanly with a full bottom cap.
+      local items100, overflow100 = ToolRail.layout({ x = 188, y = 0, width = 18, height = 100 })
+      assert(items100[#items100 - 1].id == "flipVertical")
+      assert(not items100[#items100 - 1].clipBottom)
+      assert(overflow100[1].id == "rotateCounterclockwise")
+      assert(overflow100[#overflow100].id == "settings")
+
+      -- Flyout places single-row strip with group gaps, and wraps cleanly in narrow canvases.
+      local items140, overflow140 = ToolRail.layout({ x = 188, y = 0, width = 18, height = 140 })
+      local flyRect140, flyItems140 = ToolRail.layoutFlyout(
+        overflow140,
+        items140[#items140],
+        { x = 0, y = 0, width = 206, height = 140 }
+      )
+      assert(flyRect140 and #flyItems140 == 4)
+      assert(flyRect140.x + flyRect140.width == 188 - ToolRail.FLYOUT_RAIL_GAP)
+      assert(flyRect140.y >= 0 and flyRect140.y + flyRect140.height <= 140)
+      -- 3 selection buttons sit flush, followed by FLYOUT_GROUP_GAP before settings.
+      assert(flyItems140[2].x == flyItems140[1].x + ToolRail.BUTTON_SIZE)
+      assert(flyItems140[3].x == flyItems140[2].x + ToolRail.BUTTON_SIZE)
+      assert(
+        flyItems140[4].x == flyItems140[3].x + ToolRail.BUTTON_SIZE + ToolRail.FLYOUT_GROUP_GAP
+      )
+
+      -- Narrow canvas with all 11 overflowing items wraps onto multiple rows inside canvas bounds.
+      local items24, overflow24 = ToolRail.layout({ x = 100, y = 0, width = 18, height = 24 })
+      local flyRectNarrow, flyItemsNarrow = ToolRail.layoutFlyout(
+        overflow24,
+        items24[#items24],
+        { x = 0, y = 0, width = 118, height = 80 }
+      )
+      assert(flyRectNarrow and #flyItemsNarrow == 11)
+      assert(flyRectNarrow.x >= 0 and flyRectNarrow.x + flyRectNarrow.width <= 100)
+      assert(flyItemsNarrow[#flyItemsNarrow].y > flyItemsNarrow[1].y)
+
+      -- Group-cohesive wrapping keeps the 3-item selection stack together on row 2 instead of
+      -- stranding Replace at the end of row 1.
+      local items38, overflow38 = ToolRail.layout({ x = 148, y = 0, width = 18, height = 38 })
+      local _, flyItemsCohesive = ToolRail.layoutFlyout(
+        overflow38,
+        items38[#items38],
+        { x = 0, y = 0, width = 166, height = 60 }
+      )
+      assert(#flyItemsCohesive == 10)
+      -- Items 1..6 are stamps (row 1); items 7..9 are selection (all same y on row 2).
+      assert(flyItemsCohesive[1].y == flyItemsCohesive[6].y)
+      assert(flyItemsCohesive[7].id == "replaceSelection")
+      assert(flyItemsCohesive[7].y > flyItemsCohesive[6].y)
+      assert(
+        flyItemsCohesive[7].y == flyItemsCohesive[8].y
+          and flyItemsCohesive[8].y == flyItemsCohesive[9].y
+      )
+      assert(
+        flyItemsCohesive[10].id == "settings" and flyItemsCohesive[10].y == flyItemsCohesive[9].y
+      )
+    end
+  )
+
+  test(
+    "tool rail overflow flyout handles clicks, right-clicks, dismissal, escape, wheel, and resize",
+    function()
+      local previousMouseButton, previousRectangle = MouseButton, Rectangle
+      MouseButton = { LEFT = 1, RIGHT = 2 }
+      Rectangle = makeRect
+      local ok, err = pcall(function()
+        local targetMode = "both"
+        local ran = {}
+        local tips = {}
+        local repaints = 0
+        local rail = ToolRail.new({
+          stampClickTarget = function()
+            return targetMode
+          end,
+          toggleTarget = function()
+            targetMode = targetMode == "both" and "primary" or "both"
+          end,
+          canRunStampAction = function()
+            return true
+          end,
+          hasOrientationFlags = function()
+            return true
+          end,
+          runStampAction = function(id, target)
+            ran[#ran + 1] = { kind = "stamp", id = id, target = target }
+          end,
+          canRunSelectionAction = function()
+            return true
+          end,
+          runSelectionAction = function(id)
+            ran[#ran + 1] = { kind = "selection", id = id }
+          end,
+          openSettings = function()
+            ran[#ran + 1] = { kind = "settings" }
+          end,
+          tooltip = function(msg)
+            tips[#tips + 1] = msg
+          end,
+          repaint = function()
+            repaints = repaints + 1
+          end,
+        })
+
+        local drawnParts = {}
+        local gc = {
+          theme = {
+            color = {
+              window_face = { red = 44, green = 44, blue = 48, alpha = 255 },
+              editor_face = { red = 32, green = 33, blue = 37, alpha = 255 },
+              button_normal_text = { red = 212, green = 214, blue = 220, alpha = 255 },
+              button_hot_text = { red = 255, green = 255, blue = 255, alpha = 255 },
+              button_selected_text = { red = 255, green = 255, blue = 255, alpha = 255 },
+              disabled = { red = 32, green = 33, blue = 37, alpha = 255 },
+            },
+          },
+          save = function() end,
+          beginPath = function() end,
+          rect = function() end,
+          clip = function() end,
+          restore = function() end,
+          drawThemeRect = function(_, part)
+            drawnParts[#drawnParts + 1] = part
+          end,
+          fillRect = function() end,
+        }
+
+        local railRect = { x = 188, y = 0, width = 18, height = 100 }
+        local canvasRect = { x = 0, y = 0, width = 206, height = 100 }
+        rail:paint(gc, railRect, canvasRect)
+        assert(not rail:isOverflowOpen())
+
+        -- Click the bottom `...` button to open the flyout.
+        local moreBtn = rail.items[#rail.items]
+        assert(moreBtn.id == "moreTools")
+        assert(rail:handleMouseMove({ x = moreBtn.x + 4, y = moreBtn.y + 4 }))
+        assert(tips[#tips] == "More Tools")
+        assert(
+          rail:handleMouseDown({ x = moreBtn.x + 4, y = moreBtn.y + 4, button = MouseButton.LEFT })
+        )
+        assert(
+          rail:handleMouseUp({ x = moreBtn.x + 4, y = moreBtn.y + 4, button = MouseButton.LEFT })
+        )
+        assert(rail:isOverflowOpen())
+        assert(rail.flyoutRect ~= nil and #rail.flyoutItems == 7)
+
+        -- Repaint renders `menu` popup surface and active state on `moreTools`.
+        drawnParts = {}
+        rail:paint(gc, railRect, canvasRect)
+        local sawMenu, sawActive = false, false
+        for _, part in ipairs(drawnParts) do
+          if part == "menu" then
+            sawMenu = true
+          elseif part == "buttonset_item_active" then
+            sawActive = true
+          end
+        end
+        assert(sawMenu and sawActive)
+
+        -- Hovering inside flyout padding consumes mousemove without leaking to glyph viewport.
+        assert(rail:handleMouseMove({ x = rail.flyoutRect.x + 1, y = rail.flyoutRect.y + 1 }))
+
+        -- Clicking a repeatable stamp transform inside the flyout keeps the flyout open
+        -- and preserves both left-click ("both") and right-click (RIGHT) targets.
+        local rotateBtn = rail.flyoutItems[1]
+        assert(rotateBtn.id == "rotateCounterclockwise")
+        assert(rail:handleMouseDown({
+          x = rotateBtn.x + 4,
+          y = rotateBtn.y + 4,
+          button = MouseButton.LEFT,
+        }))
+        assert(rail:handleMouseUp({
+          x = rotateBtn.x + 4,
+          y = rotateBtn.y + 4,
+          button = MouseButton.LEFT,
+        }))
+        assert(ran[#ran].id == "rotateCounterclockwise" and ran[#ran].target == "both")
+        assert(rail:isOverflowOpen())
+
+        assert(rail:handleMouseDown({
+          x = rotateBtn.x + 4,
+          y = rotateBtn.y + 4,
+          button = MouseButton.RIGHT,
+        }))
+        assert(rail:handleMouseUp({
+          x = rotateBtn.x + 4,
+          y = rotateBtn.y + 4,
+          button = MouseButton.RIGHT,
+        }))
+        assert(ran[#ran].id == "rotateCounterclockwise" and ran[#ran].target == MouseButton.RIGHT)
+        assert(rail:isOverflowOpen())
+
+        -- Wheel over flyout is consumed; wheel outside closes flyout and lets grid scroll.
+        assert(rail:handleWheel({ x = rail.flyoutRect.x + 4, y = rail.flyoutRect.y + 4 }))
+        assert(rail:isOverflowOpen())
+        assert(not rail:handleWheel({ x = 10, y = 10 }))
+        assert(not rail:isOverflowOpen())
+
+        -- Re-open and click Settings inside flyout: executes and auto-closes flyout.
+        assert(
+          rail:handleMouseDown({ x = moreBtn.x + 4, y = moreBtn.y + 4, button = MouseButton.LEFT })
+        )
+        assert(
+          rail:handleMouseUp({ x = moreBtn.x + 4, y = moreBtn.y + 4, button = MouseButton.LEFT })
+        )
+        assert(rail:isOverflowOpen())
+        local settingsBtn = rail.flyoutItems[#rail.flyoutItems]
+        assert(settingsBtn.id == "settings")
+        assert(rail:handleMouseDown({
+          x = settingsBtn.x + 4,
+          y = settingsBtn.y + 4,
+          button = MouseButton.LEFT,
+        }))
+        assert(rail:handleMouseUp({
+          x = settingsBtn.x + 4,
+          y = settingsBtn.y + 4,
+          button = MouseButton.LEFT,
+        }))
+        assert(ran[#ran].kind == "settings")
+        assert(not rail:isOverflowOpen())
+
+        -- Re-open and click outside flyout: dismisses and consumes click.
+        assert(
+          rail:handleMouseDown({ x = moreBtn.x + 4, y = moreBtn.y + 4, button = MouseButton.LEFT })
+        )
+        assert(
+          rail:handleMouseUp({ x = moreBtn.x + 4, y = moreBtn.y + 4, button = MouseButton.LEFT })
+        )
+        assert(rail:isOverflowOpen())
+        assert(rail:handleMouseDown({ x = 10, y = 10, button = MouseButton.LEFT }))
+        assert(not rail:isOverflowOpen())
+        -- Subsequent outside click is NOT consumed.
+        assert(not rail:handleMouseDown({ x = 10, y = 10, button = MouseButton.LEFT }))
+
+        -- Re-open and press Escape: closes flyout and stops propagation.
+        assert(
+          rail:handleMouseDown({ x = moreBtn.x + 4, y = moreBtn.y + 4, button = MouseButton.LEFT })
+        )
+        assert(
+          rail:handleMouseUp({ x = moreBtn.x + 4, y = moreBtn.y + 4, button = MouseButton.LEFT })
+        )
+        local stopped = false
+        assert(rail:handleKeyDown({
+          code = "Escape",
+          stopPropagation = function()
+            stopped = true
+          end,
+        }))
+        assert(stopped and not rail:isOverflowOpen())
+
+        -- Re-open and click a visible main-rail button: closes flyout AND runs the button.
+        assert(
+          rail:handleMouseDown({ x = moreBtn.x + 4, y = moreBtn.y + 4, button = MouseButton.LEFT })
+        )
+        assert(
+          rail:handleMouseUp({ x = moreBtn.x + 4, y = moreBtn.y + 4, button = MouseButton.LEFT })
+        )
+        local targetBtn = rail.items[1]
+        assert(rail:handleMouseDown({
+          x = targetBtn.x + 4,
+          y = targetBtn.y + 4,
+          button = MouseButton.LEFT,
+        }))
+        assert(not rail:isOverflowOpen())
+        assert(rail:handleMouseUp({
+          x = targetBtn.x + 4,
+          y = targetBtn.y + 4,
+          button = MouseButton.LEFT,
+        }))
+        assert(targetMode == "primary")
+
+        -- Resizing taller than COMPACT_HEIGHT automatically closes an open flyout.
+        assert(
+          rail:handleMouseDown({ x = moreBtn.x + 4, y = moreBtn.y + 4, button = MouseButton.LEFT })
+        )
+        assert(
+          rail:handleMouseUp({ x = moreBtn.x + 4, y = moreBtn.y + 4, button = MouseButton.LEFT })
+        )
+        assert(rail:isOverflowOpen())
+        rail:paint(
+          gc,
+          { x = 188, y = 0, width = 18, height = 220 },
+          { x = 0, y = 0, width = 206, height = 220 }
+        )
+        assert(not rail:isOverflowOpen())
+        assert(#rail.overflowDefs == 0)
+        assert(repaints > 0)
+      end)
+      MouseButton, Rectangle = previousMouseButton, previousRectangle
       if not ok then
         error(err)
       end

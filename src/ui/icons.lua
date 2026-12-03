@@ -145,6 +145,10 @@ local BITMAPS = {
     ".11.11.11.",
     "....11....",
   },
+  moreTools = {
+    "11..11..11",
+    "11..11..11",
+  },
 }
 
 ---Return the raw tight-bounded bitmap rows for an icon identifier.
