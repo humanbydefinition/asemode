@@ -209,6 +209,7 @@ local GLYPH_VIEW_FIELDS = {
   recentColors = true,
   usedOrientation = true,
   usedColors = true,
+  confirmClearRecent = true,
 }
 
 ---Create default orientation and color awareness settings for glyph views.
@@ -219,6 +220,7 @@ function M.glyphViewDefaults()
     recentColors = false,
     usedOrientation = true,
     usedColors = false,
+    confirmClearRecent = true,
   }
 end
 

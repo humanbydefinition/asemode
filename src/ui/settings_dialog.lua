@@ -35,6 +35,9 @@ function M.open(self)
       Settings.update(self.plugin.preferences, self.library, "columns", finalCols)
       Settings.update(self.plugin.preferences, self.library, "rows", finalRows)
       Settings.update(self.plugin.preferences, self.library, "size", finalSize)
+      if self.singletons and self.singletons.confirmClearRecent then
+        self.singletons.confirmClearRecent:close()
+      end
     end,
   })
   local saveDefault = self:guard(function(field, value)
@@ -178,14 +181,66 @@ function M.open(self)
     end),
   })
   d:newrow()
+  ---Open a confirmation dialog before clearing recently used history without closing Settings.
+  local function confirmClearRecentHistory()
+    local views = self.getGlyphViewSettings and self:getGlyphViewSettings()
+      or Settings.readGlyphViews(self.plugin.preferences)
+    if views.confirmClearRecent == false then
+      if self.clearRecentHistory then
+        self:clearRecentHistory()
+      end
+      return
+    end
+    if self.focusDialog and self:focusDialog("confirmClearRecent") then
+      return
+    end
+    local confirm = self:dialog("Clear recent history", { singleton = "confirmClearRecent" })
+    confirm
+      :label({ text = "Clear all stamps from Recently used across projects?" })
+      :newrow()
+      :label({ text = "Your artwork and Most used glyphs will not be affected." })
+      :newrow()
+      :check({
+        id = "dontAskAgain",
+        text = "Don't ask again",
+        selected = false,
+        hexpand = false,
+      })
+      :newrow()
+      :button({
+        id = "confirmClear",
+        text = "Clear",
+        onclick = self:guard(function()
+          if confirm.data.dontAskAgain == true then
+            if self.setGlyphViewSetting then
+              self:setGlyphViewSetting("confirmClearRecent", false)
+            else
+              Settings.updateGlyphView(self.plugin.preferences, "confirmClearRecent", false)
+            end
+          end
+          if self.clearRecentHistory then
+            self:clearRecentHistory()
+          end
+          confirm:close()
+        end),
+      })
+      :button({
+        id = "cancelClear",
+        text = "Cancel",
+        focus = true,
+        onclick = self:guard(function()
+          confirm:close()
+        end),
+      })
+      :show({ wait = false })
+  end
+
   d:button({
     id = "clearRecent",
     label = "",
     text = "Clear recent history",
     onclick = self:guard(function()
-      if self.clearRecentHistory then
-        self:clearRecentHistory()
-      end
+      confirmClearRecentHistory()
     end),
   })
   ready = true
