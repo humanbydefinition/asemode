@@ -18,10 +18,19 @@ Toggle the panel at any time via **Sprite > Asemode > Open/Close Asemode Panel**
   <img alt="The Asemode main dockable panel showing active primary and secondary stamps, stamp transform icons, and the glyph grid." src="../images/screenshots/dark/asemode.png" width="560">
 </picture>
 
-1. **Stamp Preview & Orientation:** Displays active **Primary** (left-click) and **Secondary** (right-click) stamps along with flip/rotation indicators.
-2. **Ink & Cell Colors:** Use Aseprite's native color picker. The glyph uses **Foreground Color** (ink) and the cell uses **Background Color** (cell).
-3. **Stamp Transform Controls:** Quick-action buttons to swap colors, flip stamps horizontally/vertically, and rotate 90° clockwise or counter-clockwise.
-4. **Interactive Glyph Browser:** Searchable character grid with Unicode block filtering.
+1. **Document Header & Filters:** Displays the active layer name, font profile, and cell dimensions (or contextual status warnings), followed by stacked character-name search and Unicode block filter controls.
+2. **Interactive Glyph Viewport & Embedded Footer:** Maximized scrollable glyph grid paired with an embedded bottom status bar showing live **Primary** (left-click) and **Secondary** (right-click) stamp swatches, the active or hovered character name with orientation badge, and a clickable tile-size pill (`12px` / `20px` / `28px` / `36px`).
+3. **Right Vertical Tool Rail:** Compact `18×18` segmented Aseprite toolbuttons organized into four groups:
+   - **Stamp Click Target Toggle:** Switches left-click stamp transforms between **Primary** and **Both** stamps (right-clicking any transform icon always targets the Secondary stamp).
+   - **Stamp Transforms:** Swap ink/cell colors, flip horizontal/vertical, rotate 90° CCW/CW, and reset orientation.
+   - **Selection Actions:** Replace in selection, copy selected cells, and paste cells.
+   - **Settings Anchor:** Opens **Asemode Settings** from the bottom-right corner.
+   - **Compact Overflow (`...`):** When you reduce the panel height below the full rail height, inter-group gaps tighten smoothly and overflowed buttons move into a bottom **`...` (More Tools)** button. Clicking **`...`** opens an in-canvas flyout strip to the left of the rail that preserves full left/right-click stamp transforms, stays open for repeated stamp adjustments, wraps button groups cleanly onto multiple rows in narrow panels, and dismisses automatically on one-shot actions, outside clicks, or `Escape`.
+4. **Ink & Cell Colors:** Use Aseprite's native color picker. The glyph uses **Foreground Color** (ink) and the cell uses **Background Color** (cell).
+
+| Overflow collapsed (`...`) | 1-row overflow flyout | Compact 2-row wrapped flyout |
+| :---: | :---: | :---: |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="../images/screenshots/dark/asemode-panel-overflow.png"><source media="(prefers-color-scheme: light)" srcset="../images/screenshots/light/asemode-panel-overflow.png"><img alt="The Asemode panel resized shorter with the bottom More Tools overflow button." src="../images/screenshots/dark/asemode-panel-overflow.png" width="220"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="../images/screenshots/dark/asemode-panel-overflow-flyout.png"><source media="(prefers-color-scheme: light)" srcset="../images/screenshots/light/asemode-panel-overflow-flyout.png"><img alt="The Asemode panel with the horizontal tool rail overflow flyout open." src="../images/screenshots/dark/asemode-panel-overflow-flyout.png" width="220"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="../images/screenshots/dark/asemode-panel-overflow-compact.png"><source media="(prefers-color-scheme: light)" srcset="../images/screenshots/light/asemode-panel-overflow-compact.png"><img alt="The compact Asemode panel with the overflow flyout wrapped into two grouped rows." src="../images/screenshots/dark/asemode-panel-overflow-compact.png" width="175"></picture> |
 
 ---
 
@@ -75,8 +84,18 @@ Manipulate stamps using the panel buttons or menu commands under **Sprite > Asem
 ## 5. The Glyph Browser & Unicode Navigation
 
 1. **Selecting Glyphs:** Left-click any grid cell to set the **Primary Stamp**; right-click to set the **Secondary Stamp**.
-2. **Filtering by Unicode Block:** Use the category dropdown (default: `"All characters"`) to jump between blocks present in the active font (such as *Basic Latin*, *Latin-1 Supplement*, *Box Drawing*, *Block Elements*, or *Geometric Shapes*).
+2. **Filtering by Group, Recently Used, or Most Used Glyphs:** Use the category dropdown (default: `"All characters"`) to switch to **Recently used**, **Most used: all frames**, or **Most used: current frame**, or jump between Unicode blocks present in the active font (such as *Basic Latin*, *Latin-1 Supplement*, *Box Drawing*, *Block Elements*, or *Geometric Shapes*).
 3. **Searching:** Type into the search field (`placeholder: "Character name"`) to filter by character name (e.g., `heart`, `arrow`, `box`) or code point (`U+2588`).
+4. **Recently used:** Select **Recently used** to browse the characters you most recently selected across sessions, filtered to glyphs supported by the active layer's font. The displayed order stays fixed while you pick stamps inside this view and refreshes the next time you enter it.
+5. **Most used glyphs:** Select **Most used: all frames** in the category dropdown to browse cells on the active text layer across the animation ordered by frequency, or **Most used: current frame** to limit the list to the active frame. Hover over a glyph to see its exact occupied cell count in the footer and status bar. A linked cel contributes once for each frame where it appears. Cells outside the canvas are excluded; partly visible cells are included.
+
+The Used view combines color variants and lists each orientation separately. Its previews and selected stamps use the current ink and cell colors. It includes transparent and hidden cells, so a count can include cells that do not change the visible composite. While the view updates after an edit, it keeps the previous entries visible and shows an updating status. A warning indicates when invalid cells were skipped. Repair the document or undo the edit that caused the warning before relying on the count.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../images/screenshots/dark/asemode-panel-used.png">
+  <source media="(prefers-color-scheme: light)" srcset="../images/screenshots/light/asemode-panel-used.png">
+  <img alt="The glyph browser showing glyphs used on the active text layer via the category dropdown." src="../images/screenshots/dark/asemode-panel-used.png" width="560">
+</picture>
 
 ---
 

@@ -1,5 +1,4 @@
 local U = require("src.core.util")
-local Edit = require("src.document.edit")
 local Model = require("src.document.model")
 local Profile = require("src.document.profile")
 local Validate = require("src.document.validate")
@@ -19,35 +18,150 @@ local function origin(selection, geometry)
     (bounds.y - geometry.originY) // geometry.cellHeight
 end
 
+---Check whether a grid cell's on-canvas center lies inside the active selection.
+---@param sprite Sprite Document containing the cell.
+---@param geometry table Grid geometry.
+---@param col integer Grid column index.
+---@param row integer Grid row index.
+---@param selection Selection Aseprite selection.
+---@return boolean selected True when the cell center is contained in the selection.
+local function isGridCellSelected(sprite, geometry, col, row, selection)
+  local x = geometry.originX + col * geometry.cellWidth
+  local y = geometry.originY + row * geometry.cellHeight
+  local left, top = math.max(0, x), math.max(0, y)
+  local right = math.min(sprite.width, x + geometry.cellWidth)
+  local bottom = math.min(sprite.height, y + geometry.cellHeight)
+  return right > left
+    and bottom > top
+    and not selection.isEmpty
+    and selection:contains((left + right) // 2, (top + bottom) // 2)
+end
+
+---Check whether any on-canvas pixel inside a grid cell is contained in the selection mask.
+---@param sprite Sprite Document containing the cell.
+---@param geometry table Grid geometry.
+---@param col integer Grid column index.
+---@param row integer Grid row index.
+---@param selection Selection Aseprite selection.
+---@param bounds Rectangle|table Selection bounding rectangle.
+---@return boolean intersects True when at least one on-canvas pixel of the cell is selected.
+local function cellIntersectsSelection(sprite, geometry, col, row, selection, bounds)
+  if selection.isEmpty then
+    return false
+  end
+  local x = geometry.originX + col * geometry.cellWidth
+  local y = geometry.originY + row * geometry.cellHeight
+  local left = math.max(0, x, bounds.x)
+  local top = math.max(0, y, bounds.y)
+  local right = math.min(sprite.width, x + geometry.cellWidth, bounds.x + bounds.width)
+  local bottom = math.min(sprite.height, y + geometry.cellHeight, bounds.y + bounds.height)
+  for py = top, bottom - 1 do
+    for px = left, right - 1 do
+      if selection:contains(px, py) then
+        return true
+      end
+    end
+  end
+  return false
+end
+
 ---Capture semantic cell data, independent of source sprite and tile indices.
+---Includes both occupied Asemode cells and selected empty space.
 ---@param sprite Sprite Source document.
 ---@param layer Layer Source text layer.
 ---@param frame Frame|integer Source frame or frame number.
----@param selection Selection Selection containing occupied cells to copy.
+---@param selection Selection Selection containing cells to copy.
 ---@return table clipboard Captured cells and anchor coordinates.
 function M.copy(sprite, layer, frame, selection)
   U.check(selection and not selection.isEmpty, "Select the cells to copy first")
-  local selected = Edit.selectedCells(sprite, layer, frame, { selection = selection })
-  U.check(selected.count > 0, "The selection has no occupied Asemode cells")
+  Model.editable(sprite, layer)
+  Validate.requireValid(sprite, layer)
   local g = Model.geometry(sprite)
-  local cel = layer:cel(U.frameNumber(frame))
+  local extent = Model.coverage(sprite, g)
   local col, row = origin(selection, g)
-  local celCol, celRow = Model.celOrigin(cel, g)
-  local result = { col = col, row = row, cells = {} }
-  for _, cell in ipairs(selected.cells) do
-    result.cells[#result.cells + 1] = {
-      col = celCol + cell.col - col,
-      row = celRow + cell.row - row,
-      glyph = cell.glyphKey,
-      fg = cell.foregroundRGBA,
-      bg = cell.backgroundRGBA,
-      flags = cell.flags,
+  local bounds = selection.bounds
+  local cel = layer:cel(U.frameNumber(frame))
+  local celCol, celRow
+  if cel then
+    celCol, celRow = Model.celOrigin(cel, g)
+  end
+
+  ---Read an occupied or empty clipboard cell entry at grid coordinates.
+  ---@param gx integer Grid column index.
+  ---@param gy integer Grid row index.
+  ---@return table entry Semantic cell entry or empty marker.
+  local function readCell(gx, gy)
+    if cel then
+      local px, py = gx - celCol, gy - celRow
+      if px >= 0 and px < cel.image.width and py >= 0 and py < cel.image.height then
+        local meta, flags = Profile.decode(layer, cel.image:getPixel(px, py))
+        if meta then
+          return {
+            col = gx - col,
+            row = gy - row,
+            glyph = meta.glyphKey,
+            fg = meta.foregroundRGBA,
+            bg = meta.backgroundRGBA,
+            flags = flags or 0,
+          }
+        end
+      end
+    end
+    return {
+      col = gx - col,
+      row = gy - row,
+      empty = true,
     }
   end
+
+  local firstCol = math.max(extent.firstCol, (bounds.x - g.originX) // g.cellWidth)
+  local lastCol = math.min(
+    extent.firstCol + extent.columns - 1,
+    (bounds.x + bounds.width - 1 - g.originX) // g.cellWidth
+  )
+  local firstRow = math.max(extent.firstRow, (bounds.y - g.originY) // g.cellHeight)
+  local lastRow = math.min(
+    extent.firstRow + extent.rows - 1,
+    (bounds.y + bounds.height - 1 - g.originY) // g.cellHeight
+  )
+
+  local result = { col = col, row = row, cells = {} }
+  for gy = firstRow, lastRow do
+    for gx = firstCol, lastCol do
+      if isGridCellSelected(sprite, g, gx, gy, selection) then
+        result.cells[#result.cells + 1] = readCell(gx, gy)
+      end
+    end
+  end
+
+  -- Support sub-cell or irregular selections that intersect the canvas without covering a cell center.
+  if #result.cells == 0 and firstCol <= lastCol and firstRow <= lastRow then
+    for gy = firstRow, lastRow do
+      for gx = firstCol, lastCol do
+        if cellIntersectsSelection(sprite, g, gx, gy, selection, bounds) then
+          result.cells[#result.cells + 1] = readCell(gx, gy)
+        end
+      end
+    end
+  end
+
   return result
 end
 
+---Check whether a grid coordinate lies inside the sprite canvas extent.
+---@param x integer Grid column index.
+---@param y integer Grid row index.
+---@param extent table Canvas grid extent `{ firstCol, firstRow, columns, rows }`.
+---@return boolean inside True when `(x, y)` is inside the canvas extent.
+local function inExtent(x, y, extent)
+  return x >= extent.firstCol
+    and x < extent.firstCol + extent.columns
+    and y >= extent.firstRow
+    and y < extent.firstRow + extent.rows
+end
+
 ---Prepare the target cells and any font masks without changing the document.
+---Cells that extend past the canvas extent are naturally clipped.
 ---@param sprite Sprite Destination document.
 ---@param layer Layer Destination text layer.
 ---@param frame Frame|integer Target frame or frame number.
@@ -56,7 +170,7 @@ end
 ---@param resolve? fun(id: string, digest: string): table User font resource resolver.
 ---@return table prepared Staged write operations, additions, and missing counts.
 function M.prepare(sprite, layer, frame, selection, clipboard, resolve)
-  U.check(clipboard and #clipboard.cells > 0, "Copy Asemode cells first")
+  U.check(clipboard and type(clipboard.cells) == "table", "Copy Asemode cells first")
   local id = Model.editable(sprite, layer)
   Validate.requireValid(sprite, layer)
   local g, extent = Model.geometry(sprite), Model.coverage(sprite)
@@ -64,19 +178,20 @@ function M.prepare(sprite, layer, frame, selection, clipboard, resolve)
   if selection and not selection.isEmpty then
     col, row = origin(selection, g)
   end
-  local index, keys, unseen = Profile.index(sprite, id), {}, {}
+  local index, keys, unseen, visibleCells = Profile.index(sprite, id), {}, {}, {}
   for _, cell in ipairs(clipboard.cells) do
     local x, y = col + cell.col, row + cell.row
-    U.check(
-      x >= extent.firstCol
-        and x < extent.firstCol + extent.columns
-        and y >= extent.firstRow
-        and y < extent.firstRow + extent.rows,
-      "Copied cells do not fit on the canvas. Select another paste position."
-    )
-    if cell.glyph ~= " " and not index.glyphs[cell.glyph] and not unseen[cell.glyph] then
-      unseen[cell.glyph] = true
-      keys[#keys + 1] = cell.glyph
+    if inExtent(x, y, extent) then
+      visibleCells[#visibleCells + 1] = { cell = cell, x = x, y = y }
+      if
+        not cell.empty
+        and cell.glyph ~= " "
+        and not index.glyphs[cell.glyph]
+        and not unseen[cell.glyph]
+      then
+        unseen[cell.glyph] = true
+        keys[#keys + 1] = cell.glyph
+      end
     end
   end
   local additions, resolved = {}, {}
@@ -122,26 +237,35 @@ function M.prepare(sprite, layer, frame, selection, clipboard, resolve)
     end
   end
   local writes, missing = {}, 0
-  for _, cell in ipairs(clipboard.cells) do
-    local entry = index.glyphs[cell.glyph]
-    local supported = cell.glyph == " "
-      or entry and entry.meta.renderFallback ~= "space"
-      or resolved[cell.glyph]
-    if not supported then
-      missing = missing + 1
+  for _, entryData in ipairs(visibleCells) do
+    local cell = entryData.cell
+    if cell.empty then
+      writes[#writes + 1] = {
+        col = entryData.x,
+        row = entryData.y,
+        empty = true,
+      }
+    else
+      local entry = index.glyphs[cell.glyph]
+      local supported = cell.glyph == " "
+        or entry and entry.meta.renderFallback ~= "space"
+        or resolved[cell.glyph]
+      if not supported then
+        missing = missing + 1
+      end
+      writes[#writes + 1] = {
+        col = entryData.x,
+        row = entryData.y,
+        glyph = supported and cell.glyph or " ",
+        fg = cell.fg,
+        bg = cell.bg,
+        flags = cell.flags,
+      }
     end
-    writes[#writes + 1] = {
-      col = col + cell.col,
-      row = row + cell.row,
-      glyph = supported and cell.glyph or " ",
-      fg = cell.fg,
-      bg = cell.bg,
-      flags = cell.flags,
-    }
   end
   local needsSpace = false
   for _, cell in ipairs(writes) do
-    needsSpace = needsSpace or cell.glyph == " "
+    needsSpace = needsSpace or (not cell.empty and cell.glyph == " ")
   end
   Repertoire.budget(
     index.profile,
@@ -184,6 +308,19 @@ function M.apply(prepared)
     Model.meta(layer).fontProfileId == prepared.id,
     "The destination font changed; paste again"
   )
+  if #prepared.writes == 0 then
+    return
+  end
+  local hasOccupiedWrite = false
+  for _, cell in ipairs(prepared.writes) do
+    if not cell.empty then
+      hasOccupiedWrite = true
+      break
+    end
+  end
+  if not hasOccupiedWrite and not layer:cel(prepared.frame) then
+    return
+  end
   local image, cel, minX, minY = Model.expandTilemapCel(
     sprite,
     layer,
@@ -206,11 +343,9 @@ function M.apply(prepared)
       Profile.ensureCharacters(sprite, prepared.id, { " " })
     end
     for _, cell in ipairs(prepared.writes) do
-      image:drawPixel(
-        cell.col - minX,
-        cell.row - minY,
-        Profile.orientedTile(sprite, prepared.id, cell.glyph, cell.fg, cell.bg, cell.flags)
-      )
+      local value = cell.empty and 0
+        or Profile.orientedTile(sprite, prepared.id, cell.glyph, cell.fg, cell.bg, cell.flags)
+      image:drawPixel(cell.col - minX, cell.row - minY, value)
     end
     local position = Point(g.originX + minX * g.cellWidth, g.originY + minY * g.cellHeight)
     if cel then

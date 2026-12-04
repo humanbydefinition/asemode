@@ -131,16 +131,197 @@ function M.progressBar(gc, fraction)
   end
 end
 
+---Compute perceived luminance in [0, 255] for a color-like value.
+---@param color Color|table? Color with red, green, and blue channels.
+---@return number luma Perceived brightness from 0 to 255.
+local function colorLuma(color)
+  if not color then
+    return 0
+  end
+  return 0.299 * (color.red or 0) + 0.587 * (color.green or 0) + 0.114 * (color.blue or 0)
+end
+
+---Linearly interpolate between two colors.
+---@param from Color|table Starting color.
+---@param to Color|table Target color.
+---@param amount number Blend ratio in [0, 1].
+---@return Color|table blended Blended color instance.
+local function blendColor(from, to, amount)
+  local r = math.floor((from.red or 0) + ((to.red or 0) - (from.red or 0)) * amount + 0.5)
+  local g = math.floor((from.green or 0) + ((to.green or 0) - (from.green or 0)) * amount + 0.5)
+  local b = math.floor((from.blue or 0) + ((to.blue or 0) - (from.blue or 0)) * amount + 0.5)
+  local a =
+    math.floor((from.alpha or 255) + ((to.alpha or 255) - (from.alpha or 255)) * amount + 0.5)
+  if type(Color) == "function" or type(Color) == "table" then
+    local ok, value = pcall(Color, { r = r, g = g, b = b, a = a })
+    if ok and value then
+      return value
+    end
+  end
+  return { red = r, green = g, blue = b, alpha = a }
+end
+
+---Truncate text with an ellipsis to fit within a given horizontal pixel budget.
+---@param gc GraphicsContext Canvas graphics context for text measurement.
+---@param text string Original text string.
+---@param maxWidth number Maximum width in pixels.
+---@return string fitted Fitted text with ellipsis or empty string.
+function M.fitText(gc, text, maxWidth)
+  if maxWidth <= 0 or text == "" then
+    return ""
+  end
+  if gc:measureText(text).width <= maxWidth then
+    return text
+  end
+  local suffix = "..."
+  if gc:measureText(suffix).width > maxWidth then
+    return ""
+  end
+  local length = utf8.len(text) or #text
+  local low, high = 0, length
+  while low < high do
+    local middle = (low + high + 1) // 2
+    local nextByte = utf8.offset(text, middle + 1)
+    local raw = nextByte and text:sub(1, nextByte - 1) or text
+    local prefix = raw:gsub("%s+$", "")
+    if gc:measureText(prefix .. suffix).width <= maxWidth then
+      low = middle
+    else
+      high = middle - 1
+    end
+  end
+  local nextByte = utf8.offset(text, low + 1)
+  local prefix = (nextByte and text:sub(1, nextByte - 1) or text):gsub("%s+$", "")
+  return prefix .. suffix
+end
+
+---Select a legible disabled icon color that maintains contrast in both dark and light themes.
+---In Aseprite's default dark theme, `disabled` matches `editor_face` (#202125), which has
+---almost no contrast against dark button faces (#282b30). Blend between the button surface
+---and normal button ink when contrast is insufficient.
+---@param colors table Theme colors.
+---@return Color|table color Legible disabled ink color.
+function M.disabledIconColor(colors)
+  local surface = colors.face or colors.window_face or colors.editor_face
+  local ink = colors.button_normal_text or colors.text or colors.selected_text
+  local disabled = colors.disabled
+  if disabled and surface then
+    local separation = math.abs(colorLuma(disabled) - colorLuma(surface))
+    local matchesEditor = colors.editor_face and disabled == colors.editor_face
+    if separation >= 48 and not matchesEditor then
+      return disabled
+    end
+  end
+  if surface and ink then
+    return blendColor(surface, ink, 0.34)
+  end
+  return disabled or ink
+end
+
 ---Select the themed text color for an action button.
 ---@param colors table Theme colors.
 ---@param state string Button state.
 ---@param enabled boolean Whether the action is enabled.
----@return Color color Color for the current state.
+---@return Color|table color Color for the current state.
 function M.actionColor(colors, state, enabled)
   if not enabled then
-    return colors.disabled
+    return M.disabledIconColor(colors)
   end
-  return colors[state .. "_text"]
+  return colors[state .. "_text"] or colors.button_normal_text or colors.text
+end
+
+---Select primary and secondary 2-tone ink colors for a compact tool button icon.
+---@param colors table Theme colors.
+---@param state string Tool button visual state ("normal", "hot", "pushed", "active").
+---@param enabled boolean Whether the tool button is enabled.
+---@return Color|table primary Primary icon ink color.
+---@return Color|table secondary Muted accent icon ink color.
+function M.toolIconColors(colors, state, enabled)
+  local surface = colors.face or colors.window_face or colors.editor_face
+  if not enabled then
+    local disabled = M.disabledIconColor(colors)
+    local secondary = surface and blendColor(surface, disabled, 0.72) or disabled
+    return disabled, secondary
+  end
+  local primary
+  if state == "active" or state == "pushed" then
+    primary = colors.button_selected_text
+      or colors.selected_text
+      or colors.button_hot_text
+      or colors.button_normal_text
+      or colors.text
+  elseif state == "hot" then
+    primary = colors.button_hot_text or colors.button_normal_text or colors.text
+  else
+    primary = colors.button_normal_text or colors.text
+  end
+  if not surface or not primary then
+    return primary, primary
+  end
+  local ratio = (state == "active" or state == "pushed") and 0.18
+    or (state == "hot" and 0.25 or 0.42)
+  return primary, blendColor(primary, surface, ratio)
+end
+
+local TOOL_BUTTON_PARTS = {
+  normal = { "buttonset_item_normal", "toolbutton_normal", "button_normal" },
+  hot = { "buttonset_item_hot", "toolbutton_hot", "button_hot" },
+  pushed = { "buttonset_item_pushed", "toolbutton_pushed", "button_selected" },
+  active = { "buttonset_item_active", "toolbutton_pushed", "button_selected" },
+}
+
+local TOOL_BUTTON_STACK_OVERLAP = 3
+
+---Paint a compact native Aseprite tool button background using 9-slice theme parts.
+---When `clipBottom` is true (non-last item in a vertical segmented stack), the button
+---is painted taller and clipped to `rect` so its bottom lip, outer border, and drop
+---shadow are clipped away, leaving a single 1px seam with the button below.
+---@param gc GraphicsContext Canvas graphics context.
+---@param rect Rectangle|table Bounding rectangle.
+---@param state string Visual state ("normal", "hot", "pushed", "active").
+---@param clipBottom? boolean Clip bottom lip/border/shadow for vertical stack continuity.
+function M.toolButton(gc, rect, state, clipBottom)
+  local candidates = TOOL_BUTTON_PARTS[state] or TOOL_BUTTON_PARTS.normal
+  local drawHeight = clipBottom and (rect.height + TOOL_BUTTON_STACK_OVERLAP) or rect.height
+  local drawBounds = Rectangle(rect.x, rect.y, rect.width, drawHeight)
+  local clipped = clipBottom and gc.save and gc.beginPath and gc.rect and gc.clip and gc.restore
+  if clipped then
+    gc:save()
+    gc:beginPath()
+    gc:rect(Rectangle(rect.x, rect.y, rect.width, rect.height))
+    gc:clip()
+  end
+  for _, partId in ipairs(candidates) do
+    local ok = pcall(gc.drawThemeRect, gc, partId, drawBounds)
+    if ok then
+      break
+    end
+  end
+  if clipped then
+    gc:restore()
+  end
+end
+
+---Paint a native Aseprite floating popup frame (matching `popup_window` style).
+---@param gc GraphicsContext Canvas graphics context.
+---@param rect Rectangle|table Bounding rectangle `{ x, y, width, height }`.
+function M.popupSurface(gc, rect)
+  local bounds = Rectangle(rect.x, rect.y, rect.width, rect.height)
+  gc.color = gc.theme.color.window_face
+  gc:fillRect(
+    Rectangle(rect.x + 1, rect.y + 1, math.max(0, rect.width - 2), math.max(0, rect.height - 3))
+  )
+  local ok = pcall(gc.drawThemeRect, gc, "menu", bounds)
+  if not ok then
+    gc.color = gc.theme.color.window_face
+    gc:fillRect(bounds)
+    gc.color = gc.theme.color.popup_window_border
+      or gc.theme.color.button_normal_text
+      or gc.theme.color.text
+    if gc.strokeRect then
+      gc:strokeRect(bounds)
+    end
+  end
 end
 
 ---Select a legible placeholder color for labels drawn on sunken editor surfaces.

@@ -2,16 +2,11 @@ local U = require("src.core.util")
 local Settings = require("src.core.settings")
 local Controls = require("src.ui.controls")
 local M = {}
-local GRID_CELL_SIZES, GRID_CELL_DEFAULT = Settings.GRID_CELL_SIZES, Settings.GRID_CELL_DEFAULT
 
 ---Open the Asemode settings dialog using the controller services.
 function M.open(self)
   if self.focusDialog and self:focusDialog("settings") then
     return
-  end
-  local options = {}
-  for _, size in ipairs(GRID_CELL_SIZES) do
-    options[#options + 1] = tostring(size)
   end
   local defaults = Settings.read(self.plugin.preferences, self.library)
   local controls = Controls.new()
@@ -138,36 +133,6 @@ function M.open(self)
   })
   ready = true
   d:label({ id = "settingsError", text = "", visible = false })
-  d:separator({ text = "Asemode Panel defaults" })
-  d:combobox({
-    id = "glyphGridSize",
-    label = "Glyph tile size",
-    options = options,
-    option = tostring(self.browser:cellSize()),
-    onchange = function()
-      self:setGlyphGridSize(d.data.glyphGridSize)
-    end,
-  })
-  d:newrow()
-  local targetLabels = {
-    primary = "Primary stamp only",
-    both = "Both stamps",
-  }
-  local targetValues = {
-    ["Primary stamp only"] = "primary",
-    ["Both stamps"] = "both",
-  }
-  d:combobox({
-    id = "stampClickTarget",
-    label = "Stamp action click",
-    options = { "Primary stamp only", "Both stamps" },
-    option = targetLabels[self:getStampClickTarget()] or targetLabels.primary,
-    onchange = function()
-      local chosen = targetValues[d.data.stampClickTarget] or "primary"
-      self:setStampClickTarget(chosen)
-    end,
-  })
-
   d:newrow()
   d:button({
     text = "Reset defaults",
@@ -182,10 +147,6 @@ function M.open(self)
       d:modify({ id = "size", text = tostring(reset.size) })
       d:modify({ id = "defaultFont", option = "ATASCII" })
       d:modify({ id = "defaultBackgroundColor", color = U.color(reset.backgroundColor) })
-      self:setGlyphGridSize(GRID_CELL_DEFAULT)
-      d:modify({ id = "glyphGridSize", option = tostring(GRID_CELL_DEFAULT) })
-      self:setStampClickTarget(Settings.STAMP_CLICK_DEFAULT)
-      d:modify({ id = "stampClickTarget", option = targetLabels[Settings.STAMP_CLICK_DEFAULT] })
       ready = true
     end),
   })

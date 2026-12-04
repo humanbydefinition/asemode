@@ -36,6 +36,7 @@ function M.new(options)
     secondaryFg = "#ffffffff",
     secondaryBg = "#000000ff",
     suppressionDepth = 0,
+    usageUnchangedDepth = 0,
     subscriptions = {},
     spriteListeners = {},
     deferred = {},
@@ -117,6 +118,25 @@ function M.new(options)
     return result
   end
 
+  ---Run a known stamp-only operation without invalidating cell usage.
+  ---@param fn fun(): any Stamp-only callback.
+  ---@return any result Callback result.
+  function session:withUsageUnchanged(fn)
+    state.usageUnchangedDepth = state.usageUnchangedDepth + 1
+    local ok, result = pcall(fn)
+    state.usageUnchangedDepth = state.usageUnchangedDepth - 1
+    if not ok then
+      error(result, 0)
+    end
+    return result
+  end
+
+  ---Check whether the current synchronous change only prepares or saves stamps.
+  ---@return boolean unchanged Whether cell usage is unaffected.
+  function session:isUsageUnchanged()
+    return state.usageUnchangedDepth > 0
+  end
+
   ---Find the active valid text layer and its sprite.
   ---@return Sprite? sprite Active sprite, if eligible.
   ---@return Layer? layer Active text layer, if eligible.
@@ -177,7 +197,10 @@ function M.new(options)
     state.historyRestore = nil
   end
 
-  HostContext.install(session, state)
+  HostContext.install(session, state, function(sprite, layer)
+    return Model.textLayer(sprite, layer)
+      or (Model.markedLayer and Model.markedLayer(sprite, layer) or false)
+  end)
 
   ---Prepare and select a native stamp for a glyph and colors.
   ---@param button? integer Native mouse button; defaults to primary.
@@ -205,9 +228,7 @@ function M.new(options)
       glyph or state.glyph, flags == nil and state.flags or flags, button or MouseButton.LEFT
     local ok, err = pcall(function()
       self:withSuppression(function()
-        if not options.panelOpen or options.panelOpen() then
-          self:enter()
-        end
+        self:enter()
         local tile = Profile.orientedTile(sprite, id, glyph, state.fg, state.bg, flags)
         if button == MouseButton.RIGHT then
           setNativeTile("bgTile", tile)
@@ -221,7 +242,7 @@ function M.new(options)
           state.primaryError = nil
         end
         app.fgColor, app.bgColor = U.color(state.fg), U.color(state.bg)
-        state.pendingMode = (not options.panelOpen or options.panelOpen()) and 4 or nil
+        state.pendingMode = 4
         options.remember(glyph)
       end)
     end)
@@ -257,18 +278,19 @@ function M.new(options)
   ---Select and prepare a glyph for the requested mouse button.
   ---@param button integer Native mouse button.
   ---@param key string Glyph key.
-  function session:selectGlyph(button, key)
+  ---@param orientation? integer Explicit orientation, or nil for the current grid orientation.
+  function session:selectGlyph(button, key, orientation)
     if self:isBusy() then
       return
     end
     self:ensureActive()
+    local flags = orientation == nil and (state.flags or 0) or orientation
     if button == MouseButton.RIGHT then
-      state.bgFlags = state.flags or 0
-      self:prepare(MouseButton.RIGHT, key, state.flags or 0)
+      self:prepare(MouseButton.RIGHT, key, flags)
     else
       state.glyph = key
       changed()
-      self:prepare(MouseButton.LEFT, key, state.flags or 0)
+      self:prepare(MouseButton.LEFT, key, flags)
     end
   end
 
@@ -392,7 +414,9 @@ function M.new(options)
       return
     end
     self:withSuppression(function()
-      StampState.write(sprite, layer, snapshot)
+      self:withUsageUnchanged(function()
+        StampState.write(sprite, layer, snapshot)
+      end)
     end)
     state.lastPersisted = encoded
     state.deferred[layerKey(layer)] = nil
@@ -627,7 +651,9 @@ function M.new(options)
           state.deferred[key] = nil
         else
           self:withSuppression(function()
-            StampState.write(sprite, deferred.layer, deferred.snapshot)
+            self:withUsageUnchanged(function()
+              StampState.write(sprite, deferred.layer, deferred.snapshot)
+            end)
           end)
           state.deferred[key] = nil
         end
@@ -648,8 +674,10 @@ function M.new(options)
     end
     state.spriteListeners, state.observedSprite = {}, sprite
     if sprite then
-      state.spriteListeners[#state.spriteListeners + 1] = sprite.events:on("change", function()
-        Profile.invalidate()
+      state.spriteListeners[#state.spriteListeners + 1] = sprite.events:on("change", function(ev)
+        if not self:isUsageUnchanged() or (ev and ev.fromUndo) then
+          Profile.invalidate()
+        end
         changed()
       end)
       state.spriteListeners[#state.spriteListeners + 1] = sprite.events:on("beforesave", function()
@@ -673,14 +701,11 @@ function M.new(options)
     end
   end
 
-  ---Flush eligible changes and restore host drawing settings.
+  ---Flush eligible changes when the drawing panel closes while preserving layer tile mode.
   function session:panelClosed()
     local busy = self:isBusy()
     if not busy then
       self:flush()
-    end
-    self:leaveDrawingContext()
-    if not busy then
       state.pendingColors = nil
     end
   end
@@ -691,13 +716,32 @@ function M.new(options)
     if self:isBusy() then
       return
     end
+    local managed = self:isManagedLayerActive()
     local sprite, layer = self:active()
-    if state.nativeDrawingContext and state.nativeDrawingContext.sprite ~= sprite then
-      self:leaveDrawingContext()
-    end
-    self:restoreHostModes()
-    if panelOpen and sprite and (not state.nativeDrawingContext or state.contextLayer ~= layer) then
-      self:enter()
+    if managed then
+      if
+        not state.contextLayer
+        or state.contextLayer ~= app.layer
+        or (state.spriteSnapContext and state.spriteSnapContext.sprite ~= app.sprite)
+        or state.hostModePendingRestore
+      then
+        self:enter()
+      elseif
+        not state.pendingColors
+        and app.isUIAvailable
+        and app.site
+        and (
+          app.site.tilesetMode ~= TilesetMode.MANUAL
+          or app.site.tilemapMode ~= TilemapMode.TILES
+        )
+      then
+        self:enforceTileMode()
+      end
+    else
+      if state.contextLayer or state.spriteSnapContext then
+        self:leaveDrawingContext(false)
+      end
+      self:restoreHostModes(false)
     end
     self:bindSprite(sprite)
     if sprite and (state.ownerSprite ~= sprite or state.lastLayer ~= layer) then
@@ -723,14 +767,14 @@ function M.new(options)
         state.pendingColors = nil
       end
     end
-    if sprite then
-      if panelOpen and state.pendingMode and state.pendingMode > 0 then
-        self:enter()
-        state.pendingMode = state.pendingMode - 1
-        if app.site.tilemapMode == TilemapMode.TILES then
-          state.pendingMode = nil
-        end
+    if managed and state.pendingMode and state.pendingMode > 0 then
+      self:enter()
+      state.pendingMode = state.pendingMode - 1
+      if app.site and app.site.tilemapMode == TilemapMode.TILES then
+        state.pendingMode = nil
       end
+    end
+    if sprite then
       self:syncNative()
       if not state.pendingColors then
         self:persist()
@@ -804,6 +848,15 @@ function M.new(options)
           end
         end
       end
+      if state.suppressionDepth == 0 and not self:isBusy() then
+        if self:isManagedLayerActive() then
+          self:enter()
+        elseif state.contextLayer or state.spriteSnapContext then
+          self:leaveDrawingContext(false)
+        else
+          self:restoreHostModes(false)
+        end
+      end
       Profile.invalidate()
       changed()
     end)
@@ -815,6 +868,7 @@ function M.new(options)
         sprite = app.sprite,
         layer = app.layer,
         range = ev.name == "FlattenLayers" and app.range or nil,
+        tilemapMode = app.site and app.site.tilemapMode or nil,
       })
       if not ok then
         print("[Asemode] Could not check native operation: " .. tostring(decision))
@@ -855,6 +909,12 @@ function M.new(options)
             if app.isUIAvailable then
               showNativeWarning(message)
             end
+          end
+        elseif decision.tip then
+          if app.isUIAvailable and app.tip then
+            app.tip(decision.tip)
+          else
+            print("[Asemode] " .. decision.tip)
           end
         else
           showNativeWarning(decision.message)
@@ -939,9 +999,10 @@ function M.new(options)
     end
   end
 
-  ---Flush state and remove timers and event subscriptions.
+  ---Flush state, restore host modes, and remove timers and event subscriptions.
   function session:close()
     self:panelClosed()
+    self:leaveDrawingContext(true)
     if state.backgroundTimer then
       state.backgroundTimer:stop()
       state.backgroundTimer = nil

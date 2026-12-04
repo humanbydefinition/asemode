@@ -32,7 +32,7 @@ test('catalog.json defines valid categories, suites, and unique screenshot IDs w
 	assert.deepEqual(themes, ['light', 'dark']);
 	assert.equal(categories.length, 6);
 	assert.equal(suites.length, 6);
-	assert.equal(screenshots.length, 59);
+	assert.equal(screenshots.length, 63);
 
 	const categoryIds = new Set(categories.map((cat) => cat.id));
 	const seenIds = new Set();

@@ -400,8 +400,6 @@ test("new sprite defaults validate and resolve stable font identity", function()
   assert(
     prefs.newSpriteDefaults.fontId == "atascii"
       and prefs.newSpriteDefaults.backgroundColor == "#ffffff00"
-      and prefs.glyphGridSize == 20
-      and prefs.stampClickTarget == "primary"
   )
   prefs.newSpriteDefaults.columns = 0 / 0
   prefs.newSpriteDefaults.backgroundColor = "bad"
@@ -438,6 +436,7 @@ require("tests.pure.font-authors")(test)
 require("tests.pure.validation")(test)
 require("tests.pure.guard-errors")(test)
 require("tests.pure.theme")(test)
+require("tests.pure.panel-ui")(test)
 require("tests.pure.font-preview")(test)
 require("tests.pure.replace-preview")(test)
 require("tests.pure.native-operations")(test)
@@ -545,7 +544,6 @@ test("settings panel suppresses range errors and auto-corrects minimums and on c
         defaultFont = "ATASCII",
         size = 8,
         defaultBackgroundColor = { red = 255, green = 255, blue = 255, alpha = 0 },
-        glyphGridSize = "20",
       },
       modify = function(_, arg)
         modified[arg.id] = arg
@@ -576,6 +574,7 @@ test("settings panel suppresses range errors and auto-corrects minimums and on c
     end
 
     controller:settings()
+    assert(controls.glyphGridSize == nil and controls.stampClickTarget == nil)
 
     -- Typing 400000 into defaultColumns auto-clamps without error to 1024
     d.data.defaultColumns = "400000"

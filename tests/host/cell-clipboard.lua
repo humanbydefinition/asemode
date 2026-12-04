@@ -56,6 +56,17 @@ for _, size in ipairs({ { 8, 8 }, { 8, 16 } }) do
   holes:subtract(Rectangle(size[1], 0, size[1], size[2]))
   local sparse = Clipboard.copy(source, layer, 1, holes)
   assert(#sparse.cells == 2 and sparse.cells[2].col == 2)
+  local subDisconnected = Selection(Rectangle(0, 0, 1, 1))
+  subDisconnected:add(Rectangle(size[1] * 2, 0, 1, 1))
+  local subSparse = Clipboard.copy(source, layer, 1, subDisconnected)
+  assert(
+    #subSparse.cells == 2
+      and subSparse.cells[1].col == 0
+      and subSparse.cells[1].glyph == "A"
+      and subSparse.cells[2].col == 2
+      and subSparse.cells[2].glyph == "A",
+    "disconnected sub-cell copy should only capture intersecting cells"
+  )
   local sparsePaste = Clipboard.prepare(source, shared, 1, nil, sparse)
   controller.drawing:withSuppression(function()
     Clipboard.apply(sparsePaste)
@@ -93,8 +104,14 @@ for _, size in ipairs({ { 8, 8 }, { 8, 16 } }) do
   assert(
     Profile.index(target, Model.meta(targetLayer).fontProfileId).glyphs.B.meta.renderFallback == nil
   )
-  local invalid = Selection(Rectangle(size[1] * 3, size[2], size[1], size[2]))
-  assert(not pcall(Clipboard.prepare, target, targetLayer, 1, invalid, copied))
+  local edgeSelection = Selection(Rectangle(size[1] * 3, size[2], size[1], size[2]))
+  local clipped = Clipboard.prepare(target, targetLayer, 1, edgeSelection, copied)
+  assert(#clipped.writes == 1 and clipped.writes[1].col == 3 and clipped.writes[1].glyph == "A")
+  controller.drawing:withSuppression(function()
+    Clipboard.apply(clipped)
+  end)
+  assert(Profile.decode(targetLayer, targetLayer:cel(1).image:getPixel(3, 1)).glyphKey == "A")
+  assert(#Validate.run(target) == 0)
   local missingCopy = {
     col = 0,
     row = 0,
@@ -117,6 +134,22 @@ for _, size in ipairs({ { 8, 8 }, { 8, 16 } }) do
     actualB and actualB.glyphKey == "B",
     "workflow pasted " .. tostring(actualB and actualB.glyphKey)
   )
+  -- Copying and pasting empty space clears occupied destination cells without errors.
+  local emptyRegion = Selection(Rectangle(size[1] * 2, size[2] * 2, size[1] * 2, size[2]))
+  local emptyCopied = Clipboard.copy(target, targetLayer, 1, emptyRegion)
+  assert(#emptyCopied.cells == 2 and emptyCopied.cells[1].empty and emptyCopied.cells[2].empty)
+  local clearPrepared = Clipboard.prepare(
+    target,
+    targetLayer,
+    1,
+    Selection(Rectangle(0, size[2] * 2, size[1], size[2])),
+    emptyCopied
+  )
+  controller.drawing:withSuppression(function()
+    Clipboard.apply(clearPrepared)
+  end)
+  assert(app.pixelColor.tileI(targetLayer:cel(1).image:getPixel(0, 2)) == 0)
+  assert(app.pixelColor.tileI(targetLayer:cel(1).image:getPixel(1, 2)) == 0)
   assert(#Validate.run(target) == 0)
   target:close()
 end
