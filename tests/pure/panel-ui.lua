@@ -1305,4 +1305,166 @@ return function(test)
       end
     end
   )
+
+  test(
+    "drawing canvas change records active ellipse stamp and ignores unrelated tiles at release position",
+    function()
+      local previousApp, previousMouseButton, previousColorMode = app, MouseButton, ColorMode
+      local X, Y, D = 0x10000000, 0x20000000, 0x40000000
+      MouseButton = { LEFT = 1, RIGHT = 2 }
+      ColorMode = { TILEMAP = 4 }
+      app = {
+        pixelColor = {
+          TILE_XFLIP = X,
+          TILE_YFLIP = Y,
+          TILE_DFLIP = D,
+          tileI = function(v)
+            return v
+          end,
+        },
+      }
+      local ok, err = pcall(function()
+        local Drawing = require("src.session.drawing")
+        local Model = require("src.document.model")
+        local Profile = require("src.document.profile")
+        local origTextLayer, origGeometry, origDecode, origInvalidate =
+          Model.textLayer, Model.geometry, Profile.decode, Profile.invalidate
+
+        local okInner, errInner = pcall(function()
+          local pixelAtOrigin = 0
+          local changeHandler
+          local sprite = {
+            isValid = true,
+            events = {
+              on = function(_, name, fn)
+                if name == "change" then
+                  changeHandler = fn
+                end
+                return name
+              end,
+              off = function() end,
+            },
+          }
+          local layer = {
+            id = 1,
+            sprite = sprite,
+            cel = function()
+              return {
+                position = { x = 0, y = 0 },
+                image = {
+                  colorMode = ColorMode.TILEMAP,
+                  width = 4,
+                  height = 4,
+                  getPixel = function(_, x, y)
+                    return (x == 0 and y == 0) and pixelAtOrigin or 0
+                  end,
+                },
+              }
+            end,
+          }
+          local tileMeta = {
+            [1] = { glyphKey = "A", foregroundRGBA = "#ffffffff", backgroundRGBA = "#000000ff" },
+            [2] = { glyphKey = "B", foregroundRGBA = "#00ff00ff", backgroundRGBA = "#001122ff" },
+            [3] = { glyphKey = "C", foregroundRGBA = "#ff0000ff", backgroundRGBA = "#330000ff" },
+          }
+          rawset(Model, "textLayer", function(s, l)
+            return s == sprite and l == layer
+          end)
+          rawset(Model, "geometry", function()
+            return { cellWidth = 8, cellHeight = 8, originX = 0, originY = 0 }
+          end)
+          rawset(Profile, "decode", function(_, value)
+            return tileMeta[value], 0
+          end)
+          rawset(Profile, "invalidate", function() end)
+
+          app = {
+            sprite = sprite,
+            layer = layer,
+            frame = 1,
+            fgTile = 1,
+            bgTile = 2,
+            tool = { id = "ellipse" },
+            editor = { sprite = sprite, spritePos = { x = 2, y = 2 } },
+            pixelColor = {
+              TILE_XFLIP = X,
+              TILE_YFLIP = Y,
+              TILE_DFLIP = D,
+              tileI = function(v)
+                return v
+              end,
+            },
+          }
+
+          local remembered = {}
+          local session = Drawing.new({
+            blocksDrawing = function()
+              return false
+            end,
+            panelOpen = function()
+              return true
+            end,
+            guard = function(fn)
+              return fn
+            end,
+            changed = function() end,
+            remember = function(entry)
+              remembered[#remembered + 1] = entry
+            end,
+          })
+          session:setImportedStamps("A", "B", { destination = "new" })
+          session:bindSprite(sprite)
+          assert(changeHandler ~= nil)
+
+          -- 1. Ellipse release corner sits over existing unrelated glyph C -> records drawn A, not C.
+          pixelAtOrigin = 3
+          app.tool = { id = "ellipse" }
+          changeHandler({})
+          assert(#remembered == 1 and remembered[1].glyph == "A")
+
+          -- 2. Filled ellipse release corner sits over existing glyph B (even matching bgTile) -> records A.
+          remembered = {}
+          pixelAtOrigin = 2
+          app.tool = { id = "filled_ellipse" }
+          changeHandler({})
+          assert(#remembered == 1 and remembered[1].glyph == "A")
+
+          -- 3. Pencil stroke ending on secondary bgTile (2) -> records exact secondary stamp B.
+          remembered = {}
+          pixelAtOrigin = 2
+          app.tool = { id = "pencil" }
+          changeHandler({})
+          assert(
+            #remembered == 1 and remembered[1].glyph == "B" and remembered[1].fg == "#00ff00ff"
+          )
+
+          -- 4. Pencil release over an unrelated tile (3, neither fgTile nor bgTile) -> records A, not C.
+          remembered = {}
+          pixelAtOrigin = 3
+          app.tool = { id = "pencil" }
+          changeHandler({})
+          assert(#remembered == 1 and remembered[1].glyph == "A")
+
+          -- 5. Pencil erase (empty tile 0 at release position) -> records nothing.
+          remembered = {}
+          pixelAtOrigin = 0
+          app.tool = { id = "pencil" }
+          changeHandler({})
+          assert(#remembered == 0)
+        end)
+
+        rawset(Model, "textLayer", origTextLayer)
+        rawset(Model, "geometry", origGeometry)
+        rawset(Profile, "decode", origDecode)
+        rawset(Profile, "invalidate", origInvalidate)
+        if not okInner then
+          error(errInner)
+        end
+      end)
+      app, MouseButton, ColorMode = previousApp, previousMouseButton, previousColorMode
+      if not ok then
+        error(err)
+      end
+    end
+  )
 end

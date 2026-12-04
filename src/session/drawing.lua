@@ -744,8 +744,9 @@ function M.new(options)
               and cel.image.colorMode == ColorMode.TILEMAP
             then
               local handled = false
+              local isEllipseTool = toolId == "ellipse" or toolId == "filled_ellipse"
               local editor = app.editor
-              if editor and editor.sprite == sprite and editor.spritePos then
+              if not isEllipseTool and editor and editor.sprite == sprite and editor.spritePos then
                 local okGeom, geometry = pcall(Model.geometry, sprite)
                 if okGeom and geometry then
                   local pos = editor.spritePos
@@ -755,11 +756,9 @@ function M.new(options)
                     local value = cel.image:getPixel(gx, gy)
                     local pcNow = app.pixelColor
                     if pcNow and pcNow.tileI(value) == 0 then
-                      -- For ellipses, the drag-release corner can sit outside the drawn perimeter.
-                      if toolId ~= "ellipse" and toolId ~= "filled_ellipse" then
-                        handled = true
-                      end
-                    else
+                      -- Cell was erased (empty tile); do not record.
+                      handled = true
+                    elseif value == app.fgTile or value == app.bgTile then
                       local okDecode, meta, flags = pcall(Profile.decode, activeLayer, value)
                       if okDecode and meta then
                         options.remember({
