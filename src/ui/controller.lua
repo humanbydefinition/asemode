@@ -98,6 +98,9 @@ function M.new(plugin, options)
     end,
     changed = function()
       self.dirty = true
+      if self.searchFocused then
+        self:focusGlyphs()
+      end
     end,
     actionComplete = function()
       if self.panel then
@@ -568,6 +571,20 @@ function M.new(plugin, options)
     self.dirty = false
   end
 
+  ---Move panel focus to the glyph canvas so the search entry does not disable native menus or shortcuts.
+  function self:focusGlyphs()
+    if not self.panel or self.closing then
+      return
+    end
+    for dlg in pairs(self.openDialogs) do
+      if dlg ~= self.panel then
+        return
+      end
+    end
+    self.searchFocused = false
+    self.panel:modify({ id = "glyphs", focus = true })
+  end
+
   ---Open or close the main drawing panel.
   function self:togglePanel()
     if self.panel then
@@ -596,6 +613,7 @@ function M.new(plugin, options)
         self:savePanelBounds(d.bounds)
         self.drawing:panelClosed()
         self.panel = nil
+        self.searchFocused = false
         self.recentSnapshot = nil
         self:closeUsed()
         if self.usedTimer then
@@ -615,7 +633,11 @@ function M.new(plugin, options)
       end,
     })
     self.panel = d
+    self.searchFocused = false
     self.usedSiteListener = app.events:on("sitechange", function()
+      if self.searchFocused then
+        self:focusGlyphs()
+      end
       local used = self.used
       if not used then
         return
@@ -658,6 +680,7 @@ function M.new(plugin, options)
         text = "",
         placeholder = "Character name",
         onchange = function()
+          self.searchFocused = true
           self.rail:closeOverflow(true)
           self.browser:setScrollRow(0)
           self.dirty = true
@@ -668,6 +691,7 @@ function M.new(plugin, options)
         options = { "All characters", RECENTLY_USED, USED_ALL_FRAMES, USED_CURRENT_FRAME },
         option = "All characters",
         onchange = function()
+          self:focusGlyphs()
           self.rail:closeOverflow(true)
           local previous = self.lastGroup or "All characters"
           local nextGroup = d.data.group or "All characters"
@@ -720,10 +744,12 @@ function M.new(plugin, options)
         height = self.browser:minimumHeight(),
         hexpand = true,
         vexpand = true,
+        focus = true,
         onpaint = self:guard(function(ev)
           self:paintWorkspace(ev)
         end),
         onmousedown = self:guard(function(ev)
+          self.searchFocused = false
           if not self.rail:handleMouseDown(ev) then
             self.browser:handleMouseDown(ev)
           end

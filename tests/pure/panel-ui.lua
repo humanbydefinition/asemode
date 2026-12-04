@@ -1029,4 +1029,125 @@ return function(test)
       error(err)
     end
   end)
+
+  test(
+    "panel opens with focus on glyph canvas instead of search entry and releases search focus",
+    function()
+      local previousApp, previousDialog, previousTimer, previousRectangle =
+        app, Dialog, Timer, Rectangle
+      local entrySpec, groupSpec, glyphsSpec
+      local modifyCalls = {}
+      local siteListeners = {}
+      Rectangle = makeRect
+      Timer = function()
+        return {
+          start = function() end,
+          stop = function() end,
+        }
+      end
+      Dialog = function()
+        local dlg
+        dlg = {
+          data = { search = "", group = "All characters" },
+          bounds = makeRect(0, 0, 220, 280),
+          sizeHint = { width = 220, height = 280 },
+          canvas = function(_, spec)
+            if spec.id == "glyphs" then
+              glyphsSpec = spec
+            end
+            return dlg
+          end,
+          newrow = function()
+            return dlg
+          end,
+          entry = function(_, spec)
+            entrySpec = spec
+            return dlg
+          end,
+          combobox = function(_, spec)
+            groupSpec = spec
+            return dlg
+          end,
+          show = function()
+            return dlg
+          end,
+          modify = function(_, spec)
+            modifyCalls[#modifyCalls + 1] = spec
+            return dlg
+          end,
+          repaint = function() end,
+          close = function() end,
+        }
+        return dlg
+      end
+      app = {
+        isUIAvailable = true,
+        uiScale = 1,
+        sprites = {},
+        window = { width = 1280, height = 800 },
+        pixelColor = { TILE_XFLIP = 1, TILE_YFLIP = 2, TILE_DFLIP = 4 },
+        events = {
+          on = function(_, name, fn)
+            siteListeners[name] = fn
+            return name
+          end,
+          off = function() end,
+        },
+        theme = {
+          color = {
+            window_face = { red = 44, green = 44, blue = 48, alpha = 255 },
+            editor_face = { red = 32, green = 33, blue = 37, alpha = 255 },
+            text = { red = 212, green = 214, blue = 220, alpha = 255 },
+            selected = { red = 232, green = 179, blue = 75, alpha = 255 },
+            selected_text = { red = 0, green = 0, blue = 0, alpha = 255 },
+            button_normal_text = { red = 212, green = 214, blue = 220, alpha = 255 },
+            button_hot_text = { red = 255, green = 255, blue = 255, alpha = 255 },
+            button_selected_text = { red = 255, green = 255, blue = 255, alpha = 255 },
+            disabled = { red = 32, green = 33, blue = 37, alpha = 255 },
+          },
+        },
+        fs = {
+          filePath = require("tests.pure.filesystem").filePath,
+          joinPath = require("tests.pure.filesystem").joinPath,
+        },
+        tip = function() end,
+      }
+      local ok, err = pcall(function()
+        local Controller = require("src.ui.controller")
+        local controller = Controller.new({ preferences = {} })
+        controller:open()
+        assert(entrySpec and not entrySpec.focus, "search entry must not take initial focus")
+        assert(glyphsSpec and glyphsSpec.focus == true, "glyph canvas must take initial focus")
+
+        -- Typing in search sets searchFocused; sitechange returns focus to glyph canvas.
+        entrySpec.onchange()
+        assert(controller.searchFocused == true)
+        modifyCalls = {}
+        siteListeners.sitechange()
+        assert(controller.searchFocused == false)
+        assert(#modifyCalls == 1 and modifyCalls[1].id == "glyphs" and modifyCalls[1].focus == true)
+
+        -- Changing category dropdown also returns focus to glyph canvas.
+        entrySpec.onchange()
+        modifyCalls = {}
+        groupSpec.onchange()
+        assert(controller.searchFocused == false)
+        assert(#modifyCalls == 1 and modifyCalls[1].id == "glyphs" and modifyCalls[1].focus == true)
+
+        -- Do not steal focus from a secondary Asemode dialog.
+        entrySpec.onchange()
+        local otherDialog = {}
+        controller.openDialogs[otherDialog] = {}
+        modifyCalls = {}
+        siteListeners.sitechange()
+        assert(#modifyCalls == 0)
+        controller.openDialogs[otherDialog] = nil
+        controller:close()
+      end)
+      app, Dialog, Timer, Rectangle = previousApp, previousDialog, previousTimer, previousRectangle
+      if not ok then
+        error(err)
+      end
+    end
+  )
 end
