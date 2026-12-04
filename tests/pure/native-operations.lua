@@ -141,6 +141,45 @@ return function(test)
     assert(action("Flip", { target = "mask", orientation = "horizontal" }) == "allow")
   end)
 
+  test("tile drawing mode commands are guarded only on active Asemode layers", function()
+    local previousTilemapMode = TilemapMode
+    TilemapMode = { PIXELS = 0, TILES = 1 }
+    local originalLayer = context.layer
+
+    -- Regular pixel and regular tilemap layers allow all mode switches.
+    for _, candidate in ipairs({ regular, tilemap }) do
+      context.layer = candidate
+      context.tilemapMode = TilemapMode.TILES
+      assert(action("ToggleTilesMode") == "allow")
+      assert(action("TilesetMode", { mode = "auto" }) == "allow")
+      assert(action("TilesetMode", { mode = "stack" }) == "allow")
+      assert(action("TilesetMode", { mode = "manual" }) == "allow")
+    end
+
+    -- Active Asemode layer blocks leaving Tiles mode and blocks non-Manual tileset modes.
+    context.layer = textLayer
+    context.tilemapMode = TilemapMode.TILES
+    local toggleOut = policy.classify("ToggleTilesMode", nil, context)
+    assert(
+      toggleOut.action == "block" and type(toggleOut.tip) == "string" and not toggleOut.message
+    )
+
+    -- Toggling INTO Tiles mode from Pixels mode is always allowed.
+    context.tilemapMode = TilemapMode.PIXELS
+    assert(action("ToggleTilesMode") == "allow")
+
+    -- Manual tileset mode is allowed; Auto, Stack, and omitted (defaults to Auto) are blocked.
+    assert(action("TilesetMode", { mode = "manual" }) == "allow")
+    for _, params in ipairs({ { mode = "auto" }, { mode = "stack" }, {} }) do
+      local result = policy.classify("TilesetMode", params, context)
+      assert(result.action == "block" and type(result.tip) == "string" and not result.message)
+    end
+
+    context.layer = originalLayer
+    context.tilemapMode = nil
+    TilemapMode = previousTilemapMode
+  end)
+
   for _, name in ipairs(names) do
     package.loaded[name] = saved[name]
   end

@@ -580,6 +580,152 @@ return function(test)
     model.textLayer, TilesetMode = oldTextLayer, oldTileset
   end)
 
+  test("tile drawing mode persists after closing panel and recovers from ColorBar drift", function()
+    local oldUI, oldCommand, oldSite, oldPreferences =
+      app.isUIAvailable, app.command, app.site, app.preferences
+    local oldTextLayer, oldMarkedLayer, oldTileset, oldEvents, oldTip, oldTimer =
+      model.textLayer, model.markedLayer, TilesetMode, app.events, app.tip, Timer
+    local prefs = { grid = { snap = true }, show = { grid = false } }
+    local colorBar = { show_color_and_tiles = false }
+    local tips = {}
+    local listeners = {}
+    local toggleCount = 0
+    Timer = function()
+      return {
+        start = function() end,
+        stop = function() end,
+      }
+    end
+    app.isUIAvailable = true
+    app.site = { tilemapMode = 0, tilesetMode = 1 }
+    TilesetMode = { MANUAL = 0, AUTO = 1, STACK = 2 }
+    app.tip = function(msg)
+      tips[#tips + 1] = msg
+    end
+    app.preferences = {
+      document = function()
+        return prefs
+      end,
+      color_bar = colorBar,
+    }
+    app.events = {
+      on = function(_, name, fn)
+        listeners[name] = fn
+        return name
+      end,
+      off = function() end,
+    }
+    app.command = {
+      TilesetMode = function(options)
+        app.site.tilesetMode = options.mode == "manual" and 0
+          or (options.mode == "stack" and 2 or 1)
+        -- Mirrors Aseprite ColorBar::setTilesetMode forcing Pixels mode.
+        if app.site.tilemapMode == 1 then
+          app.site.tilemapMode = 0
+        end
+      end,
+      ToggleTilesMode = function()
+        toggleCount = toggleCount + 1
+        app.site.tilemapMode = app.site.tilemapMode == 1 and 0 or 1
+      end,
+    }
+    local regular = { isTilemap = false }
+    local rawTilemap = { isTilemap = true }
+    layer.isTilemap = true
+    model.textLayer = function(_, candidate)
+      return candidate == layer
+    end
+    rawset(model, "markedLayer", function(_, candidate)
+      return candidate == layer
+    end)
+
+    local panelIsOpen = true
+    local guardedDrawing = require("src.session.drawing").new({
+      blocksDrawing = function()
+        return false
+      end,
+      panelOpen = function()
+        return panelIsOpen
+      end,
+      guard = function(fn)
+        return fn
+      end,
+      changed = function() end,
+      remember = function() end,
+    })
+    guardedDrawing:start()
+
+    -- 1. Entering Asemode layer enables TILES + MANUAL + split ColorBar + snap=false.
+    app.layer = layer
+    guardedDrawing:tick(true)
+    assert(app.site.tilemapMode == 1 and app.site.tilesetMode == 0)
+    assert(prefs.grid.snap == false and colorBar.show_color_and_tiles == true)
+
+    -- 2. Closing the panel keeps TILES + MANUAL + snap=false while still on the Asemode layer.
+    panelIsOpen = false
+    guardedDrawing:panelClosed()
+    assert(app.site.tilemapMode == 1 and app.site.tilesetMode == 0)
+    assert(prefs.grid.snap == false and colorBar.show_color_and_tiles == true)
+
+    -- 3. Silent ColorBar drift (palette/spectrum click) heals automatically even with panel closed.
+    app.site.tilemapMode = 0
+    app.site.tilesetMode = 1
+    guardedDrawing:tick(false)
+    assert(app.site.tilemapMode == 1 and app.site.tilesetMode == 0)
+
+    -- 4. Command-based ToggleTilesMode / TilesetMode on Asemode layer are blocked with status tip.
+    local canceled = false
+    listeners.beforecommand({
+      name = "ToggleTilesMode",
+      stopPropagation = function()
+        canceled = true
+      end,
+    })
+    assert(canceled and #tips == 1)
+    canceled = false
+    listeners.beforecommand({
+      name = "TilesetMode",
+      params = { mode = "auto" },
+      stopPropagation = function()
+        canceled = true
+      end,
+    })
+    assert(canceled and #tips == 2)
+
+    -- 5. Leaving to a regular pixel layer restores snap and show_color_and_tiles without
+    -- flickering global tile modes when returning to the Asemode layer.
+    local togglesBefore = toggleCount
+    app.layer = regular
+    listeners.sitechange()
+    assert(prefs.grid.snap == true and colorBar.show_color_and_tiles == false)
+    app.layer = layer
+    listeners.sitechange()
+    assert(app.site.tilemapMode == 1 and app.site.tilesetMode == 0)
+    assert(prefs.grid.snap == false and colorBar.show_color_and_tiles == true)
+    assert(toggleCount == togglesBefore, "returning from pixel layer should not flicker tile mode")
+
+    -- 6. Leaving to a non-Asemode tilemap layer restores original AUTO + PIXELS + show_color_and_tiles.
+    app.layer = rawTilemap
+    listeners.sitechange()
+    assert(app.site.tilemapMode == 0 and app.site.tilesetMode == 1)
+    assert(prefs.grid.snap == true and colorBar.show_color_and_tiles == false)
+
+    -- 7. Extension close() restores host modes even when an Asemode layer is still active.
+    app.layer = layer
+    listeners.sitechange()
+    assert(app.site.tilemapMode == 1 and app.site.tilesetMode == 0)
+    guardedDrawing:close()
+    assert(app.site.tilemapMode == 0 and app.site.tilesetMode == 1)
+    assert(prefs.grid.snap == true and colorBar.show_color_and_tiles == false)
+
+    app.layer = layer
+    layer.isTilemap = nil
+    app.isUIAvailable, app.command, app.site, app.preferences, app.events, app.tip =
+      oldUI, oldCommand, oldSite, oldPreferences, oldEvents, oldTip
+    model.textLayer, TilesetMode, Timer = oldTextLayer, oldTileset, oldTimer
+    rawset(model, "markedLayer", oldMarkedLayer)
+  end)
+
   test("native sprite resize is stopped for projects with Asemode layers", function()
     local oldEvents, oldMarked = app.events, model.markedLayer
     local listeners, canceled = {}, false
