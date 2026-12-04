@@ -10,6 +10,21 @@ local ColorSync = require("src.session.color_sync")
 local HostContext = require("src.session.host_context")
 local M = {}
 
+local DRAWING_TOOLS = {
+  pencil = true,
+  spray = true,
+  paint_bucket = true,
+  line = true,
+  curve = true,
+  rectangle = true,
+  filled_rectangle = true,
+  ellipse = true,
+  filled_ellipse = true,
+  contour = true,
+  polygon = true,
+  jumble = true,
+}
+
 -- Aseprite only updates its tile buttons when the preference changes. After
 -- startup, the stored tile can already match while the button is still empty.
 ---Force update an Aseprite native tile preference.
@@ -37,6 +52,7 @@ function M.new(options)
     secondaryBg = "#000000ff",
     suppressionDepth = 0,
     usageUnchangedDepth = 0,
+    commandDepth = 0,
     subscriptions = {},
     spriteListeners = {},
     deferred = {},
@@ -197,6 +213,14 @@ function M.new(options)
     state.historyRestore = nil
   end
 
+  ---Record a stamp that was actually drawn onto the canvas into recent history.
+  ---@param entry table Drawn stamp `{ glyph, flags?, fg?, bg? }`.
+  function session:recordDrawnStamp(entry)
+    if options.remember and type(entry) == "table" and entry.glyph then
+      options.remember(entry)
+    end
+  end
+
   HostContext.install(session, state, function(sprite, layer)
     return Model.textLayer(sprite, layer)
       or (Model.markedLayer and Model.markedLayer(sprite, layer) or false)
@@ -206,16 +230,21 @@ function M.new(options)
   ---@param button? integer Native mouse button; defaults to primary.
   ---@param glyph? string Glyph key; defaults to the current primary glyph.
   ---@param flags? integer Orientation flags; defaults to current flags.
-  function session:prepare(button, glyph, flags)
+  ---@param fg? string Explicit foreground #rrggbbaa color; defaults to current foreground.
+  ---@param bg? string Explicit background #rrggbbaa color; defaults to current background.
+  function session:prepare(button, glyph, flags, fg, bg)
     if self:isBusy() then
       return
     end
     local sprite, layer = self:target()
     self:ensureActive()
     state.invalidSaved = nil
+    button = button or MouseButton.LEFT
+    local explicitColors = fg ~= nil or bg ~= nil
     local pending = state.pendingColors
     if
-      pending
+      not explicitColors
+      and pending
       and pending.sprite == sprite
       and pending.layer == layer
       and pending.source ~= "dialog"
@@ -224,26 +253,35 @@ function M.new(options)
       state.fg, state.bg = pending.fg, pending.bg
     end
     local id = Model.meta(layer).fontProfileId
-    glyph, flags, button =
-      glyph or state.glyph, flags == nil and state.flags or flags, button or MouseButton.LEFT
+    glyph, flags = glyph or state.glyph, flags == nil and state.flags or flags
+    local appliedFg = fg or state.fg
+    local appliedBg = bg or state.bg
     local ok, err = pcall(function()
       self:withSuppression(function()
-        self:enter()
-        local tile = Profile.orientedTile(sprite, id, glyph, state.fg, state.bg, flags)
-        if button == MouseButton.RIGHT then
-          setNativeTile("bgTile", tile)
-          state.bgGlyph, state.bgFlags, state.lastBgTile = glyph, flags, app.bgTile
-          state.secondaryFg, state.secondaryBg = state.fg, state.bg
-          state.secondaryError = nil
-        else
-          setNativeTile("fgTile", tile)
-          state.glyph, state.flags, state.lastTile = glyph, flags, app.fgTile
-          state.primaryEmpty = false
-          state.primaryError = nil
-        end
-        app.fgColor, app.bgColor = U.color(state.fg), U.color(state.bg)
-        state.pendingMode = 4
-        options.remember(glyph)
+        self:withUsageUnchanged(function()
+          self:enter()
+          local tile = Profile.orientedTile(sprite, id, glyph, appliedFg, appliedBg, flags)
+          if button == MouseButton.RIGHT then
+            setNativeTile("bgTile", tile)
+            state.bgGlyph, state.bgFlags, state.lastBgTile = glyph, flags, app.bgTile
+            state.secondaryFg, state.secondaryBg = appliedFg, appliedBg
+            state.secondaryError = nil
+            if not explicitColors then
+              app.fgColor, app.bgColor = U.color(state.fg), U.color(state.bg)
+            end
+          else
+            if explicitColors then
+              state.pendingColors = nil
+              state.fg, state.bg = appliedFg, appliedBg
+            end
+            setNativeTile("fgTile", tile)
+            state.glyph, state.flags, state.lastTile = glyph, flags, app.fgTile
+            state.primaryEmpty = false
+            state.primaryError = nil
+            app.fgColor, app.bgColor = U.color(state.fg), U.color(state.bg)
+          end
+          state.pendingMode = 4
+        end)
       end)
     end)
     changed()
@@ -279,18 +317,20 @@ function M.new(options)
   ---@param button integer Native mouse button.
   ---@param key string Glyph key.
   ---@param orientation? integer Explicit orientation, or nil for the current grid orientation.
-  function session:selectGlyph(button, key, orientation)
+  ---@param fg? string Explicit foreground #rrggbbaa color, or nil for current foreground.
+  ---@param bg? string Explicit background #rrggbbaa color, or nil for current background.
+  function session:selectGlyph(button, key, orientation, fg, bg)
     if self:isBusy() then
       return
     end
     self:ensureActive()
     local flags = orientation == nil and (state.flags or 0) or orientation
     if button == MouseButton.RIGHT then
-      self:prepare(MouseButton.RIGHT, key, flags)
+      self:prepare(MouseButton.RIGHT, key, flags, fg, bg)
     else
       state.glyph = key
       changed()
-      self:prepare(MouseButton.LEFT, key, flags)
+      self:prepare(MouseButton.LEFT, key, flags, fg, bg)
     end
   end
 
@@ -328,7 +368,9 @@ function M.new(options)
     end
     local colors = sameTarget and { foregroundRGBA = fg, backgroundRGBA = bg } or nil
     local result = self:withSuppression(function()
-      return Stamps.apply(captured, colors, target)
+      return self:withUsageUnchanged(function()
+        return Stamps.apply(captured, colors, target)
+      end)
     end)
     self:bindSprite(result.sprite)
     state.lastLayer = result.layer
@@ -678,6 +720,75 @@ function M.new(options)
         if not self:isUsageUnchanged() or (ev and ev.fromUndo) then
           Profile.invalidate()
         end
+        if
+          state.suppressionDepth == 0
+          and state.commandDepth == 0
+          and not self:isUsageUnchanged()
+          and not (ev and ev.fromUndo)
+        then
+          local activeSprite, activeLayer = self:active()
+          if
+            activeSprite == sprite
+            and activeLayer == state.lastLayer
+            and sprite == state.ownerSprite
+          then
+            local toolId = app.tool and app.tool.id or nil
+            local isDrawingTool = toolId == nil or DRAWING_TOOLS[toolId] == true
+            local frame = app.frame
+            local cel = frame and activeLayer:cel(frame) or nil
+            if
+              isDrawingTool
+              and options.remember
+              and cel
+              and cel.image
+              and cel.image.colorMode == ColorMode.TILEMAP
+            then
+              local handled = false
+              local isEllipseTool = toolId == "ellipse" or toolId == "filled_ellipse"
+              local editor = app.editor
+              if not isEllipseTool and editor and editor.sprite == sprite and editor.spritePos then
+                local okGeom, geometry = pcall(Model.geometry, sprite)
+                if okGeom and geometry then
+                  local pos = editor.spritePos
+                  local gx = (pos.x - cel.position.x) // geometry.cellWidth
+                  local gy = (pos.y - cel.position.y) // geometry.cellHeight
+                  if gx >= 0 and gy >= 0 and gx < cel.image.width and gy < cel.image.height then
+                    local value = cel.image:getPixel(gx, gy)
+                    local pcNow = app.pixelColor
+                    if pcNow and pcNow.tileI(value) == 0 then
+                      -- Cell was erased (empty tile); do not record.
+                      handled = true
+                    elseif value == app.fgTile or value == app.bgTile then
+                      local okDecode, meta, flags = pcall(Profile.decode, activeLayer, value)
+                      if okDecode and meta then
+                        options.remember({
+                          glyph = meta.glyphKey,
+                          flags = flags,
+                          fg = meta.foregroundRGBA,
+                          bg = meta.backgroundRGBA,
+                        })
+                        handled = true
+                      end
+                    end
+                  end
+                end
+              end
+              if
+                not handled
+                and not state.primaryEmpty
+                and state.glyph
+                and not state.primaryError
+              then
+                options.remember({
+                  glyph = state.glyph,
+                  flags = state.flags,
+                  fg = state.fg,
+                  bg = state.bg,
+                })
+              end
+            end
+          end
+        end
         changed()
       end)
       state.spriteListeners[#state.spriteListeners + 1] = sprite.events:on("beforesave", function()
@@ -713,6 +824,7 @@ function M.new(options)
   ---Synchronize host state and pending selections for one timer tick.
   ---@param panelOpen boolean Whether the drawing panel is open.
   function session:tick(panelOpen)
+    state.commandDepth = 0
     if self:isBusy() then
       return
     end
@@ -923,6 +1035,7 @@ function M.new(options)
         ev.stopPropagation()
         return
       end
+      state.commandDepth = state.commandDepth + 1
       local save = ev.name == "SaveFile" or ev.name == "SaveFileAs" or ev.name == "SaveFileCopyAs"
       local history = ev.name == "Undo" or ev.name == "Redo"
       if save or history or ev.name == "CloseFile" then
@@ -956,6 +1069,7 @@ function M.new(options)
           self:flushDeferred(document)
         end)
         if not ok then
+          state.commandDepth = math.max(0, state.commandDepth - 1)
           if history then
             state.canceledHistory = ev.name
           end
@@ -968,6 +1082,7 @@ function M.new(options)
       end
     end)
     state.subscriptions[#state.subscriptions + 1] = app.events:on("aftercommand", function(ev)
+      state.commandDepth = math.max(0, state.commandDepth - 1)
       if ev and (ev.name == "Undo" or ev.name == "Redo") then
         if state.canceledHistory == ev.name then
           state.canceledHistory = nil
@@ -1012,6 +1127,7 @@ function M.new(options)
     end
     state.subscriptions = {}
     state.deferred = {}
+    state.commandDepth = 0
     state.started = false
     self:bindSprite(nil)
   end

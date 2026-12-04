@@ -23,7 +23,19 @@ return function(ctx)
   local settings = harness:open(function()
     controller:settings()
   end)
-  settings:capture("settings"):close()
+  settings:capture("settings")
+  local confirmClear = settings:clickAndOpen("clearRecent")
+  confirmClear:capture("confirm-clear-recent")
+  assert(
+    settings:isOpen(controller),
+    "Settings closed while the clear recent history confirmation was open"
+  )
+  confirmClear:close()
+  assert(
+    settings:isOpen(controller),
+    "Settings closed after dismissing the clear recent history confirmation"
+  )
+  settings:close()
 
   local newSprite = harness:open(function()
     controller.document:newDocument()

@@ -405,6 +405,55 @@ test("new sprite defaults validate and resolve stable font identity", function()
   prefs.newSpriteDefaults.backgroundColor = "bad"
   local fallback = Settings.read(prefs, library)
   assert(fallback.columns == 40 and fallback.backgroundColor == "#ffffff00")
+
+  -- Color normalization treats any alpha==00 color as equivalent transparent.
+  local Util = require("src.core.util")
+  assert(Util.normalizeColorKey("#FFFFFF00") == "#00000000")
+  assert(Util.normalizeColorKey("#00000000") == "#00000000")
+  assert(Util.normalizeColorKey("#AABBCCFF") == "#aabbccff")
+  assert(Util.normalizeColorKey("bad") == nil)
+  assert(Util.colorsEqual("#ffffff00", "#00000000"))
+  assert(Util.colorsEqual("#FF00AAFF", "#ff00aaff"))
+  assert(not Util.colorsEqual("#ff00aaff", "#ff00aafe"))
+
+  -- Glyph view awareness settings default, validate, persist, and reset independently.
+  local viewPrefs = {}
+  local viewDefaults = Settings.readGlyphViews(viewPrefs)
+  assert(
+    viewDefaults.recentOrientation == false
+      and viewDefaults.recentColors == false
+      and viewDefaults.usedOrientation == true
+      and viewDefaults.usedColors == false
+      and viewDefaults.confirmClearRecent == true
+  )
+  assert(Settings.updateGlyphView(viewPrefs, "recentOrientation", true))
+  assert(Settings.updateGlyphView(viewPrefs, "recentColors", true))
+  assert(Settings.updateGlyphView(viewPrefs, "usedOrientation", false))
+  assert(Settings.updateGlyphView(viewPrefs, "usedColors", true))
+  assert(Settings.updateGlyphView(viewPrefs, "confirmClearRecent", false))
+  local updatedViews = Settings.readGlyphViews(viewPrefs)
+  assert(
+    updatedViews.recentOrientation == true
+      and updatedViews.recentColors == true
+      and updatedViews.usedOrientation == false
+      and updatedViews.usedColors == true
+      and updatedViews.confirmClearRecent == false
+  )
+  assert(not Settings.updateGlyphView(viewPrefs, "recentColors", "yes"))
+  fails(function()
+    Settings.updateGlyphView(viewPrefs, "unknownView", true)
+  end)
+  viewPrefs.glyphViews.usedColors = "corrupt"
+  assert(Settings.readGlyphViews(viewPrefs).usedColors == false)
+  Settings.resetGlyphViews(viewPrefs)
+  local resetViews = Settings.readGlyphViews(viewPrefs)
+  assert(
+    resetViews.recentOrientation == false
+      and resetViews.recentColors == false
+      and resetViews.usedOrientation == true
+      and resetViews.usedColors == false
+      and resetViews.confirmClearRecent == true
+  )
 end)
 
 test("binary codec preserves all byte values and detects invalid inputs", function()
@@ -537,6 +586,7 @@ test("settings panel suppresses range errors and auto-corrects minimums and on c
     local modified = {}
     local registeredClose
     local d
+    local settingsClosed = false
     d = {
       data = {
         defaultColumns = 40,
@@ -552,29 +602,134 @@ test("settings panel suppresses range errors and auto-corrects minimums and on c
         end
       end,
       repaint = function() end,
-      close = function() end,
+      close = function()
+        settingsClosed = true
+      end,
       show = function(self)
         return self
       end,
     }
     local controls = {}
+    local buttonsByText = {}
     setmetatable(d, {
       __index = function()
         return function(self, arg)
-          if type(arg) == "table" and arg.id then
-            controls[arg.id] = arg
+          if type(arg) == "table" then
+            if arg.id then
+              controls[arg.id] = arg
+            end
+            if arg.text and arg.onclick then
+              buttonsByText[arg.text] = arg
+            end
           end
           return self
         end
       end,
     })
-    controller.dialog = function(_, _, options)
-      registeredClose = options and options.onclose
-      return d
+    local confirmDialogs = {}
+    controller.dialog = function(_, title, options)
+      if title == "Asemode Settings" then
+        registeredClose = options and options.onclose
+        return d
+      end
+      local subControls = {}
+      local sub = {
+        title = title,
+        data = { dontAskAgain = false },
+        closed = false,
+        controls = subControls,
+        close = function(self)
+          self.closed = true
+        end,
+        show = function(self)
+          return self
+        end,
+      }
+      setmetatable(sub, {
+        __index = function()
+          return function(self, arg)
+            if type(arg) == "table" and arg.id then
+              subControls[arg.id] = arg
+            end
+            return self
+          end
+        end,
+      })
+      confirmDialogs[#confirmDialogs + 1] = sub
+      return sub
     end
 
     controller:settings()
     assert(controls.glyphGridSize == nil and controls.stampClickTarget == nil)
+    assert(
+      controls.recentOrientation ~= nil
+        and controls.recentColors ~= nil
+        and controls.usedOrientation ~= nil
+        and controls.usedColors ~= nil
+        and controls.clearRecent ~= nil
+    )
+    assert(
+      controls.recentOrientation.selected == false
+        and controls.recentColors.selected == false
+        and controls.usedOrientation.selected == true
+        and controls.usedColors.selected == false
+    )
+
+    -- Toggling glyph view checkboxes persists via controller and updates settings immediately.
+    d.data.recentOrientation = true
+    controls.recentOrientation.onclick()
+    d.data.usedColors = true
+    controls.usedColors.onclick()
+    assert(prefs.glyphViews.recentOrientation == true and prefs.glyphViews.usedColors == true)
+
+    -- Clear recent history opens a confirmation dialog without closing Settings.
+    local Settings = require("src.core.settings")
+    local RecentHistory = require("src.core.recent_history")
+    RecentHistory.record(prefs, { glyph = "A", flags = 0, fg = "#ffffffff", bg = "#000000ff" })
+    assert(#RecentHistory.read(prefs) == 1)
+    controls.clearRecent.onclick()
+    assert(#confirmDialogs == 1 and confirmDialogs[1].title == "Clear recent history")
+    assert(not settingsClosed and #RecentHistory.read(prefs) == 1)
+
+    -- Checking "Don't ask again" and clicking Cancel preserves history AND keeps prompt enabled.
+    confirmDialogs[1].data.dontAskAgain = true
+    confirmDialogs[1].controls.cancelClear.onclick()
+    assert(confirmDialogs[1].closed and not settingsClosed)
+    assert(
+      #RecentHistory.read(prefs) == 1 and Settings.readGlyphViews(prefs).confirmClearRecent == true
+    )
+
+    -- Confirming Clear with "Don't ask again" clears history, saves preference, and keeps Settings open.
+    controls.clearRecent.onclick()
+    assert(#confirmDialogs == 2)
+    confirmDialogs[2].data.dontAskAgain = true
+    confirmDialogs[2].controls.confirmClear.onclick()
+    assert(confirmDialogs[2].closed and not settingsClosed)
+    assert(#RecentHistory.read(prefs) == 0)
+    assert(
+      prefs.glyphViews.recentOrientation == true
+        and prefs.glyphViews.usedColors == true
+        and prefs.glyphViews.confirmClearRecent == false
+    )
+
+    -- Subsequent Clear recent history clicks skip the confirmation dialog while Don't ask again is active.
+    RecentHistory.record(prefs, { glyph = "B", flags = 0, fg = "#ffffffff", bg = "#000000ff" })
+    controls.clearRecent.onclick()
+    assert(#confirmDialogs == 2 and #RecentHistory.read(prefs) == 0 and not settingsClosed)
+
+    -- Reset defaults restores both checkboxes and confirmClearRecent while preserving recent history.
+    RecentHistory.record(prefs, { glyph = "C", flags = 0, fg = "#ffffffff", bg = "#000000ff" })
+    buttonsByText["Reset defaults"].onclick()
+    assert(
+      prefs.glyphViews.recentOrientation == false
+        and prefs.glyphViews.usedOrientation == true
+        and prefs.glyphViews.confirmClearRecent == true
+    )
+    assert(#RecentHistory.read(prefs) == 1)
+    -- Clearing again now opens the confirmation dialog once more.
+    controls.clearRecent.onclick()
+    assert(#confirmDialogs == 3 and not settingsClosed)
+    confirmDialogs[3].controls.cancelClear.onclick()
 
     -- Typing 400000 into defaultColumns auto-clamps without error to 1024
     d.data.defaultColumns = "400000"

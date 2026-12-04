@@ -90,8 +90,8 @@ return function(test)
               col = 1,
               row = 0,
               glyphKey = "A",
-              foregroundRGBA = "#111111ff",
-              backgroundRGBA = "#222222ff",
+              foregroundRGBA = "#333333ff",
+              backgroundRGBA = "#444444ff",
               flags = 0,
             },
           },
@@ -140,6 +140,7 @@ return function(test)
       end,
     })
 
+    local recordedStamps = {}
     local workflow = DocumentWorkflow.new({
       drawing = {
         target = function()
@@ -147,6 +148,9 @@ return function(test)
         end,
         snapshot = function()
           return primaryStamp
+        end,
+        recordDrawnStamp = function(_, entry)
+          recordedStamps[#recordedStamps + 1] = entry
         end,
       },
       dialog = function()
@@ -160,7 +164,7 @@ return function(test)
     workflow:replaceSelection()
     assert(modified.applyReplace and modified.applyReplace.enabled == true)
 
-    -- All 3 settings enabled
+    -- All 3 settings enabled: records one deduplicated stamp with replaced fg/bg.
     local previousRefreshCalls = refreshCalls
     controls.applyReplace.onclick()
     assert(refreshCalls == previousRefreshCalls + 1, "Apply must refresh the canvas")
@@ -171,8 +175,16 @@ return function(test)
         and recolorCalls[1].glyph == "Z"
         and recolorCalls[1].flags == 0x20000000
     )
+    assert(
+      #recordedStamps == 1
+        and recordedStamps[1].glyph == "Z"
+        and recordedStamps[1].flags == 0x20000000
+        and recordedStamps[1].fg == "#ff0080ff"
+        and recordedStamps[1].bg == "#001020ff"
+    )
 
-    -- 2 of 3 settings enabled (Foreground + Glyph); fg and bg stay enabled at all times
+    -- 2 of 3 settings enabled (Foreground + Glyph); records each cell's preserved background color.
+    recordedStamps = {}
     d.data.changeBg = false
     controls.changeBg.onclick()
     assert(modified.fg == nil and modified.bg == nil)
@@ -183,19 +195,42 @@ return function(test)
         and recolorCalls[2].bg == nil
         and recolorCalls[2].glyph == "Z"
     )
+    assert(#recordedStamps == 2)
+    assert(recordedStamps[1].fg == "#ff0080ff" and recordedStamps[1].bg == "#222222ff")
+    assert(recordedStamps[2].fg == "#ff0080ff" and recordedStamps[2].bg == "#444444ff")
 
-    -- 1 of 3 settings enabled (Background only); fg and bg stay enabled at all times
+    -- Glyph-only replacement records each cell's actual existing fg/bg, never the unchecked stamp colors.
+    recordedStamps = {}
+    d.data.changeFg = false
+    d.data.changeBg = false
+    d.data.changeGlyph = true
+    controls.applyReplace.onclick()
+    assert(#recordedStamps == 2)
+    assert(
+      recordedStamps[1].glyph == "Z"
+        and recordedStamps[1].fg == "#111111ff"
+        and recordedStamps[1].bg == "#222222ff"
+    )
+    assert(
+      recordedStamps[2].glyph == "Z"
+        and recordedStamps[2].fg == "#333333ff"
+        and recordedStamps[2].bg == "#444444ff"
+    )
+
+    -- 1 of 3 settings enabled (Background only); color-only replace does not record a glyph stamp.
+    recordedStamps = {}
     d.data.changeFg = false
     d.data.changeBg = true
     d.data.changeGlyph = false
     controls.changeGlyph.onclick()
     controls.applyReplace.onclick()
-    assert(#recolorCalls == 3)
+    assert(#recordedStamps == 0)
+    assert(#recolorCalls == 4)
     assert(
-      recolorCalls[3].fg == nil
-        and recolorCalls[3].bg == "#001020ff"
-        and recolorCalls[3].glyph == nil
-        and recolorCalls[3].flags == nil
+      recolorCalls[4].fg == nil
+        and recolorCalls[4].bg == "#001020ff"
+        and recolorCalls[4].glyph == nil
+        and recolorCalls[4].flags == nil
     )
 
     -- Attempting to uncheck the last enabled checkbox keeps it checked
@@ -215,12 +250,12 @@ return function(test)
     controls.changeGlyph.onclick()
     assert(modified.applyReplace and modified.applyReplace.enabled == true)
     controls.applyReplace.onclick()
-    assert(#recolorCalls == 4)
+    assert(#recolorCalls == 5)
     assert(
-      recolorCalls[4].fg == "#123456ff"
-        and recolorCalls[4].bg == nil
-        and recolorCalls[4].glyph == "A"
-        and recolorCalls[4].flags == 0
+      recolorCalls[5].fg == "#123456ff"
+        and recolorCalls[5].bg == nil
+        and recolorCalls[5].glyph == "A"
+        and recolorCalls[5].flags == 0
     )
     primaryStamp = { fg = "#123456ff", bg = "#abcdef12", glyph = "", primaryEmpty = true }
     controls.changeGlyph.onclick()

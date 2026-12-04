@@ -143,6 +143,30 @@ function M.isHexColor(value)
   return type(value) == "string" and value:match("^#%x%x%x%x%x%x%x%x$") ~= nil
 end
 
+---Normalize a valid #rrggbbaa color for deduplication and visual equality.
+---All fully transparent colors (alpha == 00) map to "#00000000".
+---@param hex? string Color in #rrggbbaa form.
+---@return string? normalized Lowercase canonical #rrggbbaa string, or nil when invalid.
+function M.normalizeColorKey(hex)
+  if not M.isHexColor(hex) then
+    return nil
+  end
+  local lower = hex:lower()
+  if lower:sub(8, 9) == "00" then
+    return "#00000000"
+  end
+  return lower
+end
+
+---Check whether two #rrggbbaa colors are visually equivalent.
+---@param a? string First color.
+---@param b? string Second color.
+---@return boolean equal True when both are valid and visually equivalent.
+function M.colorsEqual(a, b)
+  local na, nb = M.normalizeColorKey(a), M.normalizeColorKey(b)
+  return na ~= nil and na == nb
+end
+
 ---Convert an RGBA hexadecimal color to a host color.
 ---@param hex string Color in #rrggbbaa format.
 ---@return Color color Aseprite Color instance.

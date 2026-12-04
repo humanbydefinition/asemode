@@ -1029,4 +1029,442 @@ return function(test)
       error(err)
     end
   end)
+
+  test(
+    "recent history migrates legacy lists, deduplicates drawn stamps, and projects all 4 modes",
+    function()
+      local previousApp = app
+      local X, Y, D = 0x10000000, 0x20000000, 0x40000000
+      app = {
+        pixelColor = { TILE_XFLIP = X, TILE_YFLIP = Y, TILE_DFLIP = D },
+      }
+      local ok, err = pcall(function()
+        local Transforms = require("src.document.transforms")
+        local RecentHistory = require("src.core.recent_history")
+        for bits = 0, 7 do
+          assert(Transforms.toBits(Transforms.fromBits(bits)) == bits)
+        end
+
+        -- Legacy string[] preferences migrate cleanly.
+        local legacyPrefs = { recent = { "B", "A", "B", "" } }
+        local migrated = RecentHistory.read(legacyPrefs)
+        assert(#migrated == 2 and migrated[1].glyph == "B" and migrated[2].glyph == "A")
+        assert(migrated[1].flags == 0 and migrated[1].fg == nil and migrated[1].bg == nil)
+
+        -- Recording drawn stamps keeps MRU order and deduplicates equivalent transparent colors.
+        local prefs = {}
+        local r180 = { glyph = "A", flags = X | Y, fg = "#ffffffff", bg = "#00000000" }
+        local r0 = { glyph = "A", flags = 0, fg = "#ffffffff", bg = "#00000000" }
+        local redA = { glyph = "A", flags = 0, fg = "#ff0000ff", bg = "#ffffff00" }
+        local redADup = { glyph = "A", flags = 0, fg = "#ff0000ff", bg = "#00000000" }
+        RecentHistory.record(prefs, r180)
+        RecentHistory.record(prefs, r0)
+        RecentHistory.record(prefs, redA)
+        RecentHistory.record(prefs, redADup)
+        local raw = RecentHistory.read(prefs)
+        assert(#raw == 3)
+
+        -- Project across all 4 modes.
+        local charOnly = RecentHistory.project(raw, { orientation = false, colors = false })
+        assert(#charOnly == 1 and charOnly[1].glyph == "A" and charOnly[1].flags == nil)
+
+        local orientOnly = RecentHistory.project(raw, { orientation = true, colors = false })
+        assert(#orientOnly == 2 and orientOnly[1].flags == 0 and orientOnly[2].flags == (X | Y))
+        assert(orientOnly[1].fg == nil and orientOnly[1].bg == nil)
+
+        local colorOnly = RecentHistory.project(raw, { orientation = false, colors = true })
+        assert(
+          #colorOnly == 2 and colorOnly[1].fg == "#ff0000ff" and colorOnly[2].fg == "#ffffffff"
+        )
+        assert(colorOnly[1].flags == nil)
+
+        local full = RecentHistory.project(raw, { orientation = true, colors = true })
+        assert(#full == 3)
+        assert(full[1].fg == "#ff0000ff" and full[1].bg == "#00000000" and full[1].flags == 0)
+        assert(full[2].fg == "#ffffffff" and full[2].flags == 0)
+        assert(full[3].fg == "#ffffffff" and full[3].flags == (X | Y))
+
+        -- Clear wipes both rich JSON and legacy array.
+        RecentHistory.clear(prefs)
+        assert(#RecentHistory.read(prefs) == 0 and #prefs.recent == 0)
+      end)
+      app = previousApp
+      if not ok then
+        error(err)
+      end
+    end
+  )
+
+  test(
+    "used glyph projection and glyph browser support all 4 awareness modes and hover badges",
+    function()
+      local previousApp, previousMouseButton, previousRectangle = app, MouseButton, Rectangle
+      local X, Y, D = 0x10000000, 0x20000000, 0x40000000
+      app = {
+        pixelColor = { TILE_XFLIP = X, TILE_YFLIP = Y, TILE_DFLIP = D },
+      }
+      MouseButton = { LEFT = 1, RIGHT = 2 }
+      Rectangle = makeRect
+      local ok, err = pcall(function()
+        local UsedGlyphs = require("src.document.used_glyphs")
+        local GlyphBrowser = require("src.ui.glyph_browser")
+        local Profile = require("src.document.profile")
+        local Transforms = require("src.document.transforms")
+        local origColorize, origRenderMask = Profile.colorize, Transforms.renderMask
+        local colorizedCalls = {}
+        rawset(Profile, "colorize", function(mask, fg, bg)
+          colorizedCalls[#colorizedCalls + 1] = { fg = fg, bg = bg }
+          return { width = mask.width, height = mask.height, fg = fg, bg = bg }
+        end)
+        rawset(Transforms, "renderMask", function(mask)
+          return mask
+        end)
+
+        local okInner, errInner = pcall(function()
+          local scan = {
+            invalid = 0,
+            entries = {
+              {
+                glyph = "A",
+                flags = 0,
+                count = 5,
+                colors = {
+                  c1 = { foregroundRGBA = "#ffffffff", backgroundRGBA = "#ffffff00", count = 2 },
+                  c2 = { foregroundRGBA = "#ffffffff", backgroundRGBA = "#00000000", count = 1 },
+                  c3 = { foregroundRGBA = "#ff0000ff", backgroundRGBA = "#000000ff", count = 2 },
+                },
+              },
+              {
+                glyph = "A",
+                flags = D | X,
+                count = 4,
+                colors = {
+                  c1 = { foregroundRGBA = "#ffffffff", backgroundRGBA = "#00000000", count = 4 },
+                },
+              },
+            },
+          }
+
+          local charOnly = UsedGlyphs.project(scan, { orientation = false, colors = false })
+          assert(#charOnly.entries == 1 and charOnly.entries[1].count == 9)
+          assert(charOnly.entries[1].flags == nil and charOnly.entries[1].fg == nil)
+
+          local orientOnly = UsedGlyphs.project(scan, { orientation = true, colors = false })
+          assert(#orientOnly.entries == 2 and orientOnly.entries[1].count == 5)
+          assert(orientOnly.entries[2].flags == (D | X) and orientOnly.entries[2].count == 4)
+
+          local colorOnly = UsedGlyphs.project(scan, { orientation = false, colors = true })
+          assert(#colorOnly.entries == 2)
+          -- White on transparent (#ffffff00 + #00000000 across both orientations) = 2 + 1 + 4 = 7.
+          assert(
+            colorOnly.entries[1].fg == "#ffffffff"
+              and colorOnly.entries[1].bg == "#00000000"
+              and colorOnly.entries[1].count == 7
+              and colorOnly.entries[1].flags == nil
+          )
+          assert(
+            colorOnly.entries[2].fg == "#ff0000ff"
+              and colorOnly.entries[2].bg == "#000000ff"
+              and colorOnly.entries[2].count == 2
+          )
+
+          local full = UsedGlyphs.project(scan, { orientation = true, colors = true })
+          assert(#full.entries == 3)
+          assert(full.entries[1].flags == (D | X) and full.entries[1].count == 4)
+          assert(
+            full.entries[2].flags == 0
+              and full.entries[2].fg == "#ffffffff"
+              and full.entries[2].bg == "#00000000"
+              and full.entries[2].count == 3
+          )
+          assert(
+            full.entries[3].flags == 0
+              and full.entries[3].fg == "#ff0000ff"
+              and full.entries[3].count == 2
+          )
+
+          -- GlyphBrowser renders per-item colors, routes full click metadata, and formats hover badges.
+          local selected, tips = {}, {}
+          local browser = GlyphBrowser.new({
+            gridCellSize = 20,
+            changed = function() end,
+            select = function(glyph, button, flags, fg, bg)
+              selected[#selected + 1] =
+                { glyph = glyph, button = button, flags = flags, fg = fg, bg = bg }
+            end,
+            tooltip = function(msg)
+              tips[#tips + 1] = msg
+            end,
+          })
+          browser:setProfile({
+            profile = { name = "TestFont" },
+            supportedOrder = { "A" },
+            missingOrder = {},
+            glyphs = {
+              A = { meta = {}, tile = { image = { width = 8, height = 8 } } },
+            },
+          })
+          browser:setUsed(scan, nil, nil, { orientation = true, colors = true })
+          browser:setQuery("", "All characters")
+          local paintedTexts, selections = {}, {}
+          local origSel = Theme.glyphSelection
+          rawset(Theme, "glyphSelection", function(_, x, _, _, primary, secondary)
+            selections[#selections + 1] = { x = x, primary = primary, secondary = secondary }
+          end)
+          local gc = {
+            theme = {
+              color = {
+                window_face = { red = 44, green = 44, blue = 48, alpha = 255 },
+                editor_face = { red = 32, green = 33, blue = 37, alpha = 255 },
+                text = { red = 220, green = 220, blue = 220, alpha = 255 },
+                selected = { red = 240, green = 200, blue = 90, alpha = 255 },
+                disabled = { red = 90, green = 90, blue = 90, alpha = 255 },
+              },
+            },
+            drawThemeRect = function() end,
+            fillRect = function() end,
+            drawImage = function() end,
+            fillText = function(_, text)
+              paintedTexts[#paintedTexts + 1] = text
+            end,
+            measureText = function(_, text)
+              return { width = #text * 4, height = 8 }
+            end,
+          }
+          browser:paint({ context = gc }, {
+            glyph = "A",
+            bgGlyph = "A",
+            fg = "#ffffffff",
+            bg = "#ffffff00",
+            secondaryFg = "#ff0000ff",
+            secondaryBg = "#000000ff",
+            flags = 0,
+            bgFlags = 0,
+          }, { x = 0, y = 0, width = 184, height = 200 })
+          rawset(Theme, "glyphSelection", origSel)
+
+          -- Only cell 2 matches primary (white/transparent @ 0 deg); only cell 3 matches secondary (red/black @ 0 deg).
+          assert(#selections == 3)
+          assert(selections[1].primary == false and selections[1].secondary == false)
+          assert(selections[2].primary == true and selections[2].secondary == false)
+          assert(selections[3].primary == false and selections[3].secondary == true)
+
+          -- Hovering cell 1 (90 deg, 4 cells) includes the orientation badge in tooltip and footer info.
+          local grid = browser:geometry()
+          browser:handleMouseMove({ x = grid.x + 2, y = grid.y + 2 })
+          assert(tips[#tips]:find("90°", 1, true) and tips[#tips]:find("4 cells", 1, true))
+          local footerInfo = browser:information({ glyph = "A", flags = 0, bgFlags = 0 })
+          assert(footerInfo:find("90°", 1, true) and footerInfo:find("4 cells", 1, true))
+
+          -- Clicking cell 3 routes exact glyph, flags, fg, and bg.
+          browser:handleMouseDown({ x = grid.x + 42, y = grid.y + 2, button = MouseButton.RIGHT })
+          assert(
+            selected[#selected].glyph == "A"
+              and selected[#selected].button == MouseButton.RIGHT
+              and selected[#selected].flags == 0
+              and selected[#selected].fg == "#ff0000ff"
+              and selected[#selected].bg == "#000000ff"
+          )
+
+          -- Color-aware previews remain cached when active drawing colors change.
+          local countBefore = #colorizedCalls
+          browser:paint({ context = gc }, {
+            glyph = "A",
+            bgGlyph = "A",
+            fg = "#00ff00ff",
+            bg = "#0000ffff",
+            flags = 0,
+            bgFlags = 0,
+          }, { x = 0, y = 0, width = 184, height = 200 })
+          -- Only the 2 footer swatches should recolor; the 3 grid cell previews stay cached.
+          assert(#colorizedCalls - countBefore <= 2)
+
+          -- Hovering an oriented Recently used entry also reports its orientation badge via information().
+          browser:setUsed(nil, nil)
+          browser:setRecent(
+            { { glyph = "A", flags = D | X, fg = "#ffffffff", bg = "#00000000" } },
+            nil,
+            { orientation = true, colors = false }
+          )
+          browser:setQuery("", "All characters")
+          browser:layout(184, 200)
+          local recentGrid = browser:geometry()
+          browser:handleMouseMove({ x = recentGrid.x + 2, y = recentGrid.y + 2 })
+          local recentInfo = browser:information({ glyph = "A", flags = 0, bgFlags = 0 })
+          assert(recentInfo:find("90°", 1, true))
+        end)
+        rawset(Profile, "colorize", origColorize)
+        rawset(Transforms, "renderMask", origRenderMask)
+        if not okInner then
+          error(errInner)
+        end
+      end)
+      app, MouseButton, Rectangle = previousApp, previousMouseButton, previousRectangle
+      if not ok then
+        error(err)
+      end
+    end
+  )
+
+  test(
+    "drawing canvas change records active ellipse stamp and ignores unrelated tiles at release position",
+    function()
+      local previousApp, previousMouseButton, previousColorMode = app, MouseButton, ColorMode
+      local X, Y, D = 0x10000000, 0x20000000, 0x40000000
+      MouseButton = { LEFT = 1, RIGHT = 2 }
+      ColorMode = { TILEMAP = 4 }
+      app = {
+        pixelColor = {
+          TILE_XFLIP = X,
+          TILE_YFLIP = Y,
+          TILE_DFLIP = D,
+          tileI = function(v)
+            return v
+          end,
+        },
+      }
+      local ok, err = pcall(function()
+        local Drawing = require("src.session.drawing")
+        local Model = require("src.document.model")
+        local Profile = require("src.document.profile")
+        local origTextLayer, origGeometry, origDecode, origInvalidate =
+          Model.textLayer, Model.geometry, Profile.decode, Profile.invalidate
+
+        local okInner, errInner = pcall(function()
+          local pixelAtOrigin = 0
+          local changeHandler
+          local sprite = {
+            isValid = true,
+            events = {
+              on = function(_, name, fn)
+                if name == "change" then
+                  changeHandler = fn
+                end
+                return name
+              end,
+              off = function() end,
+            },
+          }
+          local layer = {
+            id = 1,
+            sprite = sprite,
+            cel = function()
+              return {
+                position = { x = 0, y = 0 },
+                image = {
+                  colorMode = ColorMode.TILEMAP,
+                  width = 4,
+                  height = 4,
+                  getPixel = function(_, x, y)
+                    return (x == 0 and y == 0) and pixelAtOrigin or 0
+                  end,
+                },
+              }
+            end,
+          }
+          local tileMeta = {
+            [1] = { glyphKey = "A", foregroundRGBA = "#ffffffff", backgroundRGBA = "#000000ff" },
+            [2] = { glyphKey = "B", foregroundRGBA = "#00ff00ff", backgroundRGBA = "#001122ff" },
+            [3] = { glyphKey = "C", foregroundRGBA = "#ff0000ff", backgroundRGBA = "#330000ff" },
+          }
+          rawset(Model, "textLayer", function(s, l)
+            return s == sprite and l == layer
+          end)
+          rawset(Model, "geometry", function()
+            return { cellWidth = 8, cellHeight = 8, originX = 0, originY = 0 }
+          end)
+          rawset(Profile, "decode", function(_, value)
+            return tileMeta[value], 0
+          end)
+          rawset(Profile, "invalidate", function() end)
+
+          app = {
+            sprite = sprite,
+            layer = layer,
+            frame = 1,
+            fgTile = 1,
+            bgTile = 2,
+            tool = { id = "ellipse" },
+            editor = { sprite = sprite, spritePos = { x = 2, y = 2 } },
+            pixelColor = {
+              TILE_XFLIP = X,
+              TILE_YFLIP = Y,
+              TILE_DFLIP = D,
+              tileI = function(v)
+                return v
+              end,
+            },
+          }
+
+          local remembered = {}
+          local session = Drawing.new({
+            blocksDrawing = function()
+              return false
+            end,
+            panelOpen = function()
+              return true
+            end,
+            guard = function(fn)
+              return fn
+            end,
+            changed = function() end,
+            remember = function(entry)
+              remembered[#remembered + 1] = entry
+            end,
+          })
+          session:setImportedStamps("A", "B", { destination = "new" })
+          session:bindSprite(sprite)
+          assert(changeHandler ~= nil)
+
+          -- 1. Ellipse release corner sits over existing unrelated glyph C -> records drawn A, not C.
+          pixelAtOrigin = 3
+          app.tool = { id = "ellipse" }
+          changeHandler({})
+          assert(#remembered == 1 and remembered[1].glyph == "A")
+
+          -- 2. Filled ellipse release corner sits over existing glyph B (even matching bgTile) -> records A.
+          remembered = {}
+          pixelAtOrigin = 2
+          app.tool = { id = "filled_ellipse" }
+          changeHandler({})
+          assert(#remembered == 1 and remembered[1].glyph == "A")
+
+          -- 3. Pencil stroke ending on secondary bgTile (2) -> records exact secondary stamp B.
+          remembered = {}
+          pixelAtOrigin = 2
+          app.tool = { id = "pencil" }
+          changeHandler({})
+          assert(
+            #remembered == 1 and remembered[1].glyph == "B" and remembered[1].fg == "#00ff00ff"
+          )
+
+          -- 4. Pencil release over an unrelated tile (3, neither fgTile nor bgTile) -> records A, not C.
+          remembered = {}
+          pixelAtOrigin = 3
+          app.tool = { id = "pencil" }
+          changeHandler({})
+          assert(#remembered == 1 and remembered[1].glyph == "A")
+
+          -- 5. Pencil erase (empty tile 0 at release position) -> records nothing.
+          remembered = {}
+          pixelAtOrigin = 0
+          app.tool = { id = "pencil" }
+          changeHandler({})
+          assert(#remembered == 0)
+        end)
+
+        rawset(Model, "textLayer", origTextLayer)
+        rawset(Model, "geometry", origGeometry)
+        rawset(Profile, "decode", origDecode)
+        rawset(Profile, "invalidate", origInvalidate)
+        if not okInner then
+          error(errInner)
+        end
+      end)
+      app, MouseButton, ColorMode = previousApp, previousMouseButton, previousColorMode
+      if not ok then
+        error(err)
+      end
+    end
+  )
 end
