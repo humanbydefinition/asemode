@@ -21,6 +21,13 @@ local function block(message)
   return { action = "block", message = message }
 end
 
+---Construct a decision table that blocks a command with a non-blocking status tip.
+---@param tip string Concise status-bar tip text.
+---@return table decision Non-modal block decision record.
+local function blockTip(tip)
+  return { action = "block", tip = tip }
+end
+
 ---Classify a native operation without changing the document or showing UI.
 ---@param name string Command identifier.
 ---@param params table? Host-supplied command parameters.
@@ -75,6 +82,16 @@ function M.classify(name, params, context)
         "Insert Text is not supported on Asemode layers.",
         "Select glyphs in the Asemode panel to draw textmode cells.",
       })
+    end
+  elseif name == "ToggleTilesMode" then
+    local tilesMode = TilemapMode and TilemapMode.TILES or 1
+    if context.tilemapMode == tilesMode and Model.markedLayer(sprite, context.layer) then
+      return blockTip("Asemode layers require Tiles mode; pixel editing can corrupt glyph tiles.")
+    end
+  elseif name == "TilesetMode" then
+    local mode = type(params.mode) == "string" and params.mode:lower() or ""
+    if mode ~= "manual" and Model.markedLayer(sprite, context.layer) then
+      return blockTip("Asemode layers require Manual tileset mode to protect font tilesets.")
     end
   elseif name == "Rotate" and sprite and params.target ~= "mask" then
     local angle = tonumber(params.angle)
