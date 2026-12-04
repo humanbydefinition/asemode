@@ -729,6 +729,13 @@ function M.new(plugin, options)
           end
         end),
         onmousemove = function(ev)
+          if self.browser:isDraggingScrollbar() then
+            if self.rail:clearHover() and self.panel then
+              self.panel:repaint()
+            end
+            self.browser:handleMouseMove(ev)
+            return
+          end
           if self.rail:handleMouseMove(ev) then
             if self.browser:clearHover() and self.panel then
               self.panel:repaint()
@@ -741,9 +748,8 @@ function M.new(plugin, options)
           end
         end,
         onmouseup = function(ev)
-          if not self.rail:handleMouseUp(ev) then
-            self.browser:handleMouseUp()
-          end
+          self.rail:handleMouseUp(ev)
+          self.browser:handleMouseUp()
         end,
         onwheel = function(ev)
           if not self.rail:handleWheel(ev) then

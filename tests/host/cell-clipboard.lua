@@ -56,6 +56,17 @@ for _, size in ipairs({ { 8, 8 }, { 8, 16 } }) do
   holes:subtract(Rectangle(size[1], 0, size[1], size[2]))
   local sparse = Clipboard.copy(source, layer, 1, holes)
   assert(#sparse.cells == 2 and sparse.cells[2].col == 2)
+  local subDisconnected = Selection(Rectangle(0, 0, 1, 1))
+  subDisconnected:add(Rectangle(size[1] * 2, 0, 1, 1))
+  local subSparse = Clipboard.copy(source, layer, 1, subDisconnected)
+  assert(
+    #subSparse.cells == 2
+      and subSparse.cells[1].col == 0
+      and subSparse.cells[1].glyph == "A"
+      and subSparse.cells[2].col == 2
+      and subSparse.cells[2].glyph == "A",
+    "disconnected sub-cell copy should only capture intersecting cells"
+  )
   local sparsePaste = Clipboard.prepare(source, shared, 1, nil, sparse)
   controller.drawing:withSuppression(function()
     Clipboard.apply(sparsePaste)
