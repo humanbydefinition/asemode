@@ -228,6 +228,33 @@ return function(test)
       local subCell = Clipboard.copy(sprite, layer, 1, makeSelection(16, 0, 2, 2))
       assert(#subCell.cells == 1 and subCell.cells[1].empty == true)
 
+      -- 4b. Disconnected sub-cell selections copy only intersecting cells, never an unselected midpoint.
+      grid[0][0] = 1
+      grid[0][1] = 1
+      grid[0][2] = 0
+      local disconnected = {
+        isEmpty = false,
+        bounds = { x = 0, y = 0, width = 17, height = 1 },
+        contains = function(_, px, py)
+          return py == 0 and (px == 0 or px == 16)
+        end,
+      }
+      local sparseSub = Clipboard.copy(sprite, layer, 1, disconnected)
+      assert(#sparseSub.cells == 2)
+      assert(sparseSub.cells[1].col == 0 and sparseSub.cells[1].glyph == "A")
+      assert(sparseSub.cells[2].col == 2 and sparseSub.cells[2].empty == true)
+
+      -- 4c. Disconnected off-canvas pixels whose bounds span the canvas copy zero cells.
+      local offCanvasSpan = {
+        isEmpty = false,
+        bounds = { x = -4, y = -4, width = 32, height = 24 },
+        contains = function(_, px, py)
+          return (px == -4 and py == -4) or (px == 27 and py == 19)
+        end,
+      }
+      local noneCopied = Clipboard.copy(sprite, layer, 1, offCanvasSpan)
+      assert(#noneCopied.cells == 0)
+
       -- 5. Pasting past the canvas edge clips naturally without error and ignores clipped missing glyphs.
       local overhang = {
         col = 0,

@@ -37,6 +37,34 @@ local function isGridCellSelected(sprite, geometry, col, row, selection)
     and selection:contains((left + right) // 2, (top + bottom) // 2)
 end
 
+---Check whether any on-canvas pixel inside a grid cell is contained in the selection mask.
+---@param sprite Sprite Document containing the cell.
+---@param geometry table Grid geometry.
+---@param col integer Grid column index.
+---@param row integer Grid row index.
+---@param selection Selection Aseprite selection.
+---@param bounds Rectangle|table Selection bounding rectangle.
+---@return boolean intersects True when at least one on-canvas pixel of the cell is selected.
+local function cellIntersectsSelection(sprite, geometry, col, row, selection, bounds)
+  if selection.isEmpty then
+    return false
+  end
+  local x = geometry.originX + col * geometry.cellWidth
+  local y = geometry.originY + row * geometry.cellHeight
+  local left = math.max(0, x, bounds.x)
+  local top = math.max(0, y, bounds.y)
+  local right = math.min(sprite.width, x + geometry.cellWidth, bounds.x + bounds.width)
+  local bottom = math.min(sprite.height, y + geometry.cellHeight, bounds.y + bounds.height)
+  for py = top, bottom - 1 do
+    for px = left, right - 1 do
+      if selection:contains(px, py) then
+        return true
+      end
+    end
+  end
+  return false
+end
+
 ---Capture semantic cell data, independent of source sprite and tile indices.
 ---Includes both occupied Asemode cells and selected empty space.
 ---@param sprite Sprite Source document.
@@ -106,13 +134,15 @@ function M.copy(sprite, layer, frame, selection)
     end
   end
 
-  -- Support sub-cell selections that overlap the canvas without covering a cell center.
+  -- Support sub-cell or irregular selections that intersect the canvas without covering a cell center.
   if #result.cells == 0 and firstCol <= lastCol and firstRow <= lastRow then
-    local centerX = bounds.x + bounds.width // 2
-    local centerY = bounds.y + bounds.height // 2
-    local gx = math.max(firstCol, math.min(lastCol, (centerX - g.originX) // g.cellWidth))
-    local gy = math.max(firstRow, math.min(lastRow, (centerY - g.originY) // g.cellHeight))
-    result.cells[1] = readCell(gx, gy)
+    for gy = firstRow, lastRow do
+      for gx = firstCol, lastCol do
+        if cellIntersectsSelection(sprite, g, gx, gy, selection, bounds) then
+          result.cells[#result.cells + 1] = readCell(gx, gy)
+        end
+      end
+    end
   end
 
   return result
