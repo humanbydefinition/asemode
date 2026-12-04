@@ -925,4 +925,108 @@ return function(test)
       end
     end
   )
+
+  test("scrollbar drag continues smoothly and clears on release over the tool rail", function()
+    local previousApp, previousMouseButton, previousRectangle = app, MouseButton, Rectangle
+    app = {
+      pixelColor = { TILE_XFLIP = 1, TILE_YFLIP = 2, TILE_DFLIP = 4 },
+      fs = {
+        filePath = require("tests.pure.filesystem").filePath,
+        joinPath = require("tests.pure.filesystem").joinPath,
+      },
+    }
+    MouseButton = { LEFT = 1, RIGHT = 2 }
+    Rectangle = makeRect
+    local ok, err = pcall(function()
+      local GlyphBrowser = require("src.ui.glyph_browser")
+      local browser = GlyphBrowser.new({
+        gridCellSize = 20,
+        changed = function() end,
+        select = function() end,
+      })
+      local supported = {}
+      local glyphs = {}
+      for cp = 32, 126 do
+        local key = utf8.char(cp)
+        supported[#supported + 1] = key
+        glyphs[key] = { meta = {}, tile = { image = { width = 8, height = 8 } } }
+      end
+      browser:setProfile({
+        profile = { name = "ScrollTest" },
+        supportedOrder = supported,
+        missingOrder = {},
+        glyphs = glyphs,
+      })
+      browser:setQuery("", "All characters")
+      browser:layout(184, 200)
+      local grid = assert(browser:geometry())
+      assert(browser:maxScrollRow() > 0)
+
+      local rail = ToolRail.new({
+        stampClickTarget = function()
+          return "primary"
+        end,
+        toggleTarget = function() end,
+        canRunStampAction = function()
+          return true
+        end,
+        runStampAction = function() end,
+        canRunSelectionAction = function()
+          return true
+        end,
+        runSelectionAction = function() end,
+        openSettings = function() end,
+      })
+      local gc = {
+        theme = {
+          color = {
+            window_face = { red = 44, green = 44, blue = 48, alpha = 255 },
+            editor_face = { red = 32, green = 33, blue = 37, alpha = 255 },
+            button_normal_text = { red = 212, green = 214, blue = 220, alpha = 255 },
+            button_hot_text = { red = 255, green = 255, blue = 255, alpha = 255 },
+            button_selected_text = { red = 255, green = 255, blue = 255, alpha = 255 },
+            disabled = { red = 32, green = 33, blue = 37, alpha = 255 },
+          },
+        },
+        save = function() end,
+        beginPath = function() end,
+        rect = function() end,
+        clip = function() end,
+        restore = function() end,
+        drawThemeRect = function() end,
+        fillRect = function() end,
+      }
+      rail:paint(
+        gc,
+        { x = 188, y = 0, width = 18, height = 200 },
+        { x = 0, y = 0, width = 206, height = 200 }
+      )
+
+      -- Start dragging the scrollbar thumb inside the viewport.
+      local thumbY = browser:scrollMetrics()
+      assert(not browser:isDraggingScrollbar())
+      browser:handleMouseDown({ x = grid.trackX + 2, y = thumbY + 2, button = MouseButton.LEFT })
+      assert(browser:isDraggingScrollbar())
+
+      -- Dragging downward while drifting onto a rail button keeps scrolling.
+      local railBtn = rail.items[4]
+      browser:handleMouseMove({ x = railBtn.x + 4, y = grid.trackY + grid.trackHeight - 10 })
+      local scrolledRow = browser:scrollRow()
+      assert(scrolledRow > 0)
+
+      -- Releasing over a rail button causes rail:handleMouseUp to return true, yet browser drag
+      -- must still clear so subsequent pointer motion does not continue scrolling.
+      assert(
+        rail:handleMouseUp({ x = railBtn.x + 4, y = railBtn.y + 4, button = MouseButton.LEFT })
+      )
+      browser:handleMouseUp()
+      assert(not browser:isDraggingScrollbar())
+      browser:handleMouseMove({ x = grid.trackX + 2, y = grid.trackY + 2 })
+      assert(browser:scrollRow() == scrolledRow)
+    end)
+    app, MouseButton, Rectangle = previousApp, previousMouseButton, previousRectangle
+    if not ok then
+      error(err)
+    end
+  end)
 end

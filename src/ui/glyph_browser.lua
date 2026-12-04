@@ -411,6 +411,12 @@ function M.new(options)
     end
   end
 
+  ---Check whether the user is actively dragging the scrollbar thumb.
+  ---@return boolean dragging True when a scrollbar thumb drag is in progress.
+  function self:isDraggingScrollbar()
+    return self.scrollbarDrag ~= nil
+  end
+
   ---Handle mouse release to terminate scrollbar thumb drag.
   function self:handleMouseUp()
     if self.scrollbarDrag ~= nil then
