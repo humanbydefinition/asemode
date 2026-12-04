@@ -444,3 +444,222 @@ print(string.format("PASS scanned 16384 cells in %.3f seconds", os.clock() - sta
 reopened:close()
 os.remove(path)
 print("PASS rectangular transforms, color aggregation, invalid cells, and refresh")
+
+-- Configurable orientation & color awareness for Most used and Recently used.
+local viewCtrl = Controller.new({ preferences = {} })
+local viewJob = viewCtrl.library
+  :job({ kind = "bundled", id = "atascii" }, {
+    pixelSize = 8,
+    cellWidth = 8,
+    cellHeight = 8,
+    characters = "AB",
+  })
+  :finish()
+local viewSprite, viewLayer = Model.create(viewJob, 4, 2, true, "transparent")
+app.sprite, app.layer = viewSprite, viewLayer
+local viewProfileId = Model.meta(viewLayer).fontProfileId
+local celImg = Image(4, 2, ColorMode.TILEMAP)
+celImg:drawPixel(
+  0,
+  0,
+  Profile.orientedTile(viewSprite, viewProfileId, "A", "#ffffffff", "#00000000", 0)
+)
+celImg:drawPixel(
+  1,
+  0,
+  Profile.orientedTile(viewSprite, viewProfileId, "A", "#ff0000ff", "#001122ff", pc.TILE_XFLIP)
+)
+celImg:drawPixel(
+  2,
+  0,
+  Profile.orientedTile(viewSprite, viewProfileId, "A", "#00ff00ff", "#334455ff", 0)
+)
+viewSprite:newCel(viewLayer, 1, celImg, Point(0, 0))
+
+viewCtrl.panel = {
+  data = { group = "Most used: all frames", search = "" },
+  modify = function() end,
+  repaint = function() end,
+}
+viewCtrl.drawing:panelOpened(false)
+viewCtrl:tickUsed()
+while viewCtrl.used.task do
+  viewCtrl:tickUsed()
+end
+local initialGen = viewCtrl.used.generation
+local initialRes = viewCtrl.used.result
+
+-- Character-only mode collapses all 3 cells of "A" into 1 entry without rescanning.
+viewCtrl:setGlyphViewSetting("usedOrientation", false)
+viewCtrl:setGlyphViewSetting("usedColors", false)
+assert(viewCtrl.used.generation == initialGen and viewCtrl.used.result == initialRes)
+assert(#viewCtrl.browser:keys() == 1 and viewCtrl.browser:keys()[1].count == 3)
+
+-- Full stamp mode separates all 3 oriented+colored variants without rescanning.
+viewCtrl:setGlyphViewSetting("usedOrientation", true)
+viewCtrl:setGlyphViewSetting("usedColors", true)
+assert(viewCtrl.used.generation == initialGen and viewCtrl.used.result == initialRes)
+local fullEntries = viewCtrl.browser:keys()
+assert(#fullEntries == 3)
+
+-- Find the green/0 and red/XFLIP entries and verify independent left vs. right color restoration.
+viewCtrl.browser:layout(220, 120)
+local vGrid = viewCtrl.browser:geometry()
+local redIdx, greenIdx
+for i, entry in ipairs(fullEntries) do
+  if entry.fg == "#ff0000ff" then
+    redIdx = i
+  elseif entry.fg == "#00ff00ff" then
+    greenIdx = i
+  end
+end
+assert(redIdx and greenIdx)
+local function clickEntry(idx, button)
+  local col = (idx - 1) % vGrid.columns
+  local row = (idx - 1) // vGrid.columns
+  viewCtrl.browser:handleMouseDown({
+    x = vGrid.x + col * 20 + 2,
+    y = vGrid.y + row * 20 + 2,
+    button = button,
+  })
+end
+
+clickEntry(greenIdx, MouseButton.LEFT)
+local snapAfterLeft = viewCtrl.drawing:snapshot()
+assert(
+  snapAfterLeft.glyph == "A"
+    and snapAfterLeft.flags == 0
+    and snapAfterLeft.fg == "#00ff00ff"
+    and snapAfterLeft.bg == "#334455ff"
+)
+assert(viewCtrl.used.generation == initialGen and not viewCtrl.used.stale)
+
+clickEntry(redIdx, MouseButton.RIGHT)
+local snapAfterRight = viewCtrl.drawing:snapshot()
+-- Secondary adopts red/XFLIP while primary stays green/0!
+assert(
+  snapAfterRight.bgGlyph == "A"
+    and snapAfterRight.bgFlags == pc.TILE_XFLIP
+    and snapAfterRight.secondaryFg == "#ff0000ff"
+    and snapAfterRight.secondaryBg == "#001122ff"
+)
+assert(
+  snapAfterRight.glyph == "A"
+    and snapAfterRight.flags == 0
+    and snapAfterRight.fg == "#00ff00ff"
+    and snapAfterRight.bg == "#334455ff"
+)
+assert(viewCtrl.used.generation == initialGen and not viewCtrl.used.stale)
+
+-- Recently used records ONLY stamps actually drawn to the canvas (never mere selections,
+-- rotations, color changes, or non-drawing commands), and works reliably after clearing.
+local RecentHistory = require("src.core.recent_history")
+viewCtrl:clearRecentHistory()
+assert(#RecentHistory.read(viewCtrl.plugin.preferences) == 0)
+
+-- Selecting a glyph and rotating it before painting must NOT add anything to Recently used,
+-- and must NOT invalidate the active Most used scan.
+viewCtrl.drawing:selectGlyph(MouseButton.LEFT, "B", 0, "#aabbccff", "#112233ff")
+viewCtrl.drawing:runAction("rotateClockwise", MouseButton.LEFT)
+viewCtrl.drawing:runAction("rotateClockwise", MouseButton.LEFT)
+assert(#RecentHistory.read(viewCtrl.plugin.preferences) == 0)
+assert(viewCtrl.used.generation == initialGen and not viewCtrl.used.stale)
+
+-- Painting the rotated B stamp to the canvas records it into Recently used.
+app.transaction("Paint cell", function()
+  local painted = viewLayer:cel(1).image:clone()
+  painted:drawPixel(3, 0, app.fgTile)
+  viewLayer:cel(1).image = painted
+end)
+local afterFirstDraw = RecentHistory.read(viewCtrl.plugin.preferences)
+assert(
+  #afterFirstDraw == 1
+    and afterFirstDraw[1].glyph == "B"
+    and afterFirstDraw[1].flags == (pc.TILE_XFLIP | pc.TILE_YFLIP)
+    and afterFirstDraw[1].fg == "#aabbccff"
+    and afterFirstDraw[1].bg == "#112233ff"
+)
+
+-- Rotating again without painting does NOT add the new orientation to Recently used yet.
+viewCtrl.drawing:runAction("rotateClockwise", MouseButton.LEFT)
+assert(#RecentHistory.read(viewCtrl.plugin.preferences) == 1)
+
+-- Painting the new orientation adds it while preserving the previously drawn orientation.
+app.transaction("Paint second orientation", function()
+  local painted = viewLayer:cel(1).image:clone()
+  painted:drawPixel(3, 1, app.fgTile)
+  viewLayer:cel(1).image = painted
+end)
+local preserved = RecentHistory.read(viewCtrl.plugin.preferences)
+assert(
+  #preserved == 2
+    and preserved[1].flags == (pc.TILE_DFLIP | pc.TILE_YFLIP)
+    and preserved[2].flags == (pc.TILE_XFLIP | pc.TILE_YFLIP)
+)
+
+-- Clearing recent history while viewing Recently used empties the view and allows subsequent
+-- canvas draws to immediately land in Recently used.
+viewCtrl.panel.data.group = "Recently used"
+viewCtrl:setGlyphViewSetting("recentOrientation", true)
+viewCtrl:setGlyphViewSetting("recentColors", true)
+viewCtrl:refresh()
+assert(#viewCtrl.browser:keys() == 2)
+
+viewCtrl:clearRecentHistory()
+assert(#RecentHistory.read(viewCtrl.plugin.preferences) == 0 and #viewCtrl.browser:keys() == 0)
+
+-- Selecting a glyph after clearing still does NOT populate Recently used.
+viewCtrl.drawing:selectGlyph(MouseButton.LEFT, "A", 0, "#ff0000ff", "#000000ff")
+viewCtrl:refresh()
+assert(#RecentHistory.read(viewCtrl.plugin.preferences) == 0 and #viewCtrl.browser:keys() == 0)
+
+-- Drawing the active stamp onto the canvas immediately lands in Recently used.
+app.transaction("Paint after clear", function()
+  local painted = viewLayer:cel(1).image:clone()
+  painted:drawPixel(0, 1, app.fgTile)
+  viewLayer:cel(1).image = painted
+end)
+viewCtrl:refresh()
+local afterClearDraw = viewCtrl.browser:keys()
+assert(
+  #afterClearDraw == 1
+    and afterClearDraw[1].glyph == "A"
+    and afterClearDraw[1].flags == 0
+    and afterClearDraw[1].fg == "#ff0000ff"
+    and afterClearDraw[1].bg == "#000000ff"
+)
+
+-- Rotate and paint a second orientation, then verify clicking inside Recently used keeps order fixed.
+viewCtrl.drawing:runAction("rotateClockwise", MouseButton.LEFT)
+app.transaction("Paint rotated A", function()
+  local painted = viewLayer:cel(1).image:clone()
+  painted:drawPixel(1, 1, app.fgTile)
+  viewLayer:cel(1).image = painted
+end)
+viewCtrl:refresh()
+local twoDrawn = viewCtrl.browser:keys()
+assert(
+  #twoDrawn == 2 and twoDrawn[1].flags == (pc.TILE_DFLIP | pc.TILE_XFLIP) and twoDrawn[2].flags == 0
+)
+
+viewCtrl.browser:layout(220, 120)
+local recentGrid = viewCtrl.browser:geometry()
+viewCtrl.browser:handleMouseDown({
+  x = recentGrid.x + 22,
+  y = recentGrid.y + 2,
+  button = MouseButton.LEFT,
+})
+viewCtrl:refresh()
+local afterClick = viewCtrl.browser:keys()
+assert(
+  #afterClick == 2
+    and afterClick[1].flags == (pc.TILE_DFLIP | pc.TILE_XFLIP)
+    and afterClick[2].flags == 0
+)
+assert(viewCtrl.drawing:snapshot().flags == 0)
+
+viewCtrl:closeUsed()
+viewCtrl.panel = nil
+viewSprite:close()
+viewCtrl:close()
+print("PASS glyph view orientation and color awareness")

@@ -131,8 +131,66 @@ function M.open(self)
       saveDefault("backgroundColor", bg and U.colorHex(bg) or nil)
     end,
   })
+  local glyphViews = self.getGlyphViewSettings and self:getGlyphViewSettings()
+    or Settings.readGlyphViews(self.plugin.preferences)
+  d:separator({ text = "Glyph views" })
+  d:check({
+    id = "recentOrientation",
+    label = "Recently used",
+    text = "Orientation",
+    selected = glyphViews.recentOrientation,
+    onclick = self:guard(function()
+      if ready and self.setGlyphViewSetting then
+        self:setGlyphViewSetting("recentOrientation", d.data.recentOrientation == true)
+      end
+    end),
+  })
+  d:check({
+    id = "recentColors",
+    text = "Colors",
+    selected = glyphViews.recentColors,
+    onclick = self:guard(function()
+      if ready and self.setGlyphViewSetting then
+        self:setGlyphViewSetting("recentColors", d.data.recentColors == true)
+      end
+    end),
+  })
+  d:newrow()
+  d:check({
+    id = "usedOrientation",
+    label = "Most used",
+    text = "Orientation",
+    selected = glyphViews.usedOrientation,
+    onclick = self:guard(function()
+      if ready and self.setGlyphViewSetting then
+        self:setGlyphViewSetting("usedOrientation", d.data.usedOrientation == true)
+      end
+    end),
+  })
+  d:check({
+    id = "usedColors",
+    text = "Colors",
+    selected = glyphViews.usedColors,
+    onclick = self:guard(function()
+      if ready and self.setGlyphViewSetting then
+        self:setGlyphViewSetting("usedColors", d.data.usedColors == true)
+      end
+    end),
+  })
+  d:newrow()
+  d:button({
+    id = "clearRecent",
+    label = "",
+    text = "Clear recent history",
+    onclick = self:guard(function()
+      if self.clearRecentHistory then
+        self:clearRecentHistory()
+      end
+    end),
+  })
   ready = true
   d:label({ id = "settingsError", text = "", visible = false })
+  d:separator()
   d:newrow()
   d:button({
     text = "Reset defaults",
@@ -140,6 +198,11 @@ function M.open(self)
       ready = false
       local reset = Settings.defaults()
       Settings.reset(self.plugin.preferences)
+      local resetViews = self.resetGlyphViewSettings and self:resetGlyphViewSettings()
+        or (
+          Settings.resetGlyphViews(self.plugin.preferences)
+          or Settings.readGlyphViews(self.plugin.preferences)
+        )
       errors, errorOrder = {}, {}
       d:modify({ id = "settingsError", text = "", visible = false })
       d:modify({ id = "defaultColumns", text = tostring(reset.columns) })
@@ -147,6 +210,10 @@ function M.open(self)
       d:modify({ id = "size", text = tostring(reset.size) })
       d:modify({ id = "defaultFont", option = "ATASCII" })
       d:modify({ id = "defaultBackgroundColor", color = U.color(reset.backgroundColor) })
+      d:modify({ id = "recentOrientation", selected = resetViews.recentOrientation })
+      d:modify({ id = "recentColors", selected = resetViews.recentColors })
+      d:modify({ id = "usedOrientation", selected = resetViews.usedOrientation })
+      d:modify({ id = "usedColors", selected = resetViews.usedColors })
       ready = true
     end),
   })

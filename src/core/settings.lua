@@ -203,4 +203,66 @@ function M.save(preferences, columns, rows, size, font, backgroundColor)
     backgroundColor = backgroundColor,
   }
 end
+
+local GLYPH_VIEW_FIELDS = {
+  recentOrientation = true,
+  recentColors = true,
+  usedOrientation = true,
+  usedColors = true,
+}
+
+---Create default orientation and color awareness settings for glyph views.
+---@return table defaults Fresh glyph view settings.
+function M.glyphViewDefaults()
+  return {
+    recentOrientation = false,
+    recentColors = false,
+    usedOrientation = true,
+    usedColors = false,
+  }
+end
+
+---Read validated glyph view settings from plugin preferences.
+---@param preferences? table Plugin preferences.
+---@return table views Validated glyph view settings.
+function M.readGlyphViews(preferences)
+  local result = M.glyphViewDefaults()
+  local validPrefs = type(preferences) == "table" or type(preferences) == "userdata"
+  local saved = validPrefs and preferences.glyphViews or nil
+  if type(saved) ~= "table" and type(saved) ~= "userdata" then
+    return result
+  end
+  for key in pairs(GLYPH_VIEW_FIELDS) do
+    if type(saved[key]) == "boolean" then
+      result[key] = saved[key]
+    end
+  end
+  return result
+end
+
+---Validate and save one glyph view setting.
+---@param preferences table Plugin preferences.
+---@param field string Setting key ("recentOrientation" | "recentColors" | "usedOrientation" | "usedColors").
+---@param value any Proposed boolean value.
+---@return boolean ok Whether the value was saved.
+---@return string? message Validation error message on failure.
+function M.updateGlyphView(preferences, field, value)
+  if not GLYPH_VIEW_FIELDS[field] then
+    error("Unknown glyph view setting: " .. tostring(field))
+  end
+  if type(value) ~= "boolean" then
+    return false, "Setting must be true or false"
+  end
+  local current = M.readGlyphViews(preferences)
+  current[field] = value
+  preferences.glyphViews = current
+  return true, nil
+end
+
+---Restore default glyph view settings.
+---@param preferences table Plugin preferences.
+function M.resetGlyphViews(preferences)
+  preferences.glyphViews = M.glyphViewDefaults()
+end
+
 return M

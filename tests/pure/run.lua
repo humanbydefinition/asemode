@@ -405,6 +405,51 @@ test("new sprite defaults validate and resolve stable font identity", function()
   prefs.newSpriteDefaults.backgroundColor = "bad"
   local fallback = Settings.read(prefs, library)
   assert(fallback.columns == 40 and fallback.backgroundColor == "#ffffff00")
+
+  -- Color normalization treats any alpha==00 color as equivalent transparent.
+  local Util = require("src.core.util")
+  assert(Util.normalizeColorKey("#FFFFFF00") == "#00000000")
+  assert(Util.normalizeColorKey("#00000000") == "#00000000")
+  assert(Util.normalizeColorKey("#AABBCCFF") == "#aabbccff")
+  assert(Util.normalizeColorKey("bad") == nil)
+  assert(Util.colorsEqual("#ffffff00", "#00000000"))
+  assert(Util.colorsEqual("#FF00AAFF", "#ff00aaff"))
+  assert(not Util.colorsEqual("#ff00aaff", "#ff00aafe"))
+
+  -- Glyph view awareness settings default, validate, persist, and reset independently.
+  local viewPrefs = {}
+  local viewDefaults = Settings.readGlyphViews(viewPrefs)
+  assert(
+    viewDefaults.recentOrientation == false
+      and viewDefaults.recentColors == false
+      and viewDefaults.usedOrientation == true
+      and viewDefaults.usedColors == false
+  )
+  assert(Settings.updateGlyphView(viewPrefs, "recentOrientation", true))
+  assert(Settings.updateGlyphView(viewPrefs, "recentColors", true))
+  assert(Settings.updateGlyphView(viewPrefs, "usedOrientation", false))
+  assert(Settings.updateGlyphView(viewPrefs, "usedColors", true))
+  local updatedViews = Settings.readGlyphViews(viewPrefs)
+  assert(
+    updatedViews.recentOrientation == true
+      and updatedViews.recentColors == true
+      and updatedViews.usedOrientation == false
+      and updatedViews.usedColors == true
+  )
+  assert(not Settings.updateGlyphView(viewPrefs, "recentColors", "yes"))
+  fails(function()
+    Settings.updateGlyphView(viewPrefs, "unknownView", true)
+  end)
+  viewPrefs.glyphViews.usedColors = "corrupt"
+  assert(Settings.readGlyphViews(viewPrefs).usedColors == false)
+  Settings.resetGlyphViews(viewPrefs)
+  local resetViews = Settings.readGlyphViews(viewPrefs)
+  assert(
+    resetViews.recentOrientation == false
+      and resetViews.recentColors == false
+      and resetViews.usedOrientation == true
+      and resetViews.usedColors == false
+  )
 end)
 
 test("binary codec preserves all byte values and detects invalid inputs", function()
@@ -575,6 +620,34 @@ test("settings panel suppresses range errors and auto-corrects minimums and on c
 
     controller:settings()
     assert(controls.glyphGridSize == nil and controls.stampClickTarget == nil)
+    assert(
+      controls.recentOrientation ~= nil
+        and controls.recentColors ~= nil
+        and controls.usedOrientation ~= nil
+        and controls.usedColors ~= nil
+        and controls.clearRecent ~= nil
+    )
+    assert(
+      controls.recentOrientation.selected == false
+        and controls.recentColors.selected == false
+        and controls.usedOrientation.selected == true
+        and controls.usedColors.selected == false
+    )
+
+    -- Toggling glyph view checkboxes persists via controller and updates settings immediately.
+    d.data.recentOrientation = true
+    controls.recentOrientation.onclick()
+    d.data.usedColors = true
+    controls.usedColors.onclick()
+    assert(prefs.glyphViews.recentOrientation == true and prefs.glyphViews.usedColors == true)
+
+    -- Clear recent history clears persisted history without altering settings checkboxes.
+    local RecentHistory = require("src.core.recent_history")
+    RecentHistory.record(prefs, { glyph = "A", flags = 0, fg = "#ffffffff", bg = "#000000ff" })
+    assert(#RecentHistory.read(prefs) == 1)
+    controls.clearRecent.onclick()
+    assert(#RecentHistory.read(prefs) == 0)
+    assert(prefs.glyphViews.recentOrientation == true and prefs.glyphViews.usedColors == true)
 
     -- Typing 400000 into defaultColumns auto-clamps without error to 1024
     d.data.defaultColumns = "400000"

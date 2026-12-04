@@ -10,6 +10,32 @@ function M.validFlags(flags)
   return math.type(flags) == "integer" and flags >= 0 and flags & ~(X | Y | D) == 0
 end
 
+---Encode native tile transform flags into a portable 3-bit integer (0..7).
+---@param flags? integer Native tile transform flags.
+---@return integer bits Compact 3-bit mask (bit 0 = X, bit 1 = Y, bit 2 = D).
+function M.toBits(flags)
+  local pcNow = app and app.pixelColor
+  if not pcNow or type(flags) ~= "number" or flags == 0 then
+    return 0
+  end
+  return ((flags & pcNow.TILE_XFLIP ~= 0) and 1 or 0)
+    | ((flags & pcNow.TILE_YFLIP ~= 0) and 2 or 0)
+    | ((flags & pcNow.TILE_DFLIP ~= 0) and 4 or 0)
+end
+
+---Decode a portable 3-bit integer (0..7) into native tile transform flags.
+---@param bits? integer Compact 3-bit mask (0..7).
+---@return integer flags Native tile transform flags.
+function M.fromBits(bits)
+  local pcNow = app and app.pixelColor
+  if not pcNow or math.type(bits) ~= "integer" or bits < 0 or bits > 7 then
+    return 0
+  end
+  return ((bits & 1 ~= 0) and pcNow.TILE_XFLIP or 0)
+    | ((bits & 2 ~= 0) and pcNow.TILE_YFLIP or 0)
+    | ((bits & 4 ~= 0) and pcNow.TILE_DFLIP or 0)
+end
+
 ---Convert native tile transform flags into a 2x2 coordinate transformation matrix.
 ---@param flags integer Native tile transform flags.
 ---@return table matrix 4-element transformation matrix { m11, m12, m21, m22 }.

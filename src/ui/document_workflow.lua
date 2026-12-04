@@ -673,15 +673,30 @@ function M.new(deps)
             U.check(spec.glyphValid, "Select a primary stamp")
           end
           commitFloatingSelection()
-          Edit.recolor(
-            sprite,
-            layer,
-            app.frame,
-            spec.replaceFg and spec.fg or nil,
-            spec.replaceBg and spec.bg or nil,
-            spec.replaceGlyph and spec.glyph or nil,
-            spec.replaceGlyph and spec.flags or nil
-          )
+          local function applyRecolor()
+            Edit.recolor(
+              sprite,
+              layer,
+              app.frame,
+              spec.replaceFg and spec.fg or nil,
+              spec.replaceBg and spec.bg or nil,
+              spec.replaceGlyph and spec.glyph or nil,
+              spec.replaceGlyph and spec.flags or nil
+            )
+          end
+          if self.drawing.withSuppression then
+            self.drawing:withSuppression(applyRecolor)
+          else
+            applyRecolor()
+          end
+          if spec.replaceGlyph and self.drawing.recordDrawnStamp then
+            self.drawing:recordDrawnStamp({
+              glyph = spec.glyph,
+              flags = spec.flags or 0,
+              fg = spec.fg,
+              bg = spec.bg,
+            })
+          end
           app.refresh()
           invalidate()
           checkSelection()

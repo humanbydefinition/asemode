@@ -147,4 +147,86 @@ function M.new(sprite, layer, frame)
   end)
 end
 
+---Project a scanned used-glyph result according to orientation and color awareness options.
+---@param result? table Raw scan result `{ entries = table[], invalid = integer }`.
+---@param mode? table Projection options `{ orientation = boolean, colors = boolean }`.
+---@return table projected `{ entries = table[], invalid = integer }`.
+function M.project(result, mode)
+  local invalid = result and result.invalid or 0
+  if not result or type(result.entries) ~= "table" then
+    return { entries = {}, invalid = invalid }
+  end
+  local orientation = not mode or mode.orientation ~= false
+  local colors = mode ~= nil and mode.colors == true
+
+  if orientation and not colors then
+    local out = {}
+    for _, e in ipairs(result.entries) do
+      out[#out + 1] = {
+        glyph = e.glyph,
+        flags = e.flags,
+        count = e.count,
+      }
+    end
+    return { entries = out, invalid = invalid }
+  end
+
+  local entries, byKey = {}, {}
+  local function add(glyph, flags, fg, bg, count)
+    local normFg = fg and U.normalizeColorKey(fg) or ""
+    local normBg = bg and U.normalizeColorKey(bg) or ""
+    local key = glyph
+      .. "\0"
+      .. (flags ~= nil and tostring(flags) or "*")
+      .. "\0"
+      .. normFg
+      .. "\0"
+      .. normBg
+    local bucket = byKey[key]
+    if not bucket then
+      bucket = {
+        glyph = glyph,
+        flags = flags,
+        fg = fg and normFg or nil,
+        bg = bg and normBg or nil,
+        count = 0,
+      }
+      byKey[key] = bucket
+      entries[#entries + 1] = bucket
+    end
+    bucket.count = bucket.count + count
+  end
+
+  for _, e in ipairs(result.entries) do
+    local flags = orientation and (e.flags or 0) or nil
+    if colors and type(e.colors) == "table" and next(e.colors) ~= nil then
+      for _, c in pairs(e.colors) do
+        add(e.glyph, flags, c.foregroundRGBA, c.backgroundRGBA, c.count)
+      end
+    else
+      add(e.glyph, flags, nil, nil, e.count or 0)
+    end
+  end
+
+  table.sort(entries, function(a, b)
+    if a.count ~= b.count then
+      return a.count > b.count
+    end
+    local ac, bc = utf8.codepoint(a.glyph), utf8.codepoint(b.glyph)
+    if ac ~= bc then
+      return ac < bc
+    end
+    local af, bf = a.flags or 0, b.flags or 0
+    if af ~= bf then
+      return af < bf
+    end
+    if (a.fg or "") ~= (b.fg or "") then
+      return (a.fg or "") < (b.fg or "")
+    end
+    return (a.bg or "") < (b.bg or "")
+  end)
+
+  return { entries = entries, invalid = invalid }
+end
+
 return M
