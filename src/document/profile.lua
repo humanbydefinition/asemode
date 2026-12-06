@@ -100,54 +100,20 @@ function M.bindLayer(layer, targetId, targetIndex)
   Base.setMeta(layer, metadata)
 end
 
----Build or reuse the glyph and paint-variant index for a profile.
+---Resolve a font profile from its tileset metadata without reading tile entries.
 ---@param sprite Sprite Document containing the profile.
 ---@param profileId string Font profile identifier.
----@return table index Cached font profile index.
-function M.index(sprite, profileId)
-  if cached and cached.sprite == sprite and cached.id == profileId then
-    return cached
-  end
-  local result = {
-    sprite = sprite,
-    id = profileId,
-    glyphs = {},
-    variants = {},
-    order = {},
-    supportedOrder = {},
-    missingOrder = {},
-  }
+---@return table binding Font profile and its mask and paint tilesets.
+function M.binding(sprite, profileId)
+  local result = { sprite = sprite, id = profileId }
   for _, ts in ipairs(sprite.tilesets) do
     local meta = Base.meta(ts)
     if meta.schemaVersion == 1 and meta.fontProfileId == profileId then
       if meta.role == "masks" then
         result.masks = ts
         result.profile = U.decode(meta.profileJson)
-        for i = 1, #ts - 1 do
-          local tile = ts:tile(i)
-          local gm = Base.meta(tile)
-          if gm.glyphKey then
-            result.glyphs[gm.glyphKey] = { tile = tile, meta = gm }
-            result.order[#result.order + 1] = gm.glyphKey
-            local order = gm.renderFallback == "space" and result.missingOrder
-              or result.supportedOrder
-            order[#order + 1] = gm.glyphKey
-          end
-        end
       elseif meta.role == "paint" then
         result.paint = ts
-        for i = 1, #ts - 1 do
-          local v = Base.meta(ts:tile(i))
-          if v.glyphKey and v.foregroundRGBA and v.backgroundRGBA then
-            result.variants[U.key(
-              v.glyphKey,
-              v.foregroundRGBA,
-              v.backgroundRGBA,
-              v.orientation or 0
-            )] =
-              i
-          end
-        end
       end
     end
   end
@@ -155,11 +121,57 @@ function M.index(sprite, profileId)
     result.masks and result.paint and result.profile,
     "Font data is incomplete. Try undoing recent edits or restoring an earlier .aseprite file."
   )
+  return result
+end
+
+---Build or reuse the glyph index for a profile.
+---@param sprite Sprite Document containing the profile.
+---@param profileId string Font profile identifier.
+---@return table index Cached font profile index.
+function M.index(sprite, profileId)
+  if cached and cached.sprite == sprite and cached.id == profileId then
+    return cached
+  end
+  local result = M.binding(sprite, profileId)
+  result.glyphs, result.order, result.supportedOrder, result.missingOrder = {}, {}, {}, {}
+  for i = 1, #result.masks - 1 do
+    local tile = result.masks:tile(i)
+    local meta = Base.meta(tile)
+    if meta.glyphKey then
+      result.glyphs[meta.glyphKey] = { tile = tile, meta = meta }
+      result.order[#result.order + 1] = meta.glyphKey
+      local order = meta.renderFallback == "space" and result.missingOrder or result.supportedOrder
+      order[#order + 1] = meta.glyphKey
+    end
+  end
   table.sort(result.missingOrder, function(a, b)
     return utf8.codepoint(a) < utf8.codepoint(b)
   end)
   cached = result
   return result
+end
+
+---Index paint variants the first time a caller needs to resolve a tile by stamp.
+---@param index table Font profile index.
+---@return table variants Tile indices keyed by glyph, colors, and orientation.
+function M.paintVariants(index)
+  if not index.variants then
+    local variants = {}
+    for i = 1, #index.paint - 1 do
+      local meta = Base.meta(index.paint:tile(i))
+      if meta.glyphKey and meta.foregroundRGBA and meta.backgroundRGBA then
+        variants[U.key(
+          meta.glyphKey,
+          meta.foregroundRGBA,
+          meta.backgroundRGBA,
+          meta.orientation or 0
+        )] =
+          i
+      end
+    end
+    index.variants = variants
+  end
+  return index.variants
 end
 
 ---Install a completed font job and optional paint variants in the document.
@@ -327,8 +339,9 @@ function M.variant(sprite, id, glyph, fg, bg, orientation)
     "Canonical glyph was edited. Restore the font before creating variants."
   )
   local key = U.key(glyph, fg, bg, orientation)
-  if index.variants[key] then
-    local candidate = index.paint:tile(index.variants[key])
+  local variants = M.paintVariants(index)
+  if variants[key] then
+    local candidate = index.paint:tile(variants[key])
     local meta = candidate and Base.meta(candidate)
     if
       not meta
@@ -344,7 +357,7 @@ function M.variant(sprite, id, glyph, fg, bg, orientation)
       meta.imageHash == U.hash(candidate.image.bytes),
       "Selected tile was edited. Try undoing the pixel edit or restoring an earlier .aseprite file."
     )
-    return index.variants[key]
+    return variants[key]
   end
   local countOk, bytesOk =
     M.checkVariantBudget(#index.paint - 1, index.profile.cellWidth, index.profile.cellHeight)
@@ -363,7 +376,7 @@ function M.variant(sprite, id, glyph, fg, bg, orientation)
     )
   end)
   -- A sprite change event may have invalidated the module cache during the transaction.
-  index.variants[key] = tile.index
+  variants[key] = tile.index
   return tile.index
 end
 

@@ -93,7 +93,7 @@ assert(
 )
 local selected = controller.drawing:snapshot()
 assert(
-  Profile.index(sprite, id).variants[require("src.core.util").key(
+  Profile.paintVariants(Profile.index(sprite, id))[require("src.core.util").key(
     selected.glyph,
     selected.fg,
     selected.bg,
@@ -712,9 +712,23 @@ stroke("pencil", MouseButton.RIGHT, { Point(26, 26), Point(42, 26) })
 assert(strokeLayer:cel(1).position == Point(24, 24))
 assertRecentSecondary()
 strokeCtrl:clearRecentHistory()
+local previousIndex, previousPaintVariants = Profile.index, Profile.paintVariants
+local glyphLookups, paintLookups = 0, 0
+rawset(Profile, "index", function(...)
+  glyphLookups = glyphLookups + 1
+  return previousIndex(...)
+end)
+rawset(Profile, "paintVariants", function(...)
+  paintLookups = paintLookups + 1
+  return previousPaintVariants(...)
+end)
 stroke("pencil", MouseButton.RIGHT, { Point(10, 10) })
+assert(glyphLookups == 0, "A steady-state stroke should only check the font binding")
 assert(strokeLayer:cel(1).position == Point(8, 8))
 assertRecentSecondary()
+assert(paintLookups == 0, "A stroke and panel refresh should skip the paint-variant lookup")
+rawset(Profile, "index", previousIndex)
+rawset(Profile, "paintVariants", previousPaintVariants)
 
 -- Both Most used groups count the secondary cells and restore their drawn metadata.
 local function assertUsage(group, count)

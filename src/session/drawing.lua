@@ -490,6 +490,7 @@ function M.new(options)
     local fgTile, bgTile, missingPrimary, missingSecondary
     self:withSuppression(function()
       local index = Profile.index(sprite, id)
+      local variants = Profile.paintVariants(index)
       local square = index.profile ~= nil and index.profile.cellWidth == index.profile.cellHeight
 
       ---Check whether the baked variant for a stamp exists in the font index.
@@ -497,7 +498,7 @@ function M.new(options)
       ---@return boolean baked True if the oriented variant is registered.
       local function baked(stamp)
         local key = U.key(stamp.glyph, stamp.fg, stamp.bg, stamp.flags or 0)
-        return index.variants ~= nil and index.variants[key] ~= nil
+        return variants[key] ~= nil
       end
 
       ---Find the untransformed variant of a legacy square-cell stamp.
@@ -505,10 +506,10 @@ function M.new(options)
       ---@param stamp table Stamp definition with glyph, fg, bg, and flags.
       ---@return integer? tile Paint tile index of the untransformed variant.
       local function legacyBase(stamp)
-        if (stamp.flags or 0) == 0 or not square or not index.variants then
+        if (stamp.flags or 0) == 0 or not square then
           return nil
         end
-        return index.variants[U.key(stamp.glyph, stamp.fg, stamp.bg, 0)]
+        return variants[U.key(stamp.glyph, stamp.fg, stamp.bg, 0)]
       end
 
       ---Check whether a stamp definition already exists in the font index.
@@ -714,9 +715,13 @@ function M.new(options)
       state.canvas = nil
       return
     end
-    local activeSprite, layer = session:active()
-    local frame = app.frame
-    if activeSprite ~= sprite or not layer or not frame then
+    local layer, frame = app.layer, app.frame
+    if
+      app.sprite ~= sprite
+      or not frame
+      or not layer
+      or not Model.textLayer(sprite, layer, true)
+    then
       state.canvas = nil
       return
     end
