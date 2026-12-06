@@ -174,23 +174,33 @@ function M.write(preferences, entries)
   preferences[PREF_LEGACY_KEY] = legacyGlyphs
 end
 
----Record a stamp that was drawn to the canvas at the front of the MRU history.
+---Record a batch of drawn stamps, newest first in the resulting history.
 ---@param preferences table Plugin preferences table.
----@param entry string|table Glyph string or `{ glyph, flags?, fg?, bg? }` stamp record.
+---@param entries table[] Stamp records in write order.
 ---@return table[] entries Updated MRU entries.
-function M.record(preferences, entry)
-  local nextRecord = normalizeRecord(entry)
-  if not nextRecord then
-    return M.read(preferences)
-  end
+function M.recordMany(preferences, entries)
+  local result, seen = {}, {}
   local current = M.read(preferences)
-  local nextKey = exactKey(nextRecord)
-  local result = { nextRecord }
-  for i = 1, #current do
-    local old = current[i]
-    if exactKey(old) ~= nextKey and #result < MAX_ENTRIES then
-      result[#result + 1] = old
+  local function append(record)
+    if record then
+      local key = exactKey(record)
+      if not seen[key] and #result < MAX_ENTRIES then
+        seen[key] = true
+        result[#result + 1] = record
+      end
     end
+  end
+  for i = #entries, 1, -1 do
+    append(normalizeRecord(entries[i]))
+    if #result == MAX_ENTRIES then
+      break
+    end
+  end
+  if #result == 0 then
+    return current
+  end
+  for _, old in ipairs(current) do
+    append(old)
   end
   M.write(preferences, result)
   return result

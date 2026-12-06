@@ -1057,10 +1057,7 @@ return function(test)
         local r0 = { glyph = "A", flags = 0, fg = "#ffffffff", bg = "#00000000" }
         local redA = { glyph = "A", flags = 0, fg = "#ff0000ff", bg = "#ffffff00" }
         local redADup = { glyph = "A", flags = 0, fg = "#ff0000ff", bg = "#00000000" }
-        RecentHistory.record(prefs, r180)
-        RecentHistory.record(prefs, r0)
-        RecentHistory.record(prefs, redA)
-        RecentHistory.record(prefs, redADup)
+        RecentHistory.recordMany(prefs, { r180, r0, redA, redADup })
         local raw = RecentHistory.read(prefs)
         assert(#raw == 3)
 

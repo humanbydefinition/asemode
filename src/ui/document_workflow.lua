@@ -673,9 +673,8 @@ function M.new(deps)
             U.check(spec.glyphValid, "Select a primary stamp")
           end
           commitFloatingSelection()
-          local replacedCount
-          local function applyRecolor()
-            replacedCount = Edit.recolor(
+          local changedTiles = self.drawing:withSuppression(function()
+            local _, tiles = Edit.recolor(
               sprite,
               layer,
               app.frame,
@@ -684,45 +683,10 @@ function M.new(deps)
               spec.replaceGlyph and spec.glyph or nil,
               spec.replaceGlyph and spec.flags or nil
             )
-          end
-          if self.drawing.withSuppression then
-            self.drawing:withSuppression(applyRecolor)
-          else
-            applyRecolor()
-          end
-          if
-            spec.replaceGlyph
-            and self.drawing.recordDrawnStamp
-            and (replacedCount == nil or replacedCount > 0)
-          then
-            local cells = selection and selection.cells or nil
-            if type(cells) == "table" and #cells > 0 then
-              local seen = {}
-              local targetFlags = spec.flags or 0
-              for _, cell in ipairs(cells) do
-                local outFg = spec.replaceFg and spec.fg or cell.foregroundRGBA
-                local outBg = spec.replaceBg and spec.bg or cell.backgroundRGBA
-                local key = (U.normalizeColorKey(outFg) or "")
-                  .. "\0"
-                  .. (U.normalizeColorKey(outBg) or "")
-                if not seen[key] then
-                  seen[key] = true
-                  self.drawing:recordDrawnStamp({
-                    glyph = spec.glyph,
-                    flags = targetFlags,
-                    fg = outFg,
-                    bg = outBg,
-                  })
-                end
-              end
-            elseif spec.replaceFg and spec.replaceBg then
-              self.drawing:recordDrawnStamp({
-                glyph = spec.glyph,
-                flags = spec.flags or 0,
-                fg = spec.fg,
-                bg = spec.bg,
-              })
-            end
+            return tiles
+          end)
+          if changedTiles and #changedTiles > 0 then
+            self.drawing:recordDrawnTiles(layer, changedTiles)
           end
           app.refresh()
           invalidate()

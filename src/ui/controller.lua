@@ -105,10 +105,10 @@ function M.new(plugin, options)
         self:refresh()
       end
     end,
-    remember = function(entry)
-      RecentHistory.record(self.plugin.preferences, entry)
+    remember = function(entries)
+      local updated = RecentHistory.recordMany(self.plugin.preferences, entries)
       if self.panel and self.panel.data.group == RECENTLY_USED then
-        self.recentSnapshot = RecentHistory.read(self.plugin.preferences)
+        self.recentSnapshot = updated
       elseif self.recentSnapshot ~= nil then
         self.recentSnapshot = nil
       end

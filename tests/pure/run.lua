@@ -685,7 +685,10 @@ test("settings panel suppresses range errors and auto-corrects minimums and on c
     -- Clear recent history opens a confirmation dialog without closing Settings.
     local Settings = require("src.core.settings")
     local RecentHistory = require("src.core.recent_history")
-    RecentHistory.record(prefs, { glyph = "A", flags = 0, fg = "#ffffffff", bg = "#000000ff" })
+    RecentHistory.recordMany(
+      prefs,
+      { { glyph = "A", flags = 0, fg = "#ffffffff", bg = "#000000ff" } }
+    )
     assert(#RecentHistory.read(prefs) == 1)
     controls.clearRecent.onclick()
     assert(#confirmDialogs == 1 and confirmDialogs[1].title == "Clear recent history")
@@ -713,12 +716,18 @@ test("settings panel suppresses range errors and auto-corrects minimums and on c
     )
 
     -- Subsequent Clear recent history clicks skip the confirmation dialog while Don't ask again is active.
-    RecentHistory.record(prefs, { glyph = "B", flags = 0, fg = "#ffffffff", bg = "#000000ff" })
+    RecentHistory.recordMany(
+      prefs,
+      { { glyph = "B", flags = 0, fg = "#ffffffff", bg = "#000000ff" } }
+    )
     controls.clearRecent.onclick()
     assert(#confirmDialogs == 2 and #RecentHistory.read(prefs) == 0 and not settingsClosed)
 
     -- Reset defaults restores both checkboxes and confirmClearRecent while preserving recent history.
-    RecentHistory.record(prefs, { glyph = "C", flags = 0, fg = "#ffffffff", bg = "#000000ff" })
+    RecentHistory.recordMany(
+      prefs,
+      { { glyph = "C", flags = 0, fg = "#ffffffff", bg = "#000000ff" } }
+    )
     buttonsByText["Reset defaults"].onclick()
     assert(
       prefs.glyphViews.recentOrientation == false
