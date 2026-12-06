@@ -661,6 +661,7 @@ function M.new(plugin, options)
       end,
     })
     self.panel = d
+    self.groupOptionsKey = nil
     self.usedSiteListener = app.events:on("sitechange", function()
       local used = self.used
       if not used then
