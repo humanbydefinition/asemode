@@ -8,6 +8,7 @@ local Flip = require("src.document.flip")
 local NativeOperations = require("src.session.native_operations")
 local ColorSync = require("src.session.color_sync")
 local HostContext = require("src.session.host_context")
+local CanvasStamps = require("src.session.canvas_stamps")
 local M = {}
 
 local DRAWING_TOOLS = {
@@ -703,6 +704,37 @@ function M.new(options)
     end
   end
 
+  ---Keep a baseline of the active cel, including when a site has no cel yet.
+  ---@param sprite Sprite? Observed document.
+  ---@param update boolean Capture changes on the same site as well.
+  ---@return table? previous Previous snapshot, if the site matches.
+  ---@return table? current Current snapshot.
+  local function trackCanvas(sprite, update)
+    if not options.remember or not sprite then
+      state.canvas = nil
+      return
+    end
+    local activeSprite, layer = session:active()
+    local frame = app.frame
+    if activeSprite ~= sprite or not layer or not frame then
+      state.canvas = nil
+      return
+    end
+    local previous = state.canvas
+    local frameNumber = frame.frameNumber
+    local sameSite = previous and previous.layer == layer and previous.frame == frameNumber
+    if sameSite and not update then
+      return
+    end
+    local current = {
+      layer = layer,
+      frame = frameNumber,
+      cel = CanvasStamps.snapshot(layer:cel(frame)),
+    }
+    state.canvas = current
+    return sameSite and previous or nil, current
+  end
+
   ---Move change and save listeners to the requested sprite.
   ---@param sprite Sprite? Sprite to observe, or nil to detach.
   function session:bindSprite(sprite)
@@ -715,75 +747,33 @@ function M.new(options)
       end
     end
     state.spriteListeners, state.observedSprite = {}, sprite
+    state.canvas = nil
+    trackCanvas(sprite, false)
     if sprite then
       state.spriteListeners[#state.spriteListeners + 1] = sprite.events:on("change", function(ev)
         if not self:isUsageUnchanged() or (ev and ev.fromUndo) then
           Profile.invalidate()
-        end
-        if
-          state.suppressionDepth == 0
-          and state.commandDepth == 0
-          and not self:isUsageUnchanged()
-          and not (ev and ev.fromUndo)
-        then
-          local activeSprite, activeLayer = self:active()
+          local previous, current = trackCanvas(sprite, true)
+          local tool = app.tool
           if
-            activeSprite == sprite
-            and activeLayer == state.lastLayer
-            and sprite == state.ownerSprite
+            previous
+            and current
+            and state.suppressionDepth == 0
+            and state.commandDepth == 0
+            and not (ev and ev.fromUndo)
+            and (not tool or DRAWING_TOOLS[tool.id])
           then
-            local toolId = app.tool and app.tool.id or nil
-            local isDrawingTool = toolId == nil or DRAWING_TOOLS[toolId] == true
-            local frame = app.frame
-            local cel = frame and activeLayer:cel(frame) or nil
-            if
-              isDrawingTool
-              and options.remember
-              and cel
-              and cel.image
-              and cel.image.colorMode == ColorMode.TILEMAP
-            then
-              local handled = false
-              local isEllipseTool = toolId == "ellipse" or toolId == "filled_ellipse"
-              local editor = app.editor
-              if not isEllipseTool and editor and editor.sprite == sprite and editor.spritePos then
-                local okGeom, geometry = pcall(Model.geometry, sprite)
-                if okGeom and geometry then
-                  local pos = editor.spritePos
-                  local gx = (pos.x - cel.position.x) // geometry.cellWidth
-                  local gy = (pos.y - cel.position.y) // geometry.cellHeight
-                  if gx >= 0 and gy >= 0 and gx < cel.image.width and gy < cel.image.height then
-                    local value = cel.image:getPixel(gx, gy)
-                    local pcNow = app.pixelColor
-                    if pcNow and pcNow.tileI(value) == 0 then
-                      -- Cell was erased (empty tile); do not record.
-                      handled = true
-                    elseif value == app.fgTile or value == app.bgTile then
-                      local okDecode, meta, flags = pcall(Profile.decode, activeLayer, value)
-                      if okDecode and meta then
-                        options.remember({
-                          glyph = meta.glyphKey,
-                          flags = flags,
-                          fg = meta.foregroundRGBA,
-                          bg = meta.backgroundRGBA,
-                        })
-                        handled = true
-                      end
-                    end
-                  end
-                end
-              end
-              if
-                not handled
-                and not state.primaryEmpty
-                and state.glyph
-                and not state.primaryError
-              then
-                options.remember({
-                  glyph = state.glyph,
-                  flags = state.flags,
-                  fg = state.fg,
-                  bg = state.bg,
+            -- The cursor may finish outside the stroke. Read the cells that changed.
+            local tiles =
+              CanvasStamps.changedTiles(sprite, previous.cel, current.cel, app.fgTile, app.bgTile)
+            for _, value in ipairs(tiles) do
+              local ok, meta, flags = pcall(Profile.decode, current.layer, value)
+              if ok and meta then
+                self:recordDrawnStamp({
+                  glyph = meta.glyphKey,
+                  flags = flags,
+                  fg = meta.foregroundRGBA,
+                  bg = meta.backgroundRGBA,
                 })
               end
             end
@@ -939,6 +929,11 @@ function M.new(options)
     end)
     state.subscriptions[#state.subscriptions + 1] = app.events:on("sitechange", function()
       local sprite, layer = self:active()
+      if sprite == state.observedSprite then
+        trackCanvas(sprite, false)
+      else
+        self:bindSprite(sprite)
+      end
       if
         state.suppressionDepth == 0
         and state.ownerSprite
@@ -1035,7 +1030,10 @@ function M.new(options)
         ev.stopPropagation()
         return
       end
-      state.commandDepth = state.commandDepth + 1
+      -- Aseprite also wraps app.useTool in an anonymous inline command.
+      if ev.name ~= "" then
+        state.commandDepth = state.commandDepth + 1
+      end
       local save = ev.name == "SaveFile" or ev.name == "SaveFileAs" or ev.name == "SaveFileCopyAs"
       local history = ev.name == "Undo" or ev.name == "Redo"
       if save or history or ev.name == "CloseFile" then
@@ -1082,7 +1080,9 @@ function M.new(options)
       end
     end)
     state.subscriptions[#state.subscriptions + 1] = app.events:on("aftercommand", function(ev)
-      state.commandDepth = math.max(0, state.commandDepth - 1)
+      if ev and ev.name ~= "" and state.suppressionDepth == 0 then
+        state.commandDepth = math.max(0, state.commandDepth - 1)
+      end
       if ev and (ev.name == "Undo" or ev.name == "Redo") then
         if state.canceledHistory == ev.name then
           state.canceledHistory = nil
