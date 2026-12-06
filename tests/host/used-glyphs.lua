@@ -663,3 +663,107 @@ viewCtrl.panel = nil
 viewSprite:close()
 viewCtrl:close()
 print("PASS glyph view orientation and color awareness")
+
+-- Use Aseprite's tool loop with distinct primary and secondary stamps.
+local strokeCtrl = Controller.new({ preferences = {} })
+local strokeSprite, strokeLayer = Model.create(viewJob, 12, 10, true, "transparent")
+app.sprite, app.layer, app.tool = strokeSprite, strokeLayer, "pencil"
+strokeCtrl:start()
+strokeCtrl.panel = {
+  data = { group = "Recently used", search = "" },
+  modify = function() end,
+  repaint = function() end,
+}
+strokeCtrl.drawing:panelOpened(false)
+strokeCtrl:setGlyphViewSetting("recentOrientation", true)
+strokeCtrl:setGlyphViewSetting("recentColors", true)
+strokeCtrl:setGlyphViewSetting("usedOrientation", true)
+strokeCtrl:setGlyphViewSetting("usedColors", true)
+strokeCtrl.drawing:selectGlyph(MouseButton.LEFT, "A", 0, "#ffffffff", "#000000ff")
+strokeCtrl.drawing:selectGlyph(MouseButton.RIGHT, "B", pc.TILE_XFLIP, "#22ee55ff", "#001122ff")
+local function stroke(tool, button, points)
+  app.tool = tool
+  app.useTool({
+    tool = tool,
+    button = button,
+    points = points,
+    tilemapMode = TilemapMode.TILES,
+    tilesetMode = TilesetMode.MANUAL,
+  })
+end
+local function assertSecondary(entry)
+  assert(
+    entry.glyph == "B"
+      and entry.flags == pc.TILE_XFLIP
+      and entry.fg == "#22ee55ff"
+      and entry.bg == "#001122ff"
+  )
+end
+local function assertRecentSecondary()
+  strokeCtrl:refresh()
+  local entries = strokeCtrl.browser:keys()
+  assert(#entries == 1, "Expected one recently used stamp")
+  assertSecondary(entries[1])
+end
+assert(#RecentHistory.read(strokeCtrl.plugin.preferences) == 0)
+
+-- The first secondary stroke creates an offset cel. The next expands it up and left.
+stroke("pencil", MouseButton.RIGHT, { Point(26, 26), Point(42, 26) })
+assert(strokeLayer:cel(1).position == Point(24, 24))
+assertRecentSecondary()
+strokeCtrl:clearRecentHistory()
+stroke("pencil", MouseButton.RIGHT, { Point(10, 10) })
+assert(strokeLayer:cel(1).position == Point(8, 8))
+assertRecentSecondary()
+
+-- Both Most used groups count the secondary cells and restore their drawn metadata.
+local function assertUsage(group, count)
+  strokeCtrl.panel.data.group = group
+  strokeCtrl:tickUsed()
+  while strokeCtrl.used.task do
+    strokeCtrl:tickUsed()
+  end
+  strokeCtrl:refresh()
+  local entries = strokeCtrl.browser:keys()
+  assert(#entries == 1 and entries[1].count == count, group)
+  assertSecondary(entries[1])
+end
+assertUsage("Most used: current frame", 4)
+assertUsage("Most used: all frames", 4)
+app.frame = strokeSprite:newEmptyFrame()
+stroke("pencil", MouseButton.RIGHT, { Point(10, 10) })
+assertUsage("Most used: current frame", 1)
+assertUsage("Most used: all frames", 5)
+
+-- A stationary primary tile at the release corner must not outrank a drawn secondary ellipse.
+strokeCtrl.panel.data.group = "Recently used"
+for _, tool in ipairs({ "ellipse", "filled_ellipse" }) do
+  app.frame = strokeSprite:newEmptyFrame()
+  stroke("pencil", MouseButton.LEFT, { Point(66, 50) })
+  strokeCtrl:clearRecentHistory()
+  stroke(tool, MouseButton.RIGHT, { Point(18, 18), Point(66, 50) })
+  local cel = strokeLayer:cel(app.frame)
+  local x, y = (66 - cel.position.x) // 8, (50 - cel.position.y) // 8
+  assert(cel.image:getPixel(x, y) == app.fgTile, "Expected an untouched primary corner")
+  assertRecentSecondary()
+end
+
+-- Erasing and undoing a stroke remain outside recent history, even after it is cleared.
+strokeCtrl.drawing:persist()
+strokeCtrl:clearRecentHistory()
+local function cornerTile()
+  local cel = strokeLayer:cel(app.frame)
+  return cel.image:getPixel((66 - cel.position.x) // 8, (50 - cel.position.y) // 8)
+end
+local primaryTile = app.fgTile
+stroke("eraser", MouseButton.LEFT, { Point(66, 50) })
+assert(pc.tileI(cornerTile()) == 0)
+app.tool = "pencil"
+app.command.Undo()
+assert(cornerTile() == primaryTile)
+app.command.Redo()
+assert(pc.tileI(cornerTile()) == 0)
+assert(#RecentHistory.read(strokeCtrl.plugin.preferences) == 0)
+strokeCtrl:close()
+strokeSprite:close()
+print("PASS secondary strokes in Recently used and both Most used scopes")
