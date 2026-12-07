@@ -1061,10 +1061,15 @@ return function(test)
           "D",
           {"g":"E","b":0,"fg":"#00ff00ff"},
           {"g":"F","b":8,"fg":"#ff0000ff","bg":"#000000ff"},
-          {"g":"G","fg":"#ff0000ff","bg":"#000000ff"}
+          {"g":"G","fg":"#ff0000ff","bg":"#000000ff"},
+          {"g":"H","b":false,"flags":0,"fg":"#ff0000ff","bg":"#000000ff"}
         ]}]]
       local upgraded = RecentHistory.read(legacyPrefs)
       assert(#upgraded == 1 and upgraded[1].glyph == "C" and upgraded[1].flags == X)
+      assert(#RecentHistory.recordMany(legacyPrefs, {
+        { glyph = "I", flags = 0.0, fg = "#ffffffff", bg = "#000000ff" },
+        { glyph = "J", bits = false, flags = 0, fg = "#ffffffff", bg = "#000000ff" },
+      }) == 1)
       RecentHistory.recordMany(
         legacyPrefs,
         { { glyph = "A", flags = 0, fg = "#ffffffff", bg = "#000000ff" } }
@@ -1298,6 +1303,20 @@ return function(test)
 
           -- Hovering an oriented Recently used entry also reports its orientation badge via information().
           browser:setUsed(nil, nil)
+          browser:setRecent(
+            { { glyph = "A", bits = 1, fg = "#ffffffff", bg = "#00000000" } },
+            nil,
+            { orientation = true, colors = false }
+          )
+          browser:setQuery("", "All characters")
+          assert(browser:keys()[1].flags == X)
+          browser:setRecent(
+            { { glyph = "A", bits = 2, fg = "#ffffffff", bg = "#00000000" } },
+            nil,
+            { orientation = true, colors = false }
+          )
+          browser:setQuery("", "All characters")
+          assert(browser:keys()[1].flags == Y)
           browser:setRecent(
             { { glyph = "A", flags = D | X, fg = "#ffffffff", bg = "#00000000" } },
             nil,

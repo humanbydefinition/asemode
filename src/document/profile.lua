@@ -105,6 +105,9 @@ end
 ---@param profileId string Font profile identifier.
 ---@return table binding Font profile and its mask and paint tilesets.
 function M.binding(sprite, profileId)
+  if cached and cached.sprite == sprite and cached.id == profileId then
+    return cached
+  end
   local result = { sprite = sprite, id = profileId }
   for _, ts in ipairs(sprite.tilesets) do
     local meta = Base.meta(ts)

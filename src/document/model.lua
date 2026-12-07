@@ -122,15 +122,14 @@ end
 ---Check whether a layer is a valid text layer belonging to the sprite.
 ---@param sprite Sprite? Candidate document.
 ---@param layer Layer? Candidate layer.
----@param bindingOnly? boolean Check the tileset metadata without indexing glyphs.
 ---@return boolean valid Whether the layer and its font resources match.
-function M.textLayer(sprite, layer, bindingOnly)
+function M.textLayer(sprite, layer)
   if not (M.supported(sprite) and M.layerManaged(layer) and layer.sprite == sprite) then
     return false
   end
   local id = M.meta(layer).fontProfileId
-  local ok, index = pcall(bindingOnly and Profile.binding or Profile.index, sprite, id)
-  return ok and index.paint == layer.tileset
+  local ok, binding = pcall(Profile.binding, sprite, id)
+  return ok and binding.paint == layer.tileset
 end
 
 ---Check whether a sprite contains any marked Asemode layers.

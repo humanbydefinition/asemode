@@ -732,13 +732,9 @@ function M.new(options)
       state.canvas = nil
       return
     end
-    local layer, frame = app.layer, app.frame
-    if
-      app.sprite ~= sprite
-      or not frame
-      or not layer
-      or not Model.textLayer(sprite, layer, true)
-    then
+    local activeSprite, layer = session:active()
+    local frame = app.frame
+    if activeSprite ~= sprite or not layer or not frame then
       state.canvas = nil
       return
     end

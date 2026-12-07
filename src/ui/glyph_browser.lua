@@ -86,10 +86,10 @@ local function recentSignature(entries, mode)
   }
   for _, entry in ipairs(entries) do
     parts[#parts + 1] = table.concat({
-      entry.glyph,
-      tostring(entry.flags),
-      entry.fg,
-      entry.bg,
+      entry.glyph or "",
+      tostring(entry.bits ~= nil and entry.bits or entry.flags),
+      entry.fg or "",
+      entry.bg or "",
     }, "\1")
   end
   return table.concat(parts, "\0")

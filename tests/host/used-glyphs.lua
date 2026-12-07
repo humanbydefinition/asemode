@@ -723,7 +723,11 @@ rawset(Profile, "paintVariants", function(...)
   return previousPaintVariants(...)
 end)
 stroke("pencil", MouseButton.RIGHT, { Point(10, 10) })
-assert(glyphLookups == 0, "A steady-state stroke should only check the font binding")
+strokeCtrl.drawing:tick(false)
+assert(
+  glyphLookups == 0,
+  "A steady-state stroke and background tick should only check the font binding"
+)
 assert(strokeLayer:cel(1).position == Point(8, 8))
 assertRecentSecondary()
 assert(paintLookups == 0, "A stroke and panel refresh should skip the paint-variant lookup")
@@ -803,6 +807,9 @@ local recent = RecentHistory.read(strokeCtrl.plugin.preferences)
 assert(#recent == 1 and recent[1].glyph == "A" and recent[1].fg == "#4499eeff")
 local count, tiles = Edit.recolor(strokeSprite, strokeLayer, app.frame, nil, nil, "A", 0)
 assert(count == 0 and #tiles == 0, "Replacing an already-matching selection changes no tiles")
+local colorCount, colorTiles =
+  Edit.recolor(strokeSprite, strokeLayer, app.frame, "#00ff88ff", nil, nil, nil)
+assert(colorCount == 3 and colorTiles == nil, "Color-only replacement must not collect tiles")
 strokeCtrl:close()
 strokeSprite:close()
 print("PASS secondary strokes in Recently used and both Most used scopes")

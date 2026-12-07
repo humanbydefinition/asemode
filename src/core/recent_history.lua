@@ -11,15 +11,14 @@ local PREF_LEGACY_KEY = "recent"
 ---@param flags? integer Native tile transform flags.
 ---@return integer? bits Compact 3-bit mask (0..7), or nil for invalid flags.
 local function flagsToBits(flags)
-  local pc = app and app.pixelColor
+  if math.type(flags) ~= "integer" then
+    return nil
+  end
   if flags == 0 then
     return 0
   end
-  if
-    not pc
-    or math.type(flags) ~= "integer"
-    or flags & ~(pc.TILE_XFLIP | pc.TILE_YFLIP | pc.TILE_DFLIP) ~= 0
-  then
+  local pc = app and app.pixelColor
+  if not pc or flags & ~(pc.TILE_XFLIP | pc.TILE_YFLIP | pc.TILE_DFLIP) ~= 0 then
     return nil
   end
   return ((flags & pc.TILE_XFLIP ~= 0) and 1 or 0)
@@ -51,7 +50,14 @@ local function normalizeRecord(raw)
   if type(glyph) ~= "string" or glyph == "" or not pcall(Repertoire.scalar, glyph) then
     return nil
   end
-  local bits = raw.bits or raw.b or flagsToBits(raw.flags)
+  local bits
+  if raw.bits ~= nil then
+    bits = raw.bits
+  elseif raw.b ~= nil then
+    bits = raw.b
+  else
+    bits = flagsToBits(raw.flags)
+  end
   local fg = U.normalizeColorKey(raw.fg)
   local bg = U.normalizeColorKey(raw.bg)
   if math.type(bits) ~= "integer" or bits < 0 or bits > 7 or not fg or not bg then
@@ -159,6 +165,9 @@ function M.recordMany(preferences, entries)
   end
   for _, old in ipairs(current) do
     append(old)
+    if #result == MAX_ENTRIES then
+      break
+    end
   end
   write(preferences, result)
   return result

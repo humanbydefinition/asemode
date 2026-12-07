@@ -784,7 +784,7 @@ return function(test)
   end)
 
   test("replacement applies primary orientation and preserves it for color-only edits", function()
-    local captured
+    local captured, collected
     package.loaded["src.document.model"] = {
       editable = function()
         return "font"
@@ -798,15 +798,16 @@ return function(test)
     }
     package.loaded["src.document.edit"] = nil
     local Edit = require("src.document.edit")
-    rawset(Edit, "change", function(_, _, _, transform)
+    rawset(Edit, "change", function(_, _, _, transform, collectTiles)
+      collected = collectTiles
       return transform({ glyphKey = "A", foregroundRGBA = "fg", backgroundRGBA = "bg" }, 0x10000000)
     end)
     for _, flags in ipairs({ 0, 0x10000000, 0x20000000, 0x60000000 }) do
       Edit.recolor({}, {}, 1, nil, nil, "A", flags)
-      assert(captured == flags)
+      assert(captured == flags and collected == true)
     end
     Edit.recolor({}, {}, 1, "fg", nil, nil)
-    assert(captured == 0x10000000)
+    assert(captured == 0x10000000 and collected == false)
   end)
 
   test(
