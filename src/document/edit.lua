@@ -101,8 +101,10 @@ end
 ---@param layer Layer Text layer to edit.
 ---@param frame Frame|integer Frame or frame number.
 ---@param transform fun(metadata: table, flags: integer): integer? Maps a cell to a replacement tile value.
+---@param collectTiles? boolean Collect distinct destination tile values for the changed cells.
 ---@return integer count Number of changed cells.
-function M.change(sprite, layer, frame, transform)
+---@return integer[]? tiles Distinct written tiles in first-write order, if requested.
+function M.change(sprite, layer, frame, transform, collectTiles)
   Model.editable(sprite, layer)
   Validate.requireValid(sprite, layer)
   local cel = layer:cel(U.frameNumber(frame))
@@ -110,6 +112,10 @@ function M.change(sprite, layer, frame, transform)
     return 0
   end
   local image, count = cel.image:clone(), 0
+  local tiles, seen
+  if collectTiles then
+    tiles, seen = {}, {}
+  end
   local geometry = Model.geometry(sprite)
   local selection = sprite.selection
   app.transaction("Edit Text Cells", function()
@@ -121,6 +127,10 @@ function M.change(sprite, layer, frame, transform)
           if newValue and newValue ~= pixel() then
             pixel(newValue)
             count = count + 1
+            if tiles and not seen[newValue] then
+              seen[newValue] = true
+              tiles[#tiles + 1] = newValue
+            end
           end
         end
       end
@@ -129,7 +139,7 @@ function M.change(sprite, layer, frame, transform)
       cel.image = image
     end
   end)
-  return count
+  return count, tiles
 end
 
 ---Replace selected cell attributes while preserving unspecified values.
@@ -141,6 +151,7 @@ end
 ---@param glyph string? Replacement glyph.
 ---@param orientation integer? Replacement orientation flags.
 ---@return integer count Number of changed cells.
+---@return integer[]? tiles Distinct written tiles when replacing glyphs.
 function M.recolor(sprite, layer, frame, fg, bg, glyph, orientation)
   local id = Model.editable(sprite, layer)
   if glyph then
@@ -155,7 +166,7 @@ function M.recolor(sprite, layer, frame, fg, bg, glyph, orientation)
       bg or meta.backgroundRGBA,
       orientation == nil and flags or orientation
     )
-  end)
+  end, glyph ~= nil)
 end
 
 ---Insert text into a text layer, expanding the cel when needed.

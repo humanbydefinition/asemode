@@ -14,6 +14,7 @@ local GlyphBrowser = require("src.ui.glyph_browser")
 local UsedGlyphs = require("src.document.used_glyphs")
 local ToolRail = require("src.ui.tool_rail")
 local Settings = require("src.core.settings")
+local RecentHistory = require("src.core.recent_history")
 local Theme = require("src.ui.theme")
 local SettingsDialog = require("src.ui.settings_dialog")
 local PanelGeometry = require("src.ui.panel_geometry")
@@ -104,18 +105,14 @@ function M.new(plugin, options)
         self:refresh()
       end
     end,
-    remember = function(key)
-      if type(key) ~= "string" or key == "" then
-        return
+    remember = function(entries)
+      local updated = RecentHistory.recordMany(self.plugin.preferences, entries)
+      if self.panel and self.panel.data.group == RECENTLY_USED then
+        self.recentSnapshot = updated
+      elseif self.recentSnapshot ~= nil then
+        self.recentSnapshot = nil
       end
-      local recent = self.plugin.preferences.recent or {}
-      local result = { key }
-      for _, old in ipairs(recent) do
-        if type(old) == "string" and old ~= key and #result < 64 then
-          result[#result + 1] = old
-        end
-      end
-      self.plugin.preferences.recent = result
+      self.dirty = true
     end,
   })
 
@@ -124,10 +121,10 @@ function M.new(plugin, options)
     changed = function()
       self.dirty = true
     end,
-    select = function(key, button, flags)
-      if flags ~= nil then
+    select = function(key, button, flags, fg, bg)
+      if self.used or flags ~= nil or fg ~= nil or bg ~= nil then
         self.drawing:withUsageUnchanged(function()
-          self.drawing:selectGlyph(button, key, flags)
+          self.drawing:selectGlyph(button, key, flags, fg, bg)
         end)
       else
         self.drawing:selectGlyph(button, key)
@@ -323,6 +320,48 @@ function M.new(plugin, options)
     return applied
   end
 
+  ---Read validated glyph view awareness settings.
+  ---@return table views `{ recentOrientation, recentColors, usedOrientation, usedColors }`
+  function self:getGlyphViewSettings()
+    return Settings.readGlyphViews(self.plugin.preferences)
+  end
+
+  ---Update one glyph view setting and refresh the panel if open.
+  ---@param field string Setting key.
+  ---@param value boolean Enabled flag.
+  ---@return boolean ok Whether the setting was saved.
+  function self:setGlyphViewSetting(field, value)
+    local ok = Settings.updateGlyphView(self.plugin.preferences, field, value)
+    if ok then
+      self.dirty = true
+      if self.panel then
+        self:refresh()
+      end
+    end
+    return ok
+  end
+
+  ---Reset glyph view settings to factory defaults and refresh the panel if open.
+  ---@return table defaults Reset glyph view settings.
+  function self:resetGlyphViewSettings()
+    Settings.resetGlyphViews(self.plugin.preferences)
+    self.dirty = true
+    if self.panel then
+      self:refresh()
+    end
+    return Settings.readGlyphViews(self.plugin.preferences)
+  end
+
+  ---Clear persisted recently used stamp history and refresh the panel if open.
+  function self:clearRecentHistory()
+    RecentHistory.clear(self.plugin.preferences)
+    self.recentSnapshot = nil
+    self.dirty = true
+    if self.panel then
+      self:refresh()
+    end
+  end
+
   ---Open the Asemode settings dialog.
   function self:settings()
     return SettingsDialog.open(self)
@@ -485,17 +524,21 @@ function M.new(plugin, options)
       selected = "All characters"
     end
     local usingUsedView = isUsedGroup(selected)
+    local viewSettings = self:getGlyphViewSettings()
     if selected == RECENTLY_USED then
       self.browser:setUsed(nil, nil)
       if not self.recentSnapshot or #self.recentSnapshot == 0 then
-        self.recentSnapshot = U.copy(self.plugin.preferences.recent or {})
+        self.recentSnapshot = RecentHistory.read(self.plugin.preferences)
       end
       local status
       if not sprite then
         status = Model.markedLayer(app.sprite, app.layer) and "Asemode layer unavailable"
           or "Select an Asemode layer"
       end
-      self.browser:setRecent(self.recentSnapshot, status)
+      self.browser:setRecent(self.recentSnapshot, status, {
+        orientation = viewSettings.recentOrientation,
+        colors = viewSettings.recentColors,
+      })
       self.browser:setQuery(self.panel.data.search or "", "All characters")
     elseif not usingUsedView then
       self.browser:setUsed(nil, nil)
@@ -517,7 +560,10 @@ function M.new(plugin, options)
       elseif used.result.invalid > 0 then
         status = tostring(used.result.invalid) .. " invalid cells skipped"
       end
-      self.browser:setUsed(used and used.result or { entries = {} }, status, used and used.error)
+      self.browser:setUsed(used and used.result or { entries = {} }, status, used and used.error, {
+        orientation = viewSettings.usedOrientation,
+        colors = viewSettings.usedColors,
+      })
       self.browser:setQuery(self.panel.data.search or "", "All characters")
     end
     local scroll = self.pendingViewScroll or self.pendingUsedScroll
@@ -615,6 +661,7 @@ function M.new(plugin, options)
       end,
     })
     self.panel = d
+    self.groupOptionsKey = nil
     self.usedSiteListener = app.events:on("sitechange", function()
       local used = self.used
       if not used then
@@ -678,7 +725,7 @@ function M.new(plugin, options)
           self.pendingUsedScroll = nil
           self:closeUsed()
           if nextGroup == RECENTLY_USED then
-            self.recentSnapshot = U.copy(self.plugin.preferences.recent or {})
+            self.recentSnapshot = RecentHistory.read(self.plugin.preferences)
           else
             self.recentSnapshot = nil
           end
@@ -726,6 +773,9 @@ function M.new(plugin, options)
         onmousedown = self:guard(function(ev)
           if not self.rail:handleMouseDown(ev) then
             self.browser:handleMouseDown(ev)
+          end
+          if self.dirty and self.panel then
+            self:refresh()
           end
         end),
         onmousemove = function(ev)

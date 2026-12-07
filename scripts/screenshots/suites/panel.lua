@@ -187,6 +187,20 @@ return function(ctx)
   controller.drawing:prepareBoth()
   controller:refresh()
   controller.timer:start()
+
+  local function checkUnicodeGroups(dialog)
+    for _, group in ipairs({ "Basic Latin", "Box Drawing" }) do
+      dialog:modify({ id = "group", option = group })
+      assert(dialog.data.group == group, "Expected Unicode group in the dropdown: " .. group)
+    end
+  end
+  checkUnicodeGroups(panel.dialog)
   panel:close()
   assert(not controller.usedTimer, "Used scan timer must stop when the panel closes")
+
+  local reopened = harness:open(function()
+    controller:open()
+  end)
+  checkUnicodeGroups(reopened.dialog)
+  reopened:close()
 end

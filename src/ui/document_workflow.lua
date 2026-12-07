@@ -673,15 +673,21 @@ function M.new(deps)
             U.check(spec.glyphValid, "Select a primary stamp")
           end
           commitFloatingSelection()
-          Edit.recolor(
-            sprite,
-            layer,
-            app.frame,
-            spec.replaceFg and spec.fg or nil,
-            spec.replaceBg and spec.bg or nil,
-            spec.replaceGlyph and spec.glyph or nil,
-            spec.replaceGlyph and spec.flags or nil
-          )
+          local changedTiles = self.drawing:withSuppression(function()
+            local _, tiles = Edit.recolor(
+              sprite,
+              layer,
+              app.frame,
+              spec.replaceFg and spec.fg or nil,
+              spec.replaceBg and spec.bg or nil,
+              spec.replaceGlyph and spec.glyph or nil,
+              spec.replaceGlyph and spec.flags or nil
+            )
+            return tiles
+          end)
+          if changedTiles and #changedTiles > 0 then
+            self.drawing:recordDrawnTiles(layer, changedTiles)
+          end
           app.refresh()
           invalidate()
           checkSelection()

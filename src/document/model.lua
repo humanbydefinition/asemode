@@ -128,8 +128,8 @@ function M.textLayer(sprite, layer)
     return false
   end
   local id = M.meta(layer).fontProfileId
-  local ok, index = pcall(Profile.index, sprite, id)
-  return ok and index.paint == layer.tileset
+  local ok, binding = pcall(Profile.binding, sprite, id)
+  return ok and binding.paint == layer.tileset
 end
 
 ---Check whether a sprite contains any marked Asemode layers.

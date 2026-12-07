@@ -3,6 +3,8 @@ local Profile = require("src.document.profile")
 local UnicodeBlocks = require("src.unicode.blocks")
 local UnicodeNames = require("src.unicode.names")
 local Settings = require("src.core.settings")
+local RecentHistory = require("src.core.recent_history")
+local UsedGlyphs = require("src.document.used_glyphs")
 local Transforms = require("src.document.transforms")
 local Theme = require("src.ui.theme")
 local ToolRail = require("src.ui.tool_rail")
@@ -58,6 +60,67 @@ local function orientationBadge(flags)
     return "270°H"
   end
   return ""
+end
+
+---Normalize glyph view mode options with view-specific defaults.
+---@param mode? table Optional `{ orientation = boolean?, colors = boolean? }` table.
+---@param defaultOrientation boolean Default orientation awareness when omitted.
+---@return table normalized Normalized `{ orientation = boolean, colors = boolean }`.
+local function normalizeViewMode(mode, defaultOrientation)
+  return {
+    orientation = mode and mode.orientation ~= nil and mode.orientation == true
+      or (mode == nil or mode.orientation == nil) and defaultOrientation
+      or false,
+    colors = mode ~= nil and mode.colors == true,
+  }
+end
+
+---Compute a stable signature for a recent-entries list and view mode.
+---@param entries table[] Recent stamp records.
+---@param mode table Normalized `{ orientation = boolean, colors = boolean }`.
+---@return string signature Cache key string.
+local function recentSignature(entries, mode)
+  local parts = {
+    mode.orientation and "1" or "0",
+    mode.colors and "1" or "0",
+  }
+  for _, entry in ipairs(entries) do
+    parts[#parts + 1] = table.concat({
+      entry.glyph or "",
+      tostring(entry.bits ~= nil and entry.bits or entry.flags),
+      entry.fg or "",
+      entry.bg or "",
+    }, "\1")
+  end
+  return table.concat(parts, "\0")
+end
+
+---Format a hovered glyph item label for the embedded footer or status tooltip.
+---@param item string|table Hovered glyph string or projected item table.
+---@param source? table Optional font profile glyph source.
+---@param forTooltip boolean True for status bar tooltip formatting, false for footer formatting.
+---@return string label Formatted hover text.
+local function formatHoverLabel(item, source, forTooltip)
+  local key = type(item) == "table" and item.glyph or item
+  local cp = utf8.codepoint(key)
+  local name = UnicodeNames.name(cp) or (forTooltip and "Unnamed character" or "UNKNOWN CHARACTER")
+  if type(item) == "table" and item.flags ~= nil then
+    local badge = orientationBadge(item.flags)
+    if badge ~= "" then
+      name = name .. " · " .. badge
+    end
+  end
+  if type(item) == "table" and item.count ~= nil then
+    if forTooltip then
+      local missing = source and source.meta.renderFallback and " · Missing in font" or ""
+      return string.format("%s · %d cells%s", name, item.count, missing)
+    end
+    return string.format("%s: %d cells", name, item.count)
+  end
+  if forTooltip and source and source.meta.renderFallback then
+    return string.format("%s · Missing in font · shown as space", name)
+  end
+  return name
 end
 
 ---Find the nearest valid grid cell size from supported presets.
@@ -179,24 +242,38 @@ function M.new(options)
   ---@param result? table Scan result `{ entries = table[], invalid = integer }`, or nil.
   ---@param status? string Optional status message shown in footer/empty grid.
   ---@param detail? string Optional detailed error message for tooltip.
-  function self:setUsed(result, status, detail)
-    if self.used == result and self.usedStatus == status and self.usedDetail == detail then
+  ---@param mode? table Optional projection mode `{ orientation = boolean?, colors = boolean? }`.
+  function self:setUsed(result, status, detail, mode)
+    local usedMode = normalizeViewMode(mode, true)
+    local sameMode = self.usedMode ~= nil
+      and self.usedMode.orientation == usedMode.orientation
+      and self.usedMode.colors == usedMode.colors
+    if
+      self.used == result
+      and self.usedStatus == status
+      and self.usedDetail == detail
+      and sameMode
+    then
       return
     end
-    self.used, self.usedStatus, self.usedDetail, self.hoverGlyph = result, status, detail, nil
+    self.used, self.usedStatus, self.usedDetail, self.usedMode, self.hoverGlyph =
+      result, status, detail, usedMode, nil
     self.errorTipShown = false
-    self.filterValid, self.previewKey = false, nil
+    self.filterValid = false
   end
 
-  ---Set the ordered list of recently used glyph keys. Nil disables the Recently used view.
-  ---@param keys? string[] MRU list of glyph keys, or nil to disable.
+  ---Set the ordered list of recently used glyph entries. Nil disables the Recently used view.
+  ---@param keys? table[] MRU stamp records, or nil to disable.
   ---@param status? string Optional status message when no active layer is selected.
-  function self:setRecent(keys, status)
-    local keySig = keys and table.concat(keys, "\0") or nil
+  ---@param mode? table Optional projection mode `{ orientation = boolean?, colors = boolean? }`.
+  function self:setRecent(keys, status, mode)
+    local recentMode = normalizeViewMode(mode, false)
+    local keySig = keys and recentSignature(keys, recentMode) or nil
     if self.recentKey == keySig and self.recentStatus == status then
       return
     end
-    self.recent, self.recentKey, self.recentStatus, self.hoverGlyph = keys, keySig, status, nil
+    self.recent, self.recentKey, self.recentStatus, self.recentMode, self.hoverGlyph =
+      keys, keySig, status, recentMode, nil
     self.filterValid = false
   end
 
@@ -211,17 +288,16 @@ function M.new(options)
     self.query, self.groupName, self.filtered, self.filterValid = query, groupName, {}, true
     if self.index then
       if self.recent and not self.used then
-        local seen = {}
-        for _, key in ipairs(self.recent) do
-          if type(key) == "string" and not seen[key] then
-            seen[key] = true
-            local source = self.index.glyphs[key]
-            if source and not source.meta.renderFallback then
-              local cp = utf8.codepoint(key)
-              local codepointMatch = tonumber(query:match("^u%+(%x+)$") or "", 16) == cp
-              if UnicodeNames.matches(cp, query) or codepointMatch then
-                self.filtered[#self.filtered + 1] = key
-              end
+        local mode = self.recentMode or normalizeViewMode(nil, false)
+        local keepTable = mode.orientation or mode.colors
+        local projected = RecentHistory.project(self.recent, mode)
+        for _, item in ipairs(projected) do
+          local source = self.index.glyphs[item.glyph]
+          if source and not source.meta.renderFallback then
+            local cp = utf8.codepoint(item.glyph)
+            local codepointMatch = tonumber(query:match("^u%+(%x+)$") or "", 16) == cp
+            if UnicodeNames.matches(cp, query) or codepointMatch then
+              self.filtered[#self.filtered + 1] = keepTable and item or item.glyph
             end
           end
         end
@@ -238,7 +314,7 @@ function M.new(options)
         for _, key in ipairs(order) do
           allowed[key] = true
         end
-        local items = self.used and self.used.entries or order
+        local items = self.used and UsedGlyphs.project(self.used, self.usedMode).entries or order
         for _, item in ipairs(items) do
           local key = type(item) == "table" and item.glyph or item
           local cp = utf8.codepoint(key)
@@ -343,11 +419,11 @@ function M.new(options)
     end
     local key = self:glyphAt(ev.x, ev.y)
     if key then
-      options.select(
-        type(key) == "table" and key.glyph or key,
-        ev.button,
-        type(key) == "table" and key.flags or nil
-      )
+      if type(key) == "table" then
+        options.select(key.glyph, ev.button, key.flags, key.fg, key.bg)
+      else
+        options.select(key, ev.button, nil, nil, nil)
+      end
     end
   end
 
@@ -379,25 +455,10 @@ function M.new(options)
       local item = key
       key = type(item) == "table" and item.glyph or item
       local source = self.index and self.index.glyphs[key]
-      if type(item) == "table" and options.tooltip then
-        local cp = utf8.codepoint(key)
-        local missing = source and source.meta.renderFallback and " · Missing in font" or ""
-        options.tooltip(
-          string.format(
-            "%s · %d cells%s",
-            UnicodeNames.name(cp) or "Unnamed character",
-            item.count,
-            missing
-          )
-        )
+      if type(item) == "table" and item.count ~= nil and options.tooltip then
+        options.tooltip(formatHoverLabel(item, source, true))
       elseif source and source.meta.renderFallback and options.tooltip then
-        local cp = utf8.codepoint(key)
-        options.tooltip(
-          string.format(
-            "%s · Missing in font · shown as space",
-            UnicodeNames.name(cp) or "Unnamed character"
-          )
-        )
+        options.tooltip(formatHoverLabel(item, source, true))
       end
       options.changed()
     end
@@ -669,12 +730,7 @@ function M.new(options)
     elseif drawing.invalidSaved then
       label = "Select a glyph to restore stamps"
     elseif self.hoverGlyph then
-      local item = self.hoverGlyph
-      local cp = utf8.codepoint(type(item) == "table" and item.glyph or item)
-      label = UnicodeNames.name(cp) or "UNKNOWN CHARACTER"
-      if type(item) == "table" then
-        label = string.format("%s: %d cells", label, item.count)
-      end
+      label = formatHoverLabel(self.hoverGlyph, nil, false)
     else
       local name = self:glyphInfo(drawing)
       local badge = orientationBadge(drawing.flags)
@@ -700,11 +756,6 @@ function M.new(options)
   ---@param drawing table Drawing session snapshot containing selected glyphs and colors.
   ---@param bounds? table Optional sub-rectangle `{ x, y, width, height }` within the canvas.
   function self:paint(ev, drawing, bounds)
-    local key = drawing.fg .. "\0" .. drawing.bg .. "\0" .. drawing.flags
-    if key ~= self.previewKey then
-      self.previews = {}
-      self.previewKey = key
-    end
     local gc = ev.context
     local rect = bounds or { x = 0, y = 0, width = gc.width, height = gc.height }
     self:layoutGrid(rect.width, rect.height, rect.x, rect.y)
@@ -718,8 +769,8 @@ function M.new(options)
       else
         local hasSupportedRecent = false
         if self.index then
-          for _, rkey in ipairs(self.recent) do
-            local source = self.index.glyphs[rkey]
+          for _, entry in ipairs(self.recent) do
+            local source = self.index.glyphs[entry.glyph]
             if source and not source.meta.renderFallback then
               hasSupportedRecent = true
               break
@@ -750,8 +801,13 @@ function M.new(options)
         break
       end
       local key = type(item) == "table" and item.glyph or item
-      local flags = type(item) == "table" and item.flags or drawing.flags
-      local previewId = key .. "\0" .. flags
+      local itemFlags = type(item) == "table" and item.flags or nil
+      local itemFg = type(item) == "table" and item.fg or nil
+      local itemBg = type(item) == "table" and item.bg or nil
+      local flags = itemFlags ~= nil and itemFlags or drawing.flags
+      local fg = itemFg ~= nil and itemFg or drawing.fg
+      local bg = itemBg ~= nil and itemBg or drawing.bg
+      local previewId = key .. "\0" .. flags .. "\0" .. fg .. "\0" .. bg
       local x, y = grid.x + n % grid.columns * cell + 1, grid.y + n // grid.columns * cell + 1
       local source = self.index.glyphs[key]
       if source then
@@ -760,7 +816,7 @@ function M.new(options)
         if not image then
           local mask = source.tile.image
           local transformed = flags ~= 0 and Transforms.renderMask(mask, flags) or mask
-          image = Profile.colorize(transformed, drawing.fg, drawing.bg)
+          image = Profile.colorize(transformed, fg, bg)
           self.previews[previewId] = image
         end
         local previewSize = math.max(1, cell - 4)
@@ -775,8 +831,15 @@ function M.new(options)
           Rectangle(0, 0, image.width, image.height),
           Rectangle(previewX, previewY, w, h)
         )
-        local primary = key == drawing.glyph and (not self.used or flags == drawing.flags)
-        local secondary = key == drawing.bgGlyph and (not self.used or flags == drawing.bgFlags)
+        local primary = not drawing.primaryEmpty
+          and key == drawing.glyph
+          and (itemFlags == nil or itemFlags == drawing.flags)
+          and (itemFg == nil or U.colorsEqual(itemFg, drawing.fg))
+          and (itemBg == nil or U.colorsEqual(itemBg, drawing.bg))
+        local secondary = key == drawing.bgGlyph
+          and (itemFlags == nil or itemFlags == drawing.bgFlags)
+          and (itemFg == nil or U.colorsEqual(itemFg, drawing.secondaryFg or drawing.fg))
+          and (itemBg == nil or U.colorsEqual(itemBg, drawing.secondaryBg or drawing.bg))
         Theme.glyphSelection(gc, x, y, cell, primary, secondary)
       end
     end
@@ -820,11 +883,8 @@ function M.new(options)
     if self.used and self.usedStatus then
       return self.usedStatus, range
     end
-    if self.used and type(self.hoverGlyph) == "table" then
-      local item = self.hoverGlyph
-      local codepoint = utf8.codepoint(item.glyph)
-      local name = UnicodeNames.name(codepoint) or "UNKNOWN CHARACTER"
-      return string.format("%s: %d cells", name, item.count), range
+    if type(self.hoverGlyph) == "table" then
+      return formatHoverLabel(self.hoverGlyph, nil, false), range
     end
     if drawing.primaryEmpty then
       return "NO PRIMARY STAMP", range

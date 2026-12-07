@@ -122,6 +122,12 @@
 			"kind": "dialog"
 		},
 		{
+			"id": "confirm-clear-recent",
+			"category": "about-settings",
+			"suite": "about-settings",
+			"kind": "dialog"
+		},
+		{
 			"id": "new-sprite",
 			"category": "about-settings",
 			"suite": "about-settings",

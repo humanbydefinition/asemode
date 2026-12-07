@@ -97,6 +97,12 @@ Extension metadata, bundled font specimens, preferences, and new textmode docume
 | --- | --- |
 | ![Asemode Settings, light theme](images/screenshots/light/settings.png) | ![Asemode Settings, dark theme](images/screenshots/dark/settings.png) |
 
+### Clear recent history
+
+| Light | Dark |
+| --- | --- |
+| ![Clear recent history, light theme](images/screenshots/light/confirm-clear-recent.png) | ![Clear recent history, dark theme](images/screenshots/dark/confirm-clear-recent.png) |
+
 ### New Textmode Sprite
 
 | Light | Dark |

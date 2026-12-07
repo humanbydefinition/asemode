@@ -27,8 +27,19 @@ To open preferences, select **Sprite > Asemode > Settings..** (Command: `Asemode
 | | **Font** | Any registered font | `ATASCII` | Initial typeface assigned to new textmode layers. |
 | | **Font size** | `8` to `128` px | `8` | Default font rendering size. |
 | | **Background** | Valid `#rrggbbaa` hex | `#ffffff00` (Transparent) | Initial background fill color for canvas cells. |
+| **Glyph views** | **Recently used: Orientation** | Checked / Unchecked | Unchecked | Separate rotated and flipped variants in **Recently used** and restore orientation on click. |
+| | **Recently used: Colors** | Checked / Unchecked | Unchecked | Separate foreground/background color pairs in **Recently used** and restore colors on click. |
+| | **Most used: Orientation** | Checked / Unchecked | Checked | Separate rotated and flipped variants in **Most used** views and restore orientation on click. |
+| | **Most used: Colors** | Checked / Unchecked | Unchecked | Separate foreground/background color pairs in **Most used** views and restore colors on click. |
+| | **Clear recent history** | Action button | — | Prompts for confirmation (with a **Don't ask again** option) and clears all persisted **Recently used** history without closing **Asemode Settings**. |
 
-Click **Reset defaults** at the bottom of the dialog to restore all settings to their factory defaults.
+Click **Reset defaults** at the bottom of the dialog to restore all **New Textmode Sprite defaults**, **Glyph views** checkboxes, and the **Clear recent history** confirmation prompt to their factory defaults (your **Recently used** history is preserved).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../images/screenshots/dark/confirm-clear-recent.png">
+  <source media="(prefers-color-scheme: light)" srcset="../images/screenshots/light/confirm-clear-recent.png">
+  <img alt="Clear recent history confirmation dialog with Don't ask again checkbox." src="../images/screenshots/dark/confirm-clear-recent.png" width="400">
+</picture>
 
 > [!NOTE]
 > Grid dimensions enforce an overall memory ceiling of **4,194,304 total cells** ($2048 \times 2048$). If input dimensions exceed this limit, values are automatically clamped to maintain smooth interactive performance.
