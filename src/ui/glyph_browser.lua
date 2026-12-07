@@ -76,7 +76,7 @@ local function normalizeViewMode(mode, defaultOrientation)
 end
 
 ---Compute a stable signature for a recent-entries list and view mode.
----@param entries table[] Raw recent entries (strings or rich records).
+---@param entries table[] Recent stamp records.
 ---@param mode table Normalized `{ orientation = boolean, colors = boolean }`.
 ---@return string signature Cache key string.
 local function recentSignature(entries, mode)
@@ -85,16 +85,12 @@ local function recentSignature(entries, mode)
     mode.colors and "1" or "0",
   }
   for _, entry in ipairs(entries) do
-    if type(entry) == "table" then
-      parts[#parts + 1] = table.concat({
-        entry.glyph or entry.g or "",
-        tostring(entry.bits or entry.b or entry.flags or 0),
-        entry.fg or "",
-        entry.bg or "",
-      }, "\1")
-    elseif type(entry) == "string" then
-      parts[#parts + 1] = entry
-    end
+    parts[#parts + 1] = table.concat({
+      entry.glyph or "",
+      tostring(entry.bits ~= nil and entry.bits or entry.flags),
+      entry.fg or "",
+      entry.bg or "",
+    }, "\1")
   end
   return table.concat(parts, "\0")
 end
@@ -267,7 +263,7 @@ function M.new(options)
   end
 
   ---Set the ordered list of recently used glyph entries. Nil disables the Recently used view.
-  ---@param keys? table[] MRU list of glyph keys or rich records, or nil to disable.
+  ---@param keys? table[] MRU stamp records, or nil to disable.
   ---@param status? string Optional status message when no active layer is selected.
   ---@param mode? table Optional projection mode `{ orientation = boolean?, colors = boolean? }`.
   function self:setRecent(keys, status, mode)
@@ -774,8 +770,7 @@ function M.new(options)
         local hasSupportedRecent = false
         if self.index then
           for _, entry in ipairs(self.recent) do
-            local rkey = type(entry) == "table" and (entry.glyph or entry.g) or entry
-            local source = rkey and self.index.glyphs[rkey] or nil
+            local source = self.index.glyphs[entry.glyph]
             if source and not source.meta.renderFallback then
               hasSupportedRecent = true
               break

@@ -214,11 +214,28 @@ function M.new(options)
     state.historyRestore = nil
   end
 
-  ---Record a stamp that was actually drawn onto the canvas into recent history.
-  ---@param entry table Drawn stamp `{ glyph, flags?, fg?, bg? }`.
-  function session:recordDrawnStamp(entry)
-    if options.remember and type(entry) == "table" and entry.glyph then
-      options.remember(entry)
+  ---Record tile values written to the canvas in a successful edit.
+  ---@param layer Layer Edited text layer.
+  ---@param tiles integer[] Distinct destination tiles in write order.
+  function session:recordDrawnTiles(layer, tiles)
+    if not options.remember or #tiles == 0 then
+      return
+    end
+    local entries = {}
+    local profileId = Model.meta(layer).fontProfileId
+    for _, value in ipairs(tiles) do
+      local ok, meta, flags = pcall(Profile.decode, layer, value)
+      if ok and meta and meta.fontProfileId == profileId then
+        entries[#entries + 1] = {
+          glyph = meta.glyphKey,
+          flags = flags,
+          fg = meta.foregroundRGBA,
+          bg = meta.backgroundRGBA,
+        }
+      end
+    end
+    if #entries > 0 then
+      options.remember(entries)
     end
   end
 
@@ -490,6 +507,7 @@ function M.new(options)
     local fgTile, bgTile, missingPrimary, missingSecondary
     self:withSuppression(function()
       local index = Profile.index(sprite, id)
+      local variants = Profile.paintVariants(index)
       local square = index.profile ~= nil and index.profile.cellWidth == index.profile.cellHeight
 
       ---Check whether the baked variant for a stamp exists in the font index.
@@ -497,7 +515,7 @@ function M.new(options)
       ---@return boolean baked True if the oriented variant is registered.
       local function baked(stamp)
         local key = U.key(stamp.glyph, stamp.fg, stamp.bg, stamp.flags or 0)
-        return index.variants ~= nil and index.variants[key] ~= nil
+        return variants[key] ~= nil
       end
 
       ---Find the untransformed variant of a legacy square-cell stamp.
@@ -505,10 +523,10 @@ function M.new(options)
       ---@param stamp table Stamp definition with glyph, fg, bg, and flags.
       ---@return integer? tile Paint tile index of the untransformed variant.
       local function legacyBase(stamp)
-        if (stamp.flags or 0) == 0 or not square or not index.variants then
+        if (stamp.flags or 0) == 0 or not square then
           return nil
         end
-        return index.variants[U.key(stamp.glyph, stamp.fg, stamp.bg, 0)]
+        return variants[U.key(stamp.glyph, stamp.fg, stamp.bg, 0)]
       end
 
       ---Check whether a stamp definition already exists in the font index.
@@ -766,17 +784,7 @@ function M.new(options)
             -- The cursor may finish outside the stroke. Read the cells that changed.
             local tiles =
               CanvasStamps.changedTiles(sprite, previous.cel, current.cel, app.fgTile, app.bgTile)
-            for _, value in ipairs(tiles) do
-              local ok, meta, flags = pcall(Profile.decode, current.layer, value)
-              if ok and meta then
-                self:recordDrawnStamp({
-                  glyph = meta.glyphKey,
-                  flags = flags,
-                  fg = meta.foregroundRGBA,
-                  bg = meta.backgroundRGBA,
-                })
-              end
-            end
+            self:recordDrawnTiles(current.layer, tiles)
           end
         end
         changed()

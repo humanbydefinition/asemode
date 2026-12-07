@@ -106,6 +106,9 @@ return function(test)
       return supported[1] or input[1].glyphKey, supported[2] or supported[1] or input[1].glyphKey
     end,
     invalidate = function() end,
+    paintVariants = function(index)
+      return index.variants
+    end,
     index = function()
       return {
         id = "old",

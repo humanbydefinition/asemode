@@ -48,7 +48,8 @@ return function(test)
   test("replace selection dialog merges tabs and applies 1, 2, or 3 settings", function()
     local sprite = { width = 16, height = 8, isValid = true, selection = { isEmpty = false } }
     local layer = { meta = { fontProfileId = "p1" } }
-    local recolorCalls = {}
+    local recolorCalls, recordedTiles = {}, {}
+    local writtenTiles, editFailure
     local primaryStamp = { fg = "#ff0080ff", bg = "#001020ff", glyph = "Z", flags = 0x20000000 }
     package.loaded["src.document.model"] = {
       meta = function(v)
@@ -98,7 +99,9 @@ return function(test)
         }
       end,
       recolor = function(_, _, _, fg, bg, glyph, flags)
+        assert(not editFailure, "Edit failed")
         recolorCalls[#recolorCalls + 1] = { fg = fg, bg = bg, glyph = glyph, flags = flags }
+        return writtenTiles and #writtenTiles or 0, writtenTiles
       end,
     }
     package.loaded["src.ui.document_workflow"] = nil
@@ -140,7 +143,6 @@ return function(test)
       end,
     })
 
-    local recordedStamps = {}
     local workflow = DocumentWorkflow.new({
       drawing = {
         target = function()
@@ -149,8 +151,12 @@ return function(test)
         snapshot = function()
           return primaryStamp
         end,
-        recordDrawnStamp = function(_, entry)
-          recordedStamps[#recordedStamps + 1] = entry
+        withSuppression = function(_, fn)
+          return fn()
+        end,
+        recordDrawnTiles = function(_, target, tiles)
+          assert(target == layer)
+          recordedTiles[#recordedTiles + 1] = tiles
         end,
       },
       dialog = function()
@@ -164,68 +170,49 @@ return function(test)
     workflow:replaceSelection()
     assert(modified.applyReplace and modified.applyReplace.enabled == true)
 
-    -- All 3 settings enabled: records one deduplicated stamp with replaced fg/bg.
+    -- The dialog forwards the edit's exact tile batch, which can differ from the preview.
     local previousRefreshCalls = refreshCalls
+    writtenTiles = { 12 }
     controls.applyReplace.onclick()
     assert(refreshCalls == previousRefreshCalls + 1, "Apply must refresh the canvas")
-    assert(#recolorCalls == 1)
+    assert(#recolorCalls == 1 and #recordedTiles == 1 and recordedTiles[1] == writtenTiles)
     assert(
       recolorCalls[1].fg == "#ff0080ff"
         and recolorCalls[1].bg == "#001020ff"
         and recolorCalls[1].glyph == "Z"
         and recolorCalls[1].flags == 0x20000000
     )
-    assert(
-      #recordedStamps == 1
-        and recordedStamps[1].glyph == "Z"
-        and recordedStamps[1].flags == 0x20000000
-        and recordedStamps[1].fg == "#ff0080ff"
-        and recordedStamps[1].bg == "#001020ff"
-    )
 
-    -- 2 of 3 settings enabled (Foreground + Glyph); records each cell's preserved background color.
-    recordedStamps = {}
+    writtenTiles = { 13, 14 }
     d.data.changeBg = false
     controls.changeBg.onclick()
     assert(modified.fg == nil and modified.bg == nil)
     controls.applyReplace.onclick()
-    assert(#recolorCalls == 2)
+    assert(#recolorCalls == 2 and #recordedTiles == 2 and recordedTiles[2] == writtenTiles)
     assert(
       recolorCalls[2].fg == "#ff0080ff"
         and recolorCalls[2].bg == nil
         and recolorCalls[2].glyph == "Z"
     )
-    assert(#recordedStamps == 2)
-    assert(recordedStamps[1].fg == "#ff0080ff" and recordedStamps[1].bg == "#222222ff")
-    assert(recordedStamps[2].fg == "#ff0080ff" and recordedStamps[2].bg == "#444444ff")
 
-    -- Glyph-only replacement records each cell's actual existing fg/bg, never the unchecked stamp colors.
-    recordedStamps = {}
+    writtenTiles = {}
     d.data.changeFg = false
-    d.data.changeBg = false
-    d.data.changeGlyph = true
     controls.applyReplace.onclick()
-    assert(#recordedStamps == 2)
     assert(
-      recordedStamps[1].glyph == "Z"
-        and recordedStamps[1].fg == "#111111ff"
-        and recordedStamps[1].bg == "#222222ff"
+      #recolorCalls == 3 and #recordedTiles == 2,
+      "An unchanged selection must stay out of history"
     )
-    assert(
-      recordedStamps[2].glyph == "Z"
-        and recordedStamps[2].fg == "#333333ff"
-        and recordedStamps[2].bg == "#444444ff"
-    )
+    editFailure = true
+    assert(not pcall(controls.applyReplace.onclick))
+    assert(#recordedTiles == 2, "A failed edit must stay out of history")
+    editFailure = nil
 
-    -- 1 of 3 settings enabled (Background only); color-only replace does not record a glyph stamp.
-    recordedStamps = {}
-    d.data.changeFg = false
+    writtenTiles = nil
     d.data.changeBg = true
     d.data.changeGlyph = false
     controls.changeGlyph.onclick()
     controls.applyReplace.onclick()
-    assert(#recordedStamps == 0)
-    assert(#recolorCalls == 4)
+    assert(#recordedTiles == 2 and #recolorCalls == 4)
     assert(
       recolorCalls[4].fg == nil
         and recolorCalls[4].bg == "#001020ff"
@@ -797,7 +784,7 @@ return function(test)
   end)
 
   test("replacement applies primary orientation and preserves it for color-only edits", function()
-    local captured
+    local captured, collected
     package.loaded["src.document.model"] = {
       editable = function()
         return "font"
@@ -811,15 +798,16 @@ return function(test)
     }
     package.loaded["src.document.edit"] = nil
     local Edit = require("src.document.edit")
-    rawset(Edit, "change", function(_, _, _, transform)
+    rawset(Edit, "change", function(_, _, _, transform, collectTiles)
+      collected = collectTiles
       return transform({ glyphKey = "A", foregroundRGBA = "fg", backgroundRGBA = "bg" }, 0x10000000)
     end)
     for _, flags in ipairs({ 0, 0x10000000, 0x20000000, 0x60000000 }) do
       Edit.recolor({}, {}, 1, nil, nil, "A", flags)
-      assert(captured == flags)
+      assert(captured == flags and collected == true)
     end
     Edit.recolor({}, {}, 1, "fg", nil, nil)
-    assert(captured == 0x10000000)
+    assert(captured == 0x10000000 and collected == false)
   end)
 
   test(

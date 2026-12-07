@@ -93,7 +93,7 @@ assert(
 )
 local selected = controller.drawing:snapshot()
 assert(
-  Profile.index(sprite, id).variants[require("src.core.util").key(
+  Profile.paintVariants(Profile.index(sprite, id))[require("src.core.util").key(
     selected.glyph,
     selected.fg,
     selected.bg,
@@ -712,9 +712,27 @@ stroke("pencil", MouseButton.RIGHT, { Point(26, 26), Point(42, 26) })
 assert(strokeLayer:cel(1).position == Point(24, 24))
 assertRecentSecondary()
 strokeCtrl:clearRecentHistory()
+local previousIndex, previousPaintVariants = Profile.index, Profile.paintVariants
+local glyphLookups, paintLookups = 0, 0
+rawset(Profile, "index", function(...)
+  glyphLookups = glyphLookups + 1
+  return previousIndex(...)
+end)
+rawset(Profile, "paintVariants", function(...)
+  paintLookups = paintLookups + 1
+  return previousPaintVariants(...)
+end)
 stroke("pencil", MouseButton.RIGHT, { Point(10, 10) })
+strokeCtrl.drawing:tick(false)
+assert(
+  glyphLookups == 0,
+  "A steady-state stroke and background tick should only check the font binding"
+)
 assert(strokeLayer:cel(1).position == Point(8, 8))
 assertRecentSecondary()
+assert(paintLookups == 0, "A stroke and panel refresh should skip the paint-variant lookup")
+rawset(Profile, "index", previousIndex)
+rawset(Profile, "paintVariants", previousPaintVariants)
 
 -- Both Most used groups count the secondary cells and restore their drawn metadata.
 local function assertUsage(group, count)
@@ -764,6 +782,34 @@ assert(cornerTile() == primaryTile)
 app.command.Redo()
 assert(pc.tileI(cornerTile()) == 0)
 assert(#RecentHistory.read(strokeCtrl.plugin.preferences) == 0)
+
+-- A glyph-only replacement records the changed blue cells once and skips the red A.
+app.frame = strokeSprite:newEmptyFrame()
+local profileId = Model.meta(strokeLayer).fontProfileId
+local redA = Profile.orientedTile(strokeSprite, profileId, "A", "#ee2222ff", "#000000ff", 0)
+local blueB = Profile.orientedTile(strokeSprite, profileId, "B", "#4499eeff", "#000000ff", 0)
+local beforeReplace = Image(3, 1, ColorMode.TILEMAP)
+beforeReplace:drawPixel(0, 0, redA)
+beforeReplace:drawPixel(1, 0, blueB)
+beforeReplace:drawPixel(2, 0, blueB)
+strokeSprite:newCel(strokeLayer, app.frame, beforeReplace, Point(0, 0))
+strokeSprite.selection:select(Rectangle(0, 0, 24, 8))
+strokeCtrl:clearRecentHistory()
+local changedCount, changedTiles
+strokeCtrl.drawing:withSuppression(function()
+  changedCount, changedTiles = Edit.recolor(strokeSprite, strokeLayer, app.frame, nil, nil, "A", 0)
+end)
+local replaced = strokeLayer:cel(app.frame).image
+assert(changedCount == 2 and #changedTiles == 1)
+assert(replaced:getPixel(0, 0) == redA and replaced:getPixel(1, 0) == changedTiles[1])
+strokeCtrl.drawing:recordDrawnTiles(strokeLayer, changedTiles)
+local recent = RecentHistory.read(strokeCtrl.plugin.preferences)
+assert(#recent == 1 and recent[1].glyph == "A" and recent[1].fg == "#4499eeff")
+local count, tiles = Edit.recolor(strokeSprite, strokeLayer, app.frame, nil, nil, "A", 0)
+assert(count == 0 and #tiles == 0, "Replacing an already-matching selection changes no tiles")
+local colorCount, colorTiles =
+  Edit.recolor(strokeSprite, strokeLayer, app.frame, "#00ff88ff", nil, nil, nil)
+assert(colorCount == 3 and colorTiles == nil, "Color-only replacement must not collect tiles")
 strokeCtrl:close()
 strokeSprite:close()
 print("PASS secondary strokes in Recently used and both Most used scopes")
