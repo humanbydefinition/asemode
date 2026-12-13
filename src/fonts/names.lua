@@ -57,10 +57,9 @@ end
 ---@param path string? Font file path.
 ---@return string name Clean filename or the default font name.
 function M.fallback(path)
-  local name = (type(path) == "string" and path:match("[^/\\]$") and U.basename(path) or ""):gsub(
-    "%.[tT][tT][fF]$",
-    ""
-  )
+  local name = (type(path) == "string" and path:match("[^/\\]$") and U.basename(path) or "")
+    :gsub("%.[tT][tT][fF]$", "")
+    :gsub("%.[oO][tT][fF]$", "")
   return M.clean(name) or "Untitled Font"
 end
 

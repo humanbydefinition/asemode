@@ -38,7 +38,7 @@ The pure Lua test suite verifies business logic without running an Aseprite UI i
 npm run test:lua
 ```
 
-- Exercises core math, cell geometry, font metrics, TrueType decoding, document models, and stamp operations.
+- Exercises core math, cell geometry, font metrics, SFNT font decoding, document models, and stamp operations.
 - Requires Lua 5.4.6. If `lua` is not in your `PATH`, set `LUA_BIN` to your executable path.
 
 ### 3. Portable Document Parity (`test-portable.mjs`)

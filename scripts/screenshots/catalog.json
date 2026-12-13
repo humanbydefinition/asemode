@@ -19,7 +19,7 @@
 		{
 			"id": "fonts",
 			"title": "Font Library, Glyph Masks & Previews",
-			"description": "Bundled and custom user font management, TTF uploads, glyph mask building, and font metrics previews."
+			"description": "Bundled and custom user font management, TTF/OTF uploads, glyph mask building, and font metrics previews."
 		},
 		{
 			"id": "portable",

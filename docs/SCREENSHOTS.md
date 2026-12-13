@@ -177,11 +177,11 @@ Bundled and custom user font management, TTF uploads, glyph mask building, and f
 | --- | --- |
 | ![Fonts: Library tab, light theme](images/screenshots/light/font.png) | ![Fonts: Library tab, dark theme](images/screenshots/dark/font.png) |
 
-### Fonts: Upload .ttf tab
+### Fonts: Upload .ttf/.otf tab
 
 | Light | Dark |
 | --- | --- |
-| ![Fonts: Upload .ttf tab, light theme](images/screenshots/light/font-upload.png) | ![Fonts: Upload .ttf tab, dark theme](images/screenshots/dark/font-upload.png) |
+| ![Fonts: Upload .ttf/.otf tab, light theme](images/screenshots/light/font-upload.png) | ![Fonts: Upload .ttf/.otf tab, dark theme](images/screenshots/dark/font-upload.png) |
 
 ### Fonts: Library error state
 

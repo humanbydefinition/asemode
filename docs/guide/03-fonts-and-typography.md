@@ -4,7 +4,7 @@
 
 ---
 
-Typography is the core visual engine of textmode art. Asemode pairs **18 bundled retro pixel typefaces** with an extensible **TrueType font importer**, allowing you to bring classic or custom typefaces into your artwork.
+Typography is the core visual engine of textmode art. Asemode pairs **18 bundled retro pixel typefaces** with an extensible **TrueType/OpenType font importer**, allowing you to bring classic or custom typefaces into your artwork.
 
 ---
 
@@ -64,19 +64,24 @@ Select **Custom** to choose the font size yourself. The preview reports the sele
 
 ---
 
-## 3. Importing Custom TrueType (.ttf) Fonts
+## 3. Importing Custom TrueType/OpenType (.ttf/.otf) Fonts
 
-Asemode rasterizes static TrueType vector fonts into 1-bit pixel masks suitable for character cells:
+Asemode rasterizes static TrueType and OpenType vector fonts into 1-bit pixel masks suitable for character cells. Both outline formats are supported:
 
-1. In the Fonts dialog, switch to the **Upload .ttf** tab.
+- **TrueType outlines** (`glyf` table), in `.ttf` files and in `.otf` files with TrueType outlines.
+- **OpenType CFF outlines** (`CFF ` table with Type 2 charstrings), as found in most `.otf` files, including CID-keyed fonts.
+
+Fonts with variable outlines (`fvar`/`CFF2`), color glyphs (`COLR`, `CBDT`, `sbix`, `SVG `), font collections (`.ttc`), and WOFF/WOFF2 files are not supported. The importer rejects these files with a message that names the unsupported feature.
+
+1. In the Fonts dialog, switch to the **Upload .ttf/.otf** tab.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../images/screenshots/dark/font-upload.png">
   <source media="(prefers-color-scheme: light)" srcset="../images/screenshots/light/font-upload.png">
-  <img alt="Fonts dialog Upload .ttf tab with a file picker, display name, author, and Save to Library option." src="../images/screenshots/dark/font-upload.png" width="540">
+  <img alt="Fonts dialog Upload .ttf/.otf tab with a file picker, display name, author, and Save to Library option." src="../images/screenshots/dark/font-upload.png" width="540">
 </picture>
 
-2. Choose a `.ttf` file using the **TTF font** file picker.
+2. Choose a `.ttf` or `.otf` file using the **Font file** file picker.
 3. Configure font properties and rasterization parameters. Scroll down in the dialog if the sizing and action controls are not visible:
    - **Display name:** Enter an identifier for the font.
    - **Save to Library:** Keep checked to persist the font in your user font catalog.

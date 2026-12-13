@@ -63,7 +63,7 @@ function M.sample(job)
   return selected
 end
 
----Prepare bounded overflow masks for the selected TrueType glyphs.
+---Prepare bounded overflow masks for the selected vector glyphs.
 ---@param job AsemodeFontJob Prepared font and masks.
 ---@param sample table[] Selected glyphs.
 ---@return table extent Maximum overflow on each edge.

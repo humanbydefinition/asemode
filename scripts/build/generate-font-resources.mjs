@@ -73,7 +73,7 @@ export function generateFontResources(root, check = false, edition = 'default') 
 		}
 		if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(font.id) || ids.has(font.id))
 			throw new Error(`Invalid or duplicate font ID: ${font.id}`);
-		if (basename(font.file) !== font.file || !/^[^/\\]+\.ttf$/.test(font.file) || files.has(font.file))
+		if (basename(font.file) !== font.file || !/^[^/\\]+\.(ttf|otf)$/.test(font.file) || files.has(font.file))
 			throw new Error(`Invalid or duplicate font file: ${font.file}`);
 		for (const key of ['authorUrl', 'sourceUrl'])
 			if (new URL(font[key]).protocol !== 'https:') throw new Error(`Use HTTPS for ${key}`);

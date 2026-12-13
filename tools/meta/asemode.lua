@@ -8,6 +8,7 @@
 
 ---@class AsemodeFontProfile
 ---@field kind 'truetype'|'bitmap'
+---@field outlineKind? 'glyf'|'cff'
 ---@field name string
 ---@field source? AsemodeFontSource
 ---@field cellWidth integer
