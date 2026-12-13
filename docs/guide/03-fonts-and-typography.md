@@ -66,12 +66,7 @@ Select **Custom** to choose the font size yourself. The preview reports the sele
 
 ## 3. Importing Custom TrueType/OpenType (.ttf/.otf) Fonts
 
-Asemode rasterizes static TrueType and OpenType vector fonts into 1-bit pixel masks suitable for character cells. Both outline formats are supported:
-
-- **TrueType outlines** (`glyf` table), in `.ttf` files and in `.otf` files with TrueType outlines.
-- **OpenType CFF outlines** (`CFF ` table with Type 2 charstrings), as found in most `.otf` files, including CID-keyed fonts.
-
-Fonts with variable outlines (`fvar`/`CFF2`), color glyphs (`COLR`, `CBDT`, `sbix`, `SVG `), font collections (`.ttc`), and WOFF/WOFF2 files are not supported. The importer rejects these files with a message that names the unsupported feature.
+Asemode turns static TrueType (`.ttf`) and OpenType (`.otf`) fonts into glyphs for your character cells. Variable fonts, color fonts, font collections (`.ttc`), and WOFF files are not supported; choose a regular `.ttf` or `.otf` file.
 
 1. In the Fonts dialog, switch to the **Upload .ttf/.otf** tab.
 
