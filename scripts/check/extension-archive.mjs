@@ -61,7 +61,8 @@ export function checkRelease(entries, zip, archiveName, checksum, registry, edit
 		if (!entries.has(name)) fail(`missing required file ${name}`);
 	for (const name of entries.keys()) {
 		if (name === 'examples/textmode-tycoon/textmode-tycoon.aseprite') fail(`excluded font masks ${name}`);
-		if (name.toLowerCase().endsWith('.ttf') || name.includes('PublicPixel')) fail(`raw or removed font ${name}`);
+		if (name.toLowerCase().endsWith('.ttf') || name.toLowerCase().endsWith('.otf') || name.includes('PublicPixel'))
+			fail(`raw or removed font ${name}`);
 		if (
 			name.startsWith('tools/') ||
 			name.startsWith('tests/') ||

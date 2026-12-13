@@ -20,7 +20,7 @@ edit glyphs directly on the canvas with native tools.
 ## Features
 
 - **Native drawing** - Paint glyphs with Aseprite's native drawing tools.
-- **Fonts and glyphs** - Choose from bundled fonts or upload a static TrueType font; search characters by Unicode name or block.
+- **Fonts and glyphs** - Choose from bundled fonts or upload a static TrueType or OpenType font; search characters by Unicode name or block.
 - **Textmode layers** - Combine textmode, pixel art, and animation in the same RGB sprite, with a different font for each Textmode layer.
 - **Colors and stamps** - Use Aseprite's foreground and background colors for ink and cells, swap colors, and flip or rotate glyph stamps.
 - **Editing and resizing** - Replace selected glyphs or colors and adjust cell and grid dimensions.
@@ -65,7 +65,7 @@ Read the [User Guide](docs/guide/README.md) to get started with drawing, fonts,
 layers, and exchanging artwork with the `textmode.art` ecosystem.
 
 - [Getting Started](docs/guide/00-getting-started.md) covers installation and your first canvas.
-- [Fonts & Typography](docs/guide/03-fonts-and-typography.md) explains bundled fonts and TrueType imports.
+- [Fonts & Typography](docs/guide/03-fonts-and-typography.md) explains bundled fonts and TrueType/OpenType imports.
 - [Portable Interchange](docs/guide/05-portable-interchange.md) describes Textmode Document import and export.
 - [Quick Reference](docs/guide/08-quick-reference.md) lists commands, shortcuts, and troubleshooting answers.
 

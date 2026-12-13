@@ -18,7 +18,7 @@ Run all commands from the repository root after installing dependencies with `np
 
 ### 1. Font Resource Generation (`generate-font-resources.mjs`)
 
-Asemode embeds TrueType font bytes in generated Lua modules so bundled fonts do not require filesystem reads during drawing.
+Asemode embeds SFNT font bytes in generated Lua modules so bundled fonts do not require filesystem reads during drawing.
 
 ```sh
 # Generate Lua font data and catalog metadata
@@ -28,7 +28,7 @@ npm run fonts:generate
 npm run fonts:check
 ```
 
-- Reads font definitions from `assets/fonts/registry.json` and TrueType binaries from `assets/fonts/`.
+- Reads font definitions from `assets/fonts/registry.json` and SFNT binaries from `assets/fonts/`.
 - Checks each font identity against the committed fixture.
 - Writes byte modules in `src/fonts/data/`, resource metadata in `src/fonts/resources.lua`, and the catalog in `src/fonts/bundled.lua`.
 - Automatically removes obsolete or stale generated font files.

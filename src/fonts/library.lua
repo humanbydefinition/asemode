@@ -5,7 +5,7 @@ local Bundled = require("src.fonts.bundled")
 local Loader = require("src.fonts.loader")
 local Identity = require("src.fonts.identity")
 local Resources = require("src.fonts.resources")
-local TTF = require("src.fonts.truetype")
+local Parser = require("src.fonts.parser")
 local M = { MAX_FONT = 16 * 1024 * 1024, MAX_BYTES = 32 * 1024 * 1024, MAX_COUNT = 64 }
 
 ---Look up the author of an exact bundled font by its SHA-256 digest.
@@ -91,7 +91,7 @@ function M.new(preferences)
     end
     U.check(
       entry.available ~= false,
-      "This font is not bundled. Visit its source and upload the TTF in the Font dialog."
+      "This font is not bundled. Visit its source and upload the TTF or OTF in the Font dialog."
     )
     return Loader.bundled(entry.id, options)
   end
@@ -157,7 +157,7 @@ function M.new(preferences)
         if curated then
           resource.author = curated
         else
-          local parser = package.loaded["src.fonts.truetype"] or TTF
+          local parser = package.loaded["src.fonts.parser"] or Parser
           resource.author = parser.parse(resource.bytes).designer
         end
         resource.authorResolved = true

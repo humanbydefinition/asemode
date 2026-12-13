@@ -1,6 +1,6 @@
 local U = require("src.core.util")
 local Fonts = require("src.fonts.bundled")
-local TTF = require("src.fonts.truetype")
+local Parser = require("src.fonts.parser")
 local Metrics = require("src.core.metrics")
 local Render = require("src.fonts.render")
 local Loader = require("src.fonts.loader")
@@ -17,7 +17,7 @@ local SPECIMEN_ROW_GAP = 4
 ---@param bytes? string Optional font byte content.
 ---@return Image image Rendered specimen raster.
 local function specimen(id, text, bytes)
-  local font = TTF.parse(bytes or Loader.resource(id).bytes)
+  local font = Parser.parse(bytes or Loader.resource(id).bytes)
   local rows, supported, width = {}, {}, 0
   for _, line in ipairs(type(text) == "table" and text or { text }) do
     local row = {}

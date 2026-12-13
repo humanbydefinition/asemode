@@ -1,6 +1,6 @@
 local U = require("src.core.util")
 local Metrics = require("src.core.metrics")
-local TTF = require("src.fonts.truetype")
+local Parser = require("src.fonts.parser")
 local Render = require("src.fonts.render")
 local Resources = require("src.fonts.resources")
 local Bundled = require("src.fonts.bundled")
@@ -9,7 +9,7 @@ local Repertoire = require("src.fonts.repertoire")
 local Identity = require("src.fonts.identity")
 local M = {}
 
----Build a font preparation job from raw TTF font bytes.
+---Build a font preparation job from raw SFNT font bytes.
 ---@param bytes string Binary font file contents.
 ---@param name string Display name for the font.
 ---@param source AsemodeFontSource Font source descriptor.
@@ -19,7 +19,7 @@ local M = {}
 ---@return AsemodeFontJob job Incremental font preparation job.
 local function fromBytes(bytes, name, source, hash, options, parsed)
   options = options or {}
-  local font = parsed or TTF.parse(bytes)
+  local font = parsed or Parser.parse(bytes)
   local glyphs = font:characters(options.characters)
   local profile, primaryClipped, primarySupported
   if options.fit then
@@ -54,7 +54,10 @@ local function fromBytes(bytes, name, source, hash, options, parsed)
   else
     profile = Metrics.measure(font, glyphs, options)
   end
+  -- Persisted kind stays "truetype" for SFNT vector fonts; outlineKind
+  -- records the glyf/CFF backend without breaking stored profiles.
   profile.kind, profile.source, profile.name = "truetype", source, name
+  profile.outlineKind = font.outlineKind or "glyf"
   profile.sourceHash = hash
   profile.portableFont = source.kind == "bundled" and U.copy(Resources[source.id].portableFont)
     or Identity.identify(bytes, options.checkpoint)
@@ -88,11 +91,12 @@ end
 ---@return table candidate Font bytes, parsed metadata, and source hash.
 function M.inspect(path)
   local bytes = U.read(path, 16 * 1024 * 1024)
-  local font = TTF.parse(bytes)
+  local font = Parser.parse(bytes)
   return {
     path = path,
     bytes = bytes,
     font = font,
+    outlineKind = font.outlineKind or "glyf",
     extractedName = font.displayName,
     extractedAuthor = font.designer,
     name = font.displayName or Names.fallback(path),

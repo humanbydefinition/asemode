@@ -2,10 +2,10 @@ return function(test)
   local Library = require("src.fonts.library")
   local Binary = require("src.core.binary")
   local Resources = require("src.fonts.resources")
-  local previousTTF = require("src.fonts.truetype")
+  local previousParser = require("src.fonts.parser")
   local calls = 0
-  -- Mock TrueType parser for testing embedded designer metadata
-  package.loaded["src.fonts.truetype"] = {
+  -- Mock SFNT parser for testing embedded designer metadata
+  package.loaded["src.fonts.parser"] = {
     parse = function(bytes)
       calls = calls + 1
       if bytes == "with designer" then
@@ -29,7 +29,7 @@ return function(test)
     return { id = id, kind = "user", sha256 = digest, name = name }
   end
 
-  test("TrueType parser exposes embedded designer metadata", function()
+  test("SFNT parser exposes embedded designer metadata", function()
     local bytes = Resources.atascii.bytes
     local count = string.unpack(">I2", bytes, 5)
     local offset, length
@@ -46,7 +46,7 @@ return function(test)
       .. text
     assert(offset and #tableBytes <= length)
     local changed = bytes:sub(1, offset) .. tableBytes .. bytes:sub(offset + #tableBytes + 1)
-    assert(previousTTF.parse(changed).designer == "Artist")
+    assert(previousParser.parse(changed).designer == "Artist")
   end)
 
   test("custom font designer metadata is resolved lazily and cached", function()
@@ -105,5 +105,5 @@ return function(test)
   end)
 
   -- Teardown: restore previous parser
-  package.loaded["src.fonts.truetype"] = previousTTF
+  package.loaded["src.fonts.parser"] = previousParser
 end

@@ -4,7 +4,7 @@
 
 ---
 
-Typography is the core visual engine of textmode art. Asemode pairs **18 bundled retro pixel typefaces** with an extensible **TrueType font importer**, allowing you to bring classic or custom typefaces into your artwork.
+Typography is the core visual engine of textmode art. Asemode pairs **18 bundled retro pixel typefaces** with an extensible **TrueType/OpenType font importer**, allowing you to bring classic or custom typefaces into your artwork.
 
 ---
 
@@ -64,19 +64,19 @@ Select **Custom** to choose the font size yourself. The preview reports the sele
 
 ---
 
-## 3. Importing Custom TrueType (.ttf) Fonts
+## 3. Importing Custom TrueType/OpenType (.ttf/.otf) Fonts
 
-Asemode rasterizes static TrueType vector fonts into 1-bit pixel masks suitable for character cells:
+Asemode turns static TrueType (`.ttf`) and OpenType (`.otf`) fonts into glyphs for your character cells. Variable fonts, color fonts, font collections (`.ttc`), and WOFF files are not supported; choose a regular `.ttf` or `.otf` file.
 
-1. In the Fonts dialog, switch to the **Upload .ttf** tab.
+1. In the Fonts dialog, switch to the **Upload .ttf/.otf** tab.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../images/screenshots/dark/font-upload.png">
   <source media="(prefers-color-scheme: light)" srcset="../images/screenshots/light/font-upload.png">
-  <img alt="Fonts dialog Upload .ttf tab with a file picker, display name, author, and Save to Library option." src="../images/screenshots/dark/font-upload.png" width="540">
+  <img alt="Fonts dialog Upload .ttf/.otf tab with a file picker, display name, author, and Save to Library option." src="../images/screenshots/dark/font-upload.png" width="540">
 </picture>
 
-2. Choose a `.ttf` file using the **TTF font** file picker.
+2. Choose a `.ttf` or `.otf` file using the **Font file** file picker.
 3. Configure font properties and rasterization parameters. Scroll down in the dialog if the sizing and action controls are not visible:
    - **Display name:** Enter an identifier for the font.
    - **Save to Library:** Keep checked to persist the font in your user font catalog.

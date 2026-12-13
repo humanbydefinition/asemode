@@ -486,7 +486,7 @@ function M.new(deps)
       end
     end
 
-    ---Inspect uploaded TTF file and extract metadata.
+    ---Inspect uploaded SFNT font file and extract metadata.
     ---@return table candidate Inspected font candidate.
     local function inspectUpload()
       local path = d.data.path
@@ -494,7 +494,10 @@ function M.new(deps)
         candidate = nil
         d:modify({ id = "uploadAuthor", text = "Unknown" })
       end
-      U.check(path ~= "" and path:lower():match("%.ttf$"), "Choose a .ttf font file")
+      U.check(
+        path ~= "" and (path:lower():match("%.ttf$") ~= nil or path:lower():match("%.otf$") ~= nil),
+        "Choose a .ttf or .otf font file"
+      )
       if not candidate or candidate.path ~= path then
         candidate = Loader.inspect(path)
         d:modify({ id = "displayName", text = candidate.name })
@@ -648,13 +651,13 @@ function M.new(deps)
         end,
       })
     if not libraryOnly then
-      d:tab({ id = "upload", text = "Upload .ttf" })
+      d:tab({ id = "upload", text = "Upload .ttf/.otf" })
         :file({
           id = "path",
-          label = "TTF font",
-          title = "Choose a TrueType font",
+          label = "Font file",
+          title = "Choose a TrueType/OpenType font",
           open = true,
-          filetypes = { "ttf" },
+          filetypes = { "ttf", "otf" },
           onchange = deps.guard(inspectUpload),
         })
         :entry({ id = "displayName", label = "Display name", text = "" })

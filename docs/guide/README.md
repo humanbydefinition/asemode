@@ -4,7 +4,7 @@
 
 ![Asemode header banner](../images/readme-header.png)
 
-**Native character-cell drawing, TrueType typography, and portable textmode art for Aseprite.**
+**Native character-cell drawing, TrueType/OpenType typography, and portable textmode art for Aseprite.**
 
 [Getting Started](00-getting-started.md) • [Drawing Workflow](01-panel-and-drawing.md) • [Layers & Composition](02-layers-and-composition.md) • [Typography System](03-fonts-and-typography.md) • [Grids & Canvas](04-canvas-and-grids.md)<br>
 [Portable Interchange](05-portable-interchange.md) • [Safety Guards](06-native-guards-and-safety.md) • [Settings & Shortcuts](07-settings-and-shortcuts.md) • [Quick Reference](08-quick-reference.md)
@@ -15,10 +15,10 @@
 
 ## Overview
 
-**Asemode** brings character-cell and textmode drawing to [Aseprite](https://www.aseprite.org/). It combines native Aseprite drawing tools with dedicated character stamps, independent foreground (ink) and background (cell) color channels, retro and custom TrueType typography, and full compatibility with the [`textmode.art`](https://textmode.art) ecosystem.
+**Asemode** brings character-cell and textmode drawing to [Aseprite](https://www.aseprite.org/). It combines native Aseprite drawing tools with dedicated character stamps, independent foreground (ink) and background (cell) color channels, retro and custom TrueType/OpenType typography, and full compatibility with the [`textmode.art`](https://textmode.art) ecosystem.
 
 ```text
-TrueType fonts -> Glyph masks -> Paint tiles -> Textmode layer
+TrueType/OpenType fonts -> Glyph masks -> Paint tiles -> Textmode layer
 Asemode panel --------------------------------> Textmode layer
 Textmode layer <-> Textmode Document JSON
 Textmode layer + raster layers -> Composited RGB sprite
@@ -35,7 +35,7 @@ The Asemode panel edits the active textmode layer. Each textmode layer is a nati
 | **00** | [Getting Started](00-getting-started.md) | System requirements, installation, and creating your first 40×25 textmode canvas. |
 | **01** | [Panel & Drawing Workflow](01-panel-and-drawing.md) | Dual stamps, independent ink and cell colors, stamp flips/rotations, and the Unicode glyph browser. |
 | **02** | [Layers & Composition](02-layers-and-composition.md) | Mixing textmode and pixel art layers, per-layer fonts, cell clipboard actions, and search-and-replace. |
-| **03** | [Fonts & Typography](03-fonts-and-typography.md) | 18 bundled retro fonts, importing custom TrueType (.ttf) fonts, metrics previews, and library management. |
+| **03** | [Fonts & Typography](03-fonts-and-typography.md) | 18 bundled retro fonts, importing custom TrueType/OpenType (.ttf/.otf) fonts, metrics previews, and library management. |
 | **04** | [Canvas, Grids & Regridding](04-canvas-and-grids.md) | Character cell dimensions vs. canvas pixels, regridding without content loss, and canvas size safety. |
 | **05** | [Portable Interchange](05-portable-interchange.md) | Exporting and importing `.textmode.json` v4 documents with `create.textmode.art`, `export.textmode.art`, and `textmode.js`. |
 | **06** | [Native Operation Guards](06-native-guards-and-safety.md) | How Asemode protects character-cell data from destructive raster operations, with safe alternative workflows. |

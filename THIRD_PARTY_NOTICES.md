@@ -67,7 +67,7 @@ The generated character names, aliases, and code point labels in
 [`unicode-name`](https://www.npmjs.com/package/unicode-name) 1.2.1 by Jan Lelis (MIT). See
 [`scripts/build/generate-unicode-names.mjs`](https://github.com/humanbydefinition/Asemode/blob/main/scripts/build/generate-unicode-names.mjs) for the generator.
 
-## TrueType font parser
+## TrueType/OpenType font parser
 
 [Typr.js](https://github.com/photopea/Typr.js) by Photopea was a reference for
 the TrueType font parser. Typr.js is licensed under the
@@ -75,6 +75,9 @@ the TrueType font parser. Typr.js is licensed under the
 Asemode implements font parsing and rendering in Lua. See
 [`src/fonts/truetype.lua`](src/fonts/truetype.lua) and
 [`src/fonts/render.lua`](src/fonts/render.lua).
+The OpenType CFF parser in [`src/fonts/cff.lua`](src/fonts/cff.lua) follows
+Adobe Technical Note 5177 (Type 2 charstrings) and the OpenType
+specification, with reference behavior cross-checked against fontTools.
 
 ## Aseprite API type definitions
 
