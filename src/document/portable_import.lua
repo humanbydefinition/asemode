@@ -3,7 +3,9 @@ local JSON = require("src.portable.json")
 local Codec = require("src.portable.codec")
 local Model = require("src.document.model")
 local Profile = require("src.document.profile")
+local StampState = require("src.document.stamp_state")
 local Loader = require("src.fonts.loader")
+local Identity = require("src.fonts.identity")
 local Repertoire = require("src.fonts.repertoire")
 local Transforms = require("src.document.transforms")
 local M = {}
@@ -302,8 +304,8 @@ end
 ---@return table result Decoded document or structured error.
 function M.read(bytes, options)
   local invalidFonts = {}
-  local result = Codec.decodeWithFontRecovery(bytes, options, function(id, sourceIndex, name)
-    invalidFonts[sourceIndex] = { id = id, name = name }
+  local result = Codec.decodeWithFontRecovery(bytes, options, function(id, sourceIndex, name, kind)
+    invalidFonts[sourceIndex] = { id = id, name = name, kind = kind or "font" }
   end)
   if result.ok and next(invalidFonts) then
     result.invalidFonts = invalidFonts
@@ -391,6 +393,7 @@ function M.prepareImport(document, options, target)
     layerVariants = {},
     fonts = {},
     diagnostics = {},
+    missingCharacters = { cells = 0, frames = 0, layers = {} },
     bytes = 0,
     verifyResources = options.verifyResources,
     allowClipping = options.allowClipping,
@@ -436,7 +439,8 @@ function M.prepareImport(document, options, target)
     plan.fonts[#plan.fonts + 1] = plan.blankFont
   end
   local fontByJob = {}
-  local rotationRounded, missingGlyph, hiddenCells = false, false, false
+  local rotationRounded, hiddenCells = false, false
+  local missingFrames = {}
   local presentationWarnings = {}
   local extent = target.sprite and Model.coverage(target.sprite, g)
   plan.firstCol, plan.firstRow = extent and extent.firstCol or 0, extent and extent.firstRow or 0
@@ -494,6 +498,32 @@ function M.prepareImport(document, options, target)
           "FONT_SUBSTITUTE_REQUIRED: choose an explicit substitute for " .. label
         )
       end
+      if layer.tileset then
+        local exactTileset = job.profile.portableTileset
+          and layer.tileset.id == job.profile.portableTileset.id
+        if job.profile.kind == "tileset" then
+          U.check(
+            (job.profile.colorMode or "remap") == layer.tileset.colorMode
+              and (
+                layer.tileset.colorMode == "native"
+                or (job.profile.maskMode or "textmode") == "textmode"
+              ),
+            "Prepare the tileset with the document color mode and standard remap mask for " .. label
+          )
+        end
+        local fontAlias = job.profile.portableFont
+          and Identity.matchesTilesetFontAlias(
+            layer.tileset.id,
+            layer.tileset.colorMode,
+            job.profile.portableFont.id
+          )
+        if not exactTileset and not fontAlias then
+          U.check(
+            options.substitutes and options.substitutes[i],
+            "FONT_SUBSTITUTE_REQUIRED: choose an explicit substitute for " .. label
+          )
+        end
+      end
       requireValid(gridProblem(grid, frameIndexFor[i], layerIndexFor[i]))
       U.check(
         grid.cols * g.cellWidth <= 65535 and grid.rows * g.cellHeight <= 65535,
@@ -525,13 +555,16 @@ function M.prepareImport(document, options, target)
           font.glyphs[glyph.glyphKey] = n
         end
         if job.profile.clippedGlyphs > 0 then
+          local clipped = job.profile.clippedGlyphs
           diagnostic(
             plan,
             "FONT_CLIPPING",
-            job.profile.name
-              .. ": "
-              .. job.profile.clippedGlyphs
-              .. " glyph(s) clip. Review the font preview."
+            string.format(
+              "%s: %d %s may clip. See Preview.",
+              job.profile.name,
+              clipped,
+              clipped == 1 and "glyph" or "glyphs"
+            )
           )
         end
       end
@@ -550,6 +583,9 @@ function M.prepareImport(document, options, target)
       if entry.name ~= layer.id then
         presentationWarnings.layerName = true
       end
+      local nativeColor = (Profile.isNativeColor and Profile.isNativeColor(job.profile))
+        or (job.profile.kind == "tileset" and job.profile.colorMode == "native")
+      local missingCells = 0
       for y, row in ipairs(layer.cells.rows) do
         validatedRows = validatedRows + 1
         checkpoint(
@@ -558,39 +594,61 @@ function M.prepareImport(document, options, target)
         )
         local values = {}
         for x, cell in ipairs(row) do
-          local flags = Transforms.portableToNative(cell.transform, g)
-          if Transforms.quantizeRotation(cell.transform.rotation) ~= cell.transform.rotation then
-            rotationRounded = true
-          end
-          if job.glyphs[font.glyphs[cell.character]].renderFallback then
-            missingGlyph = true
-          end
-          addPaletteColor(cell.foreground)
-          addPaletteColor(cell.background)
-          local fg, bg = rgba(cell.foreground), rgba(cell.background)
-          local orientation = flags
-          local key = U.key(cell.character, fg, bg, orientation)
-          local index = font.byKey[key]
-          if not index then
-            reserve(g.cellWidth * g.cellHeight * 4)
-            local countOk, bytesOk =
-              Profile.checkVariantBudget(#font.variants, g.cellWidth, g.cellHeight)
-            U.check(countOk and bytesOk, "LIMIT_EXCEEDED: paint tiles exceed the profile budget")
-            index = #font.variants + 1
-            font.byKey[key] = index
-            font.variants[index] = {
-              glyphKey = cell.character,
-              foregroundRGBA = fg,
-              backgroundRGBA = bg,
-              orientation = orientation,
-            }
-          end
-          values[x] = app.pixelColor.tile(index, 0)
-          if extent and (x > extent.columns or y > extent.rows) then
-            hiddenCells = true
+          if nativeColor and cell.foreground.a == 0 and cell.background.a == 0 then
+            values[x] = 0
+          else
+            local flags = Transforms.portableToNative(cell.transform, g)
+            if Transforms.quantizeRotation(cell.transform.rotation) ~= cell.transform.rotation then
+              rotationRounded = true
+            end
+            if job.glyphs[font.glyphs[cell.character]].renderFallback then
+              missingCells = missingCells + 1
+            end
+            local fg, bg
+            if nativeColor then
+              fg, bg = "#ffffffff", "#00000000"
+            else
+              addPaletteColor(cell.foreground)
+              addPaletteColor(cell.background)
+              fg, bg = rgba(cell.foreground), rgba(cell.background)
+            end
+            local orientation = flags
+            local key = U.key(cell.character, fg, bg, orientation)
+            local index = font.byKey[key]
+            if not index then
+              reserve(g.cellWidth * g.cellHeight * 4)
+              local countOk, bytesOk =
+                Profile.checkVariantBudget(#font.variants, g.cellWidth, g.cellHeight)
+              U.check(countOk and bytesOk, "LIMIT_EXCEEDED: paint tiles exceed the profile budget")
+              index = #font.variants + 1
+              font.byKey[key] = index
+              font.variants[index] = {
+                glyphKey = cell.character,
+                foregroundRGBA = fg,
+                backgroundRGBA = bg,
+                orientation = orientation,
+              }
+            end
+            values[x] = app.pixelColor.tile(index, 0)
+            if extent and (x > extent.columns or y > extent.rows) then
+              hiddenCells = true
+            end
           end
         end
         entry.values[y] = values
+      end
+      if missingCells > 0 then
+        local missing = plan.missingCharacters
+        missing.cells = missing.cells + missingCells
+        if not missingFrames[entry.frameIndex] then
+          missingFrames[entry.frameIndex] = true
+          missing.frames = missing.frames + 1
+        end
+        missing.layers[#missing.layers + 1] = {
+          frame = entry.frameIndex,
+          layer = entry.layerIndex,
+          cells = missingCells,
+        }
       end
       plan.layers[#plan.layers + 1] = entry
       plan.maxCols, plan.maxRows =
@@ -601,7 +659,7 @@ function M.prepareImport(document, options, target)
     diagnostic(
       plan,
       "CELL_METRICS_CHANGED",
-      "Some source cell sizes differ from the selected cell size."
+      string.format("Mixed cell sizes. Importing at %d × %d px.", g.cellWidth, g.cellHeight)
     )
   end
   if presentationWarnings.layerPresentation then
@@ -612,27 +670,15 @@ function M.prepareImport(document, options, target)
     )
   end
   if presentationWarnings.opacity then
-    diagnostic(
-      plan,
-      "OPACITY_QUANTIZED",
-      "Some opacity values will be rounded to the nearest 1/255."
-    )
+    diagnostic(plan, "OPACITY_QUANTIZED", "Some opacity values will be rounded to 1/255.")
   end
   if presentationWarnings.layerName then
-    diagnostic(
-      plan,
-      "LAYER_LABEL_CHANGED",
-      "Unsupported characters in some layer names will be replaced with '?'."
-    )
+    diagnostic(plan, "LAYER_LABEL_CHANGED", "Invalid layer name characters replaced with '?'.")
   end
   if hiddenCells then
-    diagnostic(
-      plan,
-      "HIDDEN_IMPORTED_CELLS",
-      "Some imported cells are outside the canvas and are not visible."
-    )
+    diagnostic(plan, "HIDDEN_IMPORTED_CELLS", "Cells outside the canvas will not be visible.")
   end
-  if missingGlyph then
+  if plan.missingCharacters.cells > 0 then
     diagnostic(
       plan,
       "MISSING_GLYPHS_AS_SPACES",
@@ -814,24 +860,41 @@ function M.commitImport(plan, consent)
           break
         end
       end
-      if consent.stamps and active then
-        local id = Model.meta(active).fontProfileId
-        local index = Profile.index(sprite, id)
-        local primary, secondary = Profile.defaultStamps(index)
-        Profile.variant(
-          sprite,
-          id,
-          primary,
-          consent.stamps.foregroundRGBA,
-          consent.stamps.backgroundRGBA
-        )
-        Profile.variant(
-          sprite,
-          id,
-          secondary,
-          consent.stamps.foregroundRGBA,
-          consent.stamps.backgroundRGBA
-        )
+      if consent.stamps then
+        local foregroundRGBA, backgroundRGBA =
+          consent.stamps.foregroundRGBA, consent.stamps.backgroundRGBA
+        local statesById = {}
+        for _, font in ipairs(plan.fonts) do
+          local id = ids[font]
+          local index = Profile.index(sprite, id)
+          local primary, secondary = Profile.defaultStamps(index)
+          if primary then
+            Profile.variant(sprite, id, primary, foregroundRGBA, backgroundRGBA)
+            if secondary then
+              Profile.variant(sprite, id, secondary, foregroundRGBA, backgroundRGBA)
+            end
+            local stampFg, stampBg = foregroundRGBA, backgroundRGBA
+            if Profile.isNativeColor(index.profile) then
+              stampFg, stampBg = "#ffffffff", "#00000000"
+            end
+            local state = {
+              primary = { glyph = primary, fg = stampFg, bg = stampBg, flags = 0 },
+            }
+            if secondary then
+              state.secondary = { glyph = secondary, fg = stampFg, bg = stampBg, flags = 0 }
+            end
+            statesById[id] = StampState.encode(state)
+          end
+        end
+        for _, layer in ipairs(imported) do
+          local id = Model.meta(layer).fontProfileId
+          local encoded = statesById[id]
+          if encoded then
+            local meta = Model.meta(layer)
+            meta.stampStateJson = encoded
+            Model.setMeta(layer, meta)
+          end
+        end
       end
       if original and active then
         sprite:deleteLayer(original)

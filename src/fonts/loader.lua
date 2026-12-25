@@ -4,9 +4,19 @@ local Parser = require("src.fonts.parser")
 local Render = require("src.fonts.render")
 local Resources = require("src.fonts.resources")
 local Bundled = require("src.fonts.bundled")
+local okBundledTs, BundledTilesets = pcall(require, "src.fonts.bundled_tilesets")
+if not okBundledTs then
+  BundledTilesets = {}
+end
+local okTsRes, TilesetResources = pcall(require, "src.fonts.tileset_resources")
+if not okTsRes then
+  TilesetResources = {}
+end
 local Names = require("src.fonts.names")
 local Repertoire = require("src.fonts.repertoire")
 local Identity = require("src.fonts.identity")
+local Charmap = require("src.fonts.charmap")
+local Tileset = require("src.fonts.tileset")
 local M = {}
 
 ---Build a font preparation job from raw SFNT font bytes.
@@ -187,43 +197,359 @@ function M.bundled(id, options)
   )
 end
 
--- Return a reference only when the original revision is still verifiable.
----Resolve a portable identity only when the source revision is verifiable.
----@param profile AsemodeFontProfile Font profile.
+---Return a portable reference only when the original source revision is verifiable.
+---Returns `(reference, kind)` where `kind` is `"font"` or `"tileset"`.
+---@param profile AsemodeFontProfile Font or tileset profile.
 ---@param resolve? function Saved resource resolver.
 ---@param checkpoint? fun(message: string) Cooperative progress callback.
----@return table? reference Portable font identity, or nil when unavailable.
+---@return table? reference Portable identity, or nil when unavailable.
+---@return string? kind `"font"` or `"tileset"`.
 function M.reference(profile, resolve, checkpoint)
+  if profile.kind == "tileset" then
+    local source = profile.source
+    if source and source.kind == "user" and resolve then
+      local ok, resource = pcall(resolve, source.id, source.sha256, checkpoint)
+      if ok and resource and resource.portableTileset then
+        local ref = U.copy(resource.portableTileset)
+        ref.colorMode = profile.colorMode or "remap"
+        return ref, "tileset"
+      end
+    end
+    if profile.portableTileset then
+      local ref = U.copy(profile.portableTileset)
+      ref.colorMode = profile.colorMode or "remap"
+      return ref, "tileset"
+    end
+    if source and source.kind == "bundled" then
+      local resource = TilesetResources[source.id]
+      if resource and resource.sha256 == source.sha256 then
+        local ref = U.copy(resource.portableTileset)
+        ref.colorMode = profile.colorMode or "remap"
+        return ref, "tileset"
+      end
+    end
+    return nil, nil
+  end
   if profile.portableFont then
-    return U.copy(profile.portableFont)
+    return U.copy(profile.portableFont), "font"
   end
   local source = profile.source
   if not source then
-    return nil
+    return nil, nil
   end
   if source.kind == "bundled" then
     local resource = Resources[source.id]
     if resource and resource.sha256 == source.sha256 then
-      return U.copy(resource.portableFont)
+      return U.copy(resource.portableFont), "font"
     end
   elseif source.kind == "user" and resolve then
     local ok, resource = pcall(resolve, source.id, source.sha256, checkpoint)
     if ok and resource and resource.sha256 == source.sha256 then
-      return Identity.identify(resource.bytes, checkpoint)
+      return Identity.identify(resource.bytes, checkpoint), "font"
     end
   end
   -- File-only legacy profiles have a non-cryptographic integrity hash. Do not
   -- infer a portable revision from that hash or from embedded glyph masks.
-  return nil
+  return nil, nil
 end
 
----Recreate a font job from a verifiable stored source.
----@param profile AsemodeFontProfile Stored font profile.
+---Build an incremental tileset rendering job from unpacked native RGBA tile pixels and characters.
+---@param data table Tileset data (`tileWidth`, `tileHeight`, `columns`, `rows`, `count`, `characters`, `tilePixels`, etc.).
+---@param name string Display name.
+---@param source AsemodeFontSource Source descriptor.
+---@param options? table Sizing, colorMode, maskMode, and checkpoint options.
+---@return AsemodeFontJob job Incremental tileset rendering job.
+function M.tilesetFromData(data, name, source, options)
+  options = options or {}
+  local nativeW, nativeH = data.tileWidth, data.tileHeight
+  local targetW = options.cellWidth or nativeW
+  local targetH = options.cellHeight or nativeH
+  if not options.cellWidth and not options.cellHeight and options.pixelSize then
+    local effH = U.integer(options.pixelSize, "Cell height", 1, 512)
+    targetH = effH
+    targetW = math.max(1, math.floor(nativeW * (effH / nativeH) + 0.5))
+  end
+  targetW = U.integer(targetW, "Cell width", 1, 512)
+  targetH = U.integer(targetH, "Cell height", 1, 512)
+
+  local colorMode = options.colorMode or data.defaultColorMode or "remap"
+  U.check(colorMode == "remap" or colorMode == "native", "Invalid tileset color mode")
+  local maskMode = options.maskMode or data.defaultMaskMode or "textmode"
+  U.check(
+    maskMode == "textmode" or maskMode == "luminance" or maskMode == "alpha",
+    "Invalid tileset mask mode"
+  )
+
+  local characters = Charmap.validate(data.characters)
+  local glyphs = {}
+  for i, key in ipairs(characters) do
+    glyphs[i] = {
+      glyphKey = key,
+      codePoint = utf8.codepoint(key),
+      advance = targetW,
+      xMin = 0,
+      xMax = targetW,
+      yMin = 0,
+      yMax = targetH,
+      offsetX = 0,
+      sheetIndex = i - 1,
+    }
+  end
+
+  local portableTileset = data.portableTileset and U.copy(data.portableTileset)
+    or Identity.identifyTileset(
+      nativeW,
+      nativeH,
+      characters,
+      data.tilePixels,
+      data.portableName or name,
+      options.checkpoint
+    )
+  if not portableTileset.name then
+    portableTileset.name = data.portableName or name
+  end
+
+  local profile = {
+    schemaVersion = 1,
+    kind = "tileset",
+    name = name,
+    source = source,
+    sourceHash = data.sourceHash or U.hash(data.tilePixels),
+    cellWidth = targetW,
+    cellHeight = targetH,
+    naturalWidth = nativeW,
+    naturalHeight = nativeH,
+    tileWidth = nativeW,
+    tileHeight = nativeH,
+    columns = data.columns,
+    rows = data.rows,
+    count = #characters,
+    marginX = data.marginX or 0,
+    marginY = data.marginY or 0,
+    spacingX = data.spacingX or 0,
+    spacingY = data.spacingY or 0,
+    hasExplicitMap = data.hasExplicitMap == true,
+    baseline = targetH,
+    originX = 0,
+    pixelSize = targetH,
+    scale = targetH / nativeH,
+    unitsPerEm = nativeH,
+    clippedGlyphs = 0,
+    colorMode = colorMode,
+    maskMode = maskMode,
+    portableTileset = portableTileset,
+  }
+
+  return M.job(profile, glyphs, function(glyph)
+    return Tileset.renderTileImage(
+      data.tilePixels,
+      glyph.sheetIndex,
+      nativeW,
+      nativeH,
+      targetW,
+      targetH,
+      colorMode,
+      maskMode
+    )
+  end)
+end
+
+---Resolve slicing geometry for preview and import.
+---@param width integer Sheet width.
+---@param height integer Sheet height.
+---@param map? AsemodeCharMap Parsed character map.
+---@param options table Slicing options.
+---@return table layout Resolved tileset geometry.
+function M.resolveTilesetLayout(width, height, map, options)
+  local cols, rows, count = options.columns, options.rows, options.count
+  if map and map.format == "playscii" then
+    U.check(
+      (cols == nil or cols == map.columns)
+        and (rows == nil or rows == map.rows)
+        and (count == nil or count == map.count),
+      string.format(
+        "The Playscii .char file declares a %d × %d grid with %d tiles",
+        map.columns,
+        map.rows,
+        map.count
+      )
+    )
+    cols, rows, count = map.columns, map.rows, map.count
+  elseif not cols or not rows then
+    cols, rows = Tileset.suggestGrid(width, height)
+  end
+  return Tileset.resolveLayout(width, height, {
+    columns = cols,
+    rows = rows,
+    count = count,
+    marginX = options.marginX or options.margin or 0,
+    marginY = options.marginY or options.margin or 0,
+    spacingX = options.spacingX or options.spacing or 0,
+    spacingY = options.spacingY or options.spacing or 0,
+  })
+end
+
+---Build a tileset candidate from an already decoded image and parsed map.
+---This function performs no file access and is used to save an inspected preview snapshot.
+---@param source table Decoded preview source (`imagePath`, optional `charPath`, `image`, optional `palette`, optional `map`, `layout`, `colorMode`, `maskMode`, and `checkpoint`).
+---@return table candidate Inspected tileset data, layout, characters, pixels, and portableTileset identity.
+function M.tilesetCandidate(source)
+  U.check(type(source) == "table", "Provide a tileset preview snapshot")
+  U.check(
+    type(source.imagePath) == "string" and source.imagePath ~= "",
+    "Choose a tileset image file"
+  )
+  local imagePath = source.imagePath
+  local image =
+    U.check(source.image, "Tileset image is unavailable. Select it again to refresh the preview.")
+  local width, height = image.width, image.height
+  local layout =
+    Tileset.resolveLayout(width, height, U.check(source.layout, "Check the slice grid"))
+  local hasExplicitMap = type(source.charPath) == "string" and source.charPath ~= ""
+  local map = hasExplicitMap
+      and U.check(source.map, ".char map is unavailable. Select it again to refresh the preview.")
+    or nil
+  local characters = Charmap.resolve(map, layout.columns, layout.count)
+  local sheetRgba = Tileset.imageToRgba(image, source.palette)
+  local tilePixels = Tileset.sliceTiles(sheetRgba, width, layout, source.checkpoint)
+  local baseName = U.basename(imagePath):gsub("%.[A-Za-z0-9]+$", "")
+  local displayName = Names.clean(baseName) or "Untitled Tileset"
+  local portableTileset = Identity.identifyTileset(
+    layout.tileWidth,
+    layout.tileHeight,
+    characters,
+    tilePixels,
+    displayName,
+    source.checkpoint
+  )
+  return {
+    assetKind = "tileset",
+    path = imagePath,
+    charPath = hasExplicitMap and source.charPath or nil,
+    sheetWidth = width,
+    sheetHeight = height,
+    tileWidth = layout.tileWidth,
+    tileHeight = layout.tileHeight,
+    columns = layout.columns,
+    rows = layout.rows,
+    count = layout.count,
+    marginX = layout.marginX,
+    marginY = layout.marginY,
+    spacingX = layout.spacingX,
+    spacingY = layout.spacingY,
+    hasExplicitMap = hasExplicitMap,
+    characters = characters,
+    tilePixels = tilePixels,
+    name = displayName,
+    portableName = displayName,
+    defaultColorMode = source.colorMode or "remap",
+    defaultMaskMode = source.maskMode or "textmode",
+    sourceHash = U.hash(tilePixels),
+    portableTileset = portableTileset,
+  }
+end
+
+---Read and inspect a tileset image file and optional .char map file.
+---@param imagePath string Image sheet file path.
+---@param charPath? string Optional .char map file path.
+---@param options? table Layout and rendering options.
+---@return table candidate Inspected tileset data, layout, characters, pixels, and portableTileset identity.
+function M.inspectTileset(imagePath, charPath, options)
+  options = options or {}
+  local hasExplicitMap = type(charPath) == "string" and charPath ~= ""
+  local map = hasExplicitMap and Charmap.readFile(charPath) or nil
+  local sheet = Tileset.loadSheet(imagePath)
+  local layout = M.resolveTilesetLayout(sheet.width, sheet.height, map, options)
+  return M.tilesetCandidate({
+    imagePath = imagePath,
+    charPath = hasExplicitMap and charPath or nil,
+    image = sheet.image,
+    palette = sheet.palette,
+    map = map,
+    layout = layout,
+    colorMode = options.colorMode,
+    maskMode = options.maskMode,
+    checkpoint = options.checkpoint,
+  })
+end
+
+---Load a bundled tileset resource with decoded packed tile RGBA bytes.
+---@param id string Bundled tileset identifier.
+---@return table resource Decoded bundled tileset resource.
+function M.tilesetResource(id)
+  local resource = TilesetResources[id]
+  U.check(resource, "Tileset unavailable: " .. tostring(id))
+  if not resource.tilePixels then
+    resource.tilePixels = Tileset.decodeRle(resource.rleBytes, resource.byteLength)
+  end
+  return resource
+end
+
+---Prepare a tileset job from a bundled tileset resource.
+---@param id string Bundled tileset identifier.
+---@param options? table Sizing, colorMode, and maskMode options.
+---@return AsemodeFontJob job Incremental tileset rendering job.
+function M.bundledTileset(id, options)
+  local resource = M.tilesetResource(id)
+  local name
+  for _, entry in ipairs(BundledTilesets) do
+    if entry.id == id then
+      name = entry.name
+      break
+    end
+  end
+  U.check(name, "Unknown bundled tileset: " .. tostring(id))
+  return M.tilesetFromData(resource, name, {
+    kind = "bundled",
+    assetKind = "tileset",
+    id = id,
+    sha256 = resource.sha256,
+    tilesetId = resource.portableTileset.id,
+  }, options)
+end
+
+---Prepare a tileset job from a saved user tileset resource.
+---@param id string Saved user tileset identifier.
+---@param options? table Sizing, colorMode, and maskMode options.
+---@param resolve function Saved resource resolver.
+---@param name string Display name.
+---@param digest? string Expected SHA-256 digest.
+---@return AsemodeFontJob job Incremental tileset rendering job.
+function M.userTileset(id, options, resolve, name, digest)
+  U.check(
+    type(resolve) == "function",
+    "Saved library is unavailable. Restore the same tileset or replace it."
+  )
+  local resource = resolve(id, digest)
+  return M.tilesetFromData(resource, name, {
+    kind = "user",
+    assetKind = "tileset",
+    id = id,
+    sha256 = resource.sha256,
+    tilesetId = resource.portableTileset and resource.portableTileset.id or nil,
+  }, options)
+end
+
+---Recreate a font or tileset job from a verifiable stored source.
+---@param profile AsemodeFontProfile Stored font or tileset profile.
 ---@param options table? New measurement and glyph options.
 ---@param resolve? function Saved resource resolver.
----@return AsemodeFontJob job Incremental font rendering job.
+---@return AsemodeFontJob job Incremental rendering job.
 function M.fromProfile(profile, options, resolve)
   local source = profile.source
+  if profile.kind == "tileset" then
+    U.check(
+      type(source) == "table" and (source.kind == "bundled" or source.kind == "user"),
+      "Tileset source is unavailable. Save the tileset to the Library or reimport it before changing cell size."
+    )
+    local tsOptions = U.copy(options or {})
+    tsOptions.colorMode = tsOptions.colorMode or profile.colorMode
+    tsOptions.maskMode = tsOptions.maskMode or profile.maskMode
+    if source.kind == "bundled" then
+      return M.bundledTileset(source.id, tsOptions)
+    end
+    return M.userTileset(source.id, tsOptions, resolve, profile.name, source.sha256)
+  end
   U.check(
     type(source) == "table"
       and (source.kind == "bundled" or source.kind == "file" or source.kind == "user"),
@@ -462,7 +788,6 @@ function M.bitmap(path, mapping, options)
     pixelSize = h,
     scale = 1,
     unitsPerEm = h,
-    antialias = false,
     clippedGlyphs = 0,
     margin = margin,
     spacing = spacing,

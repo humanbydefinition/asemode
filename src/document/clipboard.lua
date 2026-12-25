@@ -201,7 +201,6 @@ function M.prepare(sprite, layer, frame, selection, clipboard, resolve)
       pixelSize = p.pixelSize,
       cellWidth = p.cellWidth,
       cellHeight = p.cellHeight,
-      antialias = p.antialias,
       characters = table.concat(index.order),
     }, resolve)
     Loader.ensureCharacters(job, keys)

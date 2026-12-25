@@ -493,7 +493,7 @@ function M.prepareRegrid(sprite, width, height, resolve)
       local index = Profile.index(sprite, entry.id)
       local p = index.profile
       U.check(
-        p.kind == "truetype",
+        p.kind == "truetype" or p.kind == "tileset",
         "Bitmap profiles must be reimported at the new authored cell size"
       )
       local job = Loader.fromProfile(p, {
@@ -501,7 +501,6 @@ function M.prepareRegrid(sprite, width, height, resolve)
         characters = table.concat(index.order),
         cellWidth = width,
         cellHeight = height,
-        antialias = p.antialias,
       }, resolve)
       jobs[#jobs + 1] = { oldId = entry.id, job = job }
     end

@@ -2,13 +2,13 @@ local M = {}
 
 ---Rasterize a glyph outline into a cell-sized alpha mask.
 ---@param glyph table Glyph outline and horizontal offset.
----@param profile table Cell geometry, scale, baseline, and antialiasing.
+---@param profile table Cell geometry, scale, and baseline.
 ---@return Image mask Rendered glyph mask.
 function M.mask(glyph, profile)
   local image = Image(profile.cellWidth, profile.cellHeight, ColorMode.RGB)
   local gc =
     assert(image.context, "This Aseprite build has no Image.context; use a standard Skia build")
-  gc.antialias = profile.antialias
+  gc.antialias = false
   gc.color = Color(255, 255, 255, 255)
   gc:beginPath()
 
