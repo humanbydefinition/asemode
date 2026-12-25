@@ -25,7 +25,10 @@ function M.sample(job)
     if #selected >= SAMPLE_LIMIT or not glyph or seen[i] or not job.masks[i] then
       return
     end
-    if glyph.renderFallback or (glyph.glyphKey == " " and not glyph.contours) then
+    if
+      glyph.renderFallback
+      or (glyph.glyphKey == " " and not glyph.contours and job.profile.kind ~= "tileset")
+    then
       return
     end
     if glyph.contours and #glyph.contours == 0 then
@@ -94,7 +97,6 @@ function M.prepare(job, sample)
         originX = p.originX + padding.left,
         baseline = p.baseline + padding.top,
         scale = p.scale,
-        antialias = p.antialias,
       })
       local overflow = Image(width, height, ColorMode.RGB)
       for y = 0, height - 1 do
@@ -126,8 +128,9 @@ end
 ---@param count integer Number of glyphs to display.
 ---@param extent table? Maximum overflow around the cell.
 ---@param compact boolean? Whether to use the original cell-only layout.
+---@param maxScale? number Maximum integer enlargement; defaults to 4.
 ---@return table layout Slot dimensions, scale, and placement.
-function M.layout(width, height, profile, count, extent, compact)
+function M.layout(width, height, profile, count, extent, compact, maxScale)
   extent = extent or { left = 0, right = 0, top = 0, bottom = 0 }
   local cols = M.COLUMNS
   local rows = M.ROWS
@@ -136,7 +139,7 @@ function M.layout(width, height, profile, count, extent, compact)
   local totalWidth = profile.cellWidth + extent.left + extent.right
   local totalHeight = profile.cellHeight + extent.top + extent.bottom
   local scale, w, h = Theme.fitScale(
-    4,
+    maxScale or 4,
     math.max(1, slot - (compact and 12 or 6)),
     math.max(1, slotHeight - (compact and 0 or 6)),
     totalWidth,
@@ -174,27 +177,55 @@ function M.layout(width, height, profile, count, extent, compact)
 end
 
 ---Paint selected glyph masks and overflow in a 4x2 grid.
+---
+---Optional `options` embeds the preview inside another canvas:
+---`x`, `y`, `width`, `height`, `maxScale`, `compact`, `outlineColor`, and
+---`showBaseline`. Without options the original full-canvas behavior is kept.
 ---@param gc GraphicsContext Preview canvas.
 ---@param job AsemodeFontJob Font metrics and masks.
 ---@param sample table[] Selected preview glyphs.
 ---@param extent table? Maximum overflow around the cell.
-function M.paint(gc, job, sample, extent)
-  Theme.previewSurface(gc)
+---@param options? table Embedded preview options.
+function M.paint(gc, job, sample, extent, options)
+  options = options or {}
+  local ox, oy = options.x or 0, options.y or 0
+  local width = options.width or (gc.width - ox)
+  local height = options.height or (gc.height - oy)
+  local embedded = options.x ~= nil
+    or options.y ~= nil
+    or options.width ~= nil
+    or options.height ~= nil
+  if embedded then
+    Theme.previewSurface(gc, { x = ox, y = oy, width = width, height = height })
+  else
+    Theme.previewSurface(gc)
+  end
   if #sample == 0 then
     gc.color = gc.theme.color.button_selected_text
-    gc:fillText("No visible glyphs to preview", 10, 10)
+    gc:fillText("No visible glyphs to preview", ox + 10, oy + 10)
     return
   end
+  local colors = gc.theme.color
   local p = job.profile
-  local compact = p.clippedGlyphs == 0
-  local layout = M.layout(gc.width, gc.height, p, #sample, extent, compact)
+  local compact = options.compact
+  if compact == nil then
+    compact = p.clippedGlyphs == 0
+  end
+  local outlineColor = options.outlineColor or colors.selected
+  local showBaseline = options.showBaseline
+  if showBaseline == nil then
+    showBaseline = true
+  end
+  local layout = M.layout(width, height, p, #sample, extent, compact, options.maxScale)
   for n, item in ipairs(sample) do
     local col = (n - 1) % layout.columns
     local row = (n - 1) // layout.columns
-    local x = layout.leftGap
+    local x = ox
+      + layout.leftGap
       + col * (layout.width + layout.gapX)
       + math.floor(layout.extent.left * layout.scale)
-    local y = layout.topGap
+    local y = oy
+      + layout.topGap
       + row * (layout.height + layout.gapY)
       + math.floor(layout.extent.top * layout.scale)
     local function scaled(value)
@@ -203,7 +234,7 @@ function M.paint(gc, job, sample, extent)
     local cellWidth, cellHeight =
       math.max(1, scaled(p.cellWidth)), math.max(1, scaled(p.cellHeight))
     if not compact then
-      gc.color = gc.theme.color.selected
+      gc.color = outlineColor
       gc:strokeRect(Rectangle(x - 1, y - 1, cellWidth + 2, cellHeight + 2))
     end
     if item.overflow then
@@ -222,11 +253,11 @@ function M.paint(gc, job, sample, extent)
       Rectangle(x, y, cellWidth, cellHeight)
     )
     if compact then
-      gc.color = gc.theme.color.selected
+      gc.color = outlineColor
       gc:strokeRect(Rectangle(x - 1, y - 1, cellWidth + 2, cellHeight + 2))
-      if p.baseline >= 0 and p.baseline <= p.cellHeight then
+      if showBaseline and p.baseline >= 0 and p.baseline <= p.cellHeight then
         local baselineY = y + math.floor(p.baseline / p.cellHeight * cellHeight + 0.5)
-        gc.color = gc.theme.color.button_selected_text
+        gc.color = colors.button_selected_text
         gc:fillRect(Rectangle(x - 5, baselineY, 3, 1))
         gc:fillRect(Rectangle(x + cellWidth + 2, baselineY, 3, 1))
       end

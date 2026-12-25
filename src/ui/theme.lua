@@ -146,7 +146,7 @@ end
 ---@param to Color|table Target color.
 ---@param amount number Blend ratio in [0, 1].
 ---@return Color|table blended Blended color instance.
-local function blendColor(from, to, amount)
+function M.blendColor(from, to, amount)
   local r = math.floor((from.red or 0) + ((to.red or 0) - (from.red or 0)) * amount + 0.5)
   local g = math.floor((from.green or 0) + ((to.green or 0) - (from.green or 0)) * amount + 0.5)
   local b = math.floor((from.blue or 0) + ((to.blue or 0) - (from.blue or 0)) * amount + 0.5)
@@ -159,6 +159,107 @@ local function blendColor(from, to, amount)
     end
   end
   return { red = r, green = g, blue = b, alpha = a }
+end
+
+local blendColor = M.blendColor
+
+---Paint a crisp 1px-bordered pill badge matching Asemode's badge style.
+---@param gc GraphicsContext Canvas graphics context.
+---@param x integer Pill left edge.
+---@param y integer Pill top edge.
+---@param width integer Pill width.
+---@param height integer Pill height.
+---@param label string Badge text.
+---@param borderColor Color|table Border color.
+---@param fillColor Color|table Interior fill color.
+---@param textColor Color|table Label text color.
+function M.paintBadgePill(gc, x, y, width, height, label, borderColor, fillColor, textColor)
+  gc.color = borderColor
+  gc:fillRect(Rectangle(x, y, width, height))
+  gc.color = fillColor
+  gc:fillRect(Rectangle(x + 1, y + 1, math.max(0, width - 2), math.max(0, height - 2)))
+  gc.color = textColor
+  local measured = gc:measureText(label)
+  local textY = y + math.max(0, (height - (measured.height or 8)) // 2) + 1
+  M.drawCenteredText(gc, { x = x, y = y, width = width, height = height }, label, textY)
+end
+
+local CHECK_ICON_PIXELS = {
+  { 9, 2 },
+  { 10, 2 },
+  { 8, 3 },
+  { 9, 3 },
+  { 7, 4 },
+  { 8, 4 },
+  { 6, 5 },
+  { 7, 5 },
+  { 2, 6 },
+  { 3, 6 },
+  { 5, 6 },
+  { 6, 6 },
+  { 3, 7 },
+  { 4, 7 },
+  { 5, 7 },
+  { 4, 8 },
+  { 5, 8 },
+}
+
+---Paint a 12x12 pixel checkmark icon at `(x, y)` inside a graphics context.
+---@param gc GraphicsContext Canvas graphics context.
+---@param x integer Left origin.
+---@param y integer Top origin.
+---@param color Color|table Ink color.
+function M.paintCheckIcon(gc, x, y, color)
+  gc.color = color
+  for _, pt in ipairs(CHECK_ICON_PIXELS) do
+    gc:fillRect(Rectangle(x + pt[1], y + pt[2], 1, 1))
+  end
+end
+
+---Paint the 12x12 exclamation-mark warning triangle icon at `(x, y)`.
+---@param gc GraphicsContext Canvas graphics context.
+---@param x integer Left origin.
+---@param y integer Top origin.
+---@param fillColor Color|table Background cutout color.
+---@param inkColor Color|table Triangle ink color.
+function M.paintWarningTriangle(gc, x, y, fillColor, inkColor)
+  gc.color = inkColor
+  for row = 0, 9 do
+    local half = row // 2
+    gc:fillRect(Rectangle(x + 5 - half, y + row + 1, 1 + half * 2, 1))
+  end
+  gc.color = fillColor
+  gc:fillRect(Rectangle(x + 5, y + 4, 1, 3))
+  gc:fillRect(Rectangle(x + 5, y + 8, 1, 1))
+end
+
+---Wrap text into at most `maxLines` lines fitting within `maxWidth`.
+---@param gc GraphicsContext Canvas graphics context.
+---@param text string Source text.
+---@param maxWidth integer Maximum line width in pixels.
+---@param maxLines integer Maximum number of lines.
+---@return string[] lines Wrapped lines.
+function M.wrapLines(gc, text, maxWidth, maxLines)
+  if not text or text == "" or maxWidth <= 0 or maxLines <= 0 then
+    return {}
+  end
+  local lines, current = {}, ""
+  for word in text:gmatch("%S+") do
+    local candidate = current == "" and word or (current .. " " .. word)
+    if current ~= "" and gc:measureText(candidate).width > maxWidth then
+      lines[#lines + 1] = M.fitText(gc, current, maxWidth)
+      if #lines >= maxLines then
+        return lines
+      end
+      current = word
+    else
+      current = candidate
+    end
+  end
+  if current ~= "" and #lines < maxLines then
+    lines[#lines + 1] = M.fitText(gc, current, maxWidth)
+  end
+  return lines
 end
 
 ---Truncate text with an ellipsis to fit within a given horizontal pixel budget.

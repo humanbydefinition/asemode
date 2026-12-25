@@ -573,14 +573,14 @@ function M.new(plugin, options)
     end
     self.documentLayerName = sprite and layer.name or "Select an Asemode layer"
     if not sprite and Model.markedLayer(app.sprite, app.layer) then
-      self.documentLayerName = "Asemode layer unavailable"
+      self.documentFontName = ""
       if
         Model.meta(app.sprite).schemaVersion ~= Model.schemaVersion
         or Model.meta(app.layer).schemaVersion ~= Model.schemaVersion
       then
-        self.documentFontName = "Unsupported project version"
+        self.documentLayerName = "Layer unavailable: update Asemode"
       else
-        self.documentFontName = "Check project and font data"
+        self.documentLayerName = "Layer unavailable: invalid layer data"
       end
     end
     if sprite then

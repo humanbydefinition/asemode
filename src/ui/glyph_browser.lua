@@ -613,9 +613,14 @@ function M.new(options)
     if cached and cached.key == cacheKey then
       return cached.image
     end
-    local mask = source.tile.image
-    local transformed = (flags and flags ~= 0) and Transforms.renderMask(mask, flags) or mask
-    local image = Profile.colorize(transformed, fg, bg)
+    local image
+    if Profile.renderVariantImage then
+      image = Profile.renderVariantImage(self.index.profile, source.tile.image, fg, bg, flags)
+    else
+      local mask = source.tile.image
+      local transformed = (flags and flags ~= 0) and Transforms.renderMask(mask, flags) or mask
+      image = Profile.colorize(transformed, fg, bg)
+    end
     self.swatchCache[slot] = { key = cacheKey, image = image }
     return image
   end
@@ -814,9 +819,13 @@ function M.new(options)
         visible[previewId] = true
         local image = self.previews[previewId]
         if not image then
-          local mask = source.tile.image
-          local transformed = flags ~= 0 and Transforms.renderMask(mask, flags) or mask
-          image = Profile.colorize(transformed, fg, bg)
+          if Profile.renderVariantImage then
+            image = Profile.renderVariantImage(self.index.profile, source.tile.image, fg, bg, flags)
+          else
+            local mask = source.tile.image
+            local transformed = flags ~= 0 and Transforms.renderMask(mask, flags) or mask
+            image = Profile.colorize(transformed, fg, bg)
+          end
           self.previews[previewId] = image
         end
         local previewSize = math.max(1, cell - 4)

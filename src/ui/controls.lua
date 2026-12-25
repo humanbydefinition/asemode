@@ -1,5 +1,34 @@
 local U = require("src.core.util")
+local Theme = require("src.ui.theme")
 local M = {}
+
+---Add a fixed-width inline label without opening a dialog label column.
+---@param d Dialog Target dialog.
+---@param id string Widget identifier.
+---@param text string Label text.
+---@param width? integer Shared logical width. Defaults to 66.
+---@param visible? boolean Initial visibility.
+---@return Dialog dialog Target dialog.
+function M.addAlignedLabel(d, id, text, width, visible)
+  return d:canvas({
+    id = id,
+    width = width or 66,
+    height = 10,
+    hexpand = false,
+    vexpand = false,
+    visible = visible,
+    onpaint = function(ev)
+      local gc = ev.context
+      local colors = gc.theme.color
+      gc.color = colors.window_face
+      gc:fillRect(Rectangle(0, 0, gc.width, gc.height))
+      local fitted = Theme.fitText(gc, text, math.max(0, gc.width - 2))
+      local measured = gc:measureText(fitted)
+      gc.color = colors.text
+      gc:fillText(fitted, 1, math.max(0, (gc.height - (measured.height or 7) + 1) // 2))
+    end,
+  })
+end
 
 ---Create helpers for adding and updating dialog controls.
 ---@return table controls Dialog control helpers.
@@ -128,9 +157,14 @@ function M.new()
       end
     end
 
+    local fieldLabel = label
+    if options.noLabel then
+      fieldLabel = nil
+    end
+    local buttonHexpand = options.compact and false or nil
     d:number({
       id = id,
-      label = label,
+      label = fieldLabel,
       text = text,
       decimals = decimals,
       enabled = options.enabled ~= false,
@@ -141,6 +175,7 @@ function M.new()
         id = id .. "Increase",
         text = "+",
         enabled = options.enabled ~= false,
+        hexpand = buttonHexpand,
         onclick = function()
           changeValue(1, options.step or 1)
         end,
@@ -150,6 +185,7 @@ function M.new()
         id = id .. "Decrease",
         text = "-",
         enabled = options.enabled ~= false,
+        hexpand = buttonHexpand,
         onclick = function()
           changeValue(-1, options.step or 1)
         end,
