@@ -131,6 +131,35 @@ function M.progressBar(gc, fraction)
   end
 end
 
+---Create a Color value with explicit RGBA channels (or a table fallback in pure Lua).
+---@param r integer Red byte.
+---@param g integer Green byte.
+---@param b integer Blue byte.
+---@param a integer Alpha byte.
+---@return Color|table color Color instance or table.
+function M.makeColor(r, g, b, a)
+  if type(Color) == "function" or type(Color) == "table" then
+    local ok, value = pcall(Color, { r = r, g = g, b = b, a = a })
+    if ok and value then
+      return value
+    end
+  end
+  return { red = r, green = g, blue = b, alpha = a }
+end
+
+---Check whether a point falls inside a rectangle.
+---@param x number Pointer X.
+---@param y number Pointer Y.
+---@param rect table? Rectangle `{ x, y, width, height }`.
+---@return boolean inside True when inside bounds.
+function M.inRect(x, y, rect)
+  return rect ~= nil
+    and x >= rect.x
+    and y >= rect.y
+    and x < rect.x + rect.width
+    and y < rect.y + rect.height
+end
+
 ---Compute perceived luminance in [0, 255] for a color-like value.
 ---@param color Color|table? Color with red, green, and blue channels.
 ---@return number luma Perceived brightness from 0 to 255.
@@ -139,6 +168,23 @@ local function colorLuma(color)
     return 0
   end
   return 0.299 * (color.red or 0) + 0.587 * (color.green or 0) + 0.114 * (color.blue or 0)
+end
+
+---Choose high-contrast monochrome ink RGB values for the active editor surface.
+---@param colors table Theme colors.
+---@param darkRgb? integer[] Optional `{ r, g, b }` ink on dark surfaces; defaults to `{ 244, 240, 232 }`.
+---@return integer r Red byte.
+---@return integer g Green byte.
+---@return integer b Blue byte.
+function M.specimenInkRgb(colors, darkRgb)
+  local surface = colors and (colors.editor_face or colors.window_face)
+  if surface and colorLuma(surface) > 150 then
+    return 24, 24, 28
+  end
+  if darkRgb then
+    return darkRgb[1], darkRgb[2], darkRgb[3]
+  end
+  return 244, 240, 232
 end
 
 ---Linearly interpolate between two colors.
@@ -152,16 +198,72 @@ function M.blendColor(from, to, amount)
   local b = math.floor((from.blue or 0) + ((to.blue or 0) - (from.blue or 0)) * amount + 0.5)
   local a =
     math.floor((from.alpha or 255) + ((to.alpha or 255) - (from.alpha or 255)) * amount + 0.5)
-  if type(Color) == "function" or type(Color) == "table" then
-    local ok, value = pcall(Color, { r = r, g = g, b = b, a = a })
-    if ok and value then
-      return value
-    end
-  end
-  return { red = r, green = g, blue = b, alpha = a }
+  return M.makeColor(r, g, b, a)
 end
 
 local blendColor = M.blendColor
+
+---Paint a subtle checkerboard pattern inside a rectangle.
+---@param gc GraphicsContext Canvas graphics context.
+---@param rect table Rectangle `{ x, y, width, height }`.
+---@param colors table Theme colors.
+---@param step? integer Checker square size; defaults to 5.
+function M.paintChecker(gc, rect, colors, step)
+  local base = colors.editor_face or colors.window_face
+  local alt = blendColor(base, colors.text or colors.button_normal_text, 0.08)
+  step = step or 5
+  local xEnd = rect.x + rect.width
+  local yEnd = rect.y + rect.height
+  gc.color = alt
+  for y = rect.y, yEnd - 1, step do
+    local parity = ((y - rect.y) // step) % 2
+    for x = rect.x, xEnd - 1, step do
+      if (((x - rect.x) // step) + parity) % 2 == 1 then
+        gc:fillRect(Rectangle(x, y, math.min(step, xEnd - x), math.min(step, yEnd - y)))
+      end
+    end
+  end
+end
+
+---Paint left- and right-aligned header labels with balanced truncation.
+---@param gc GraphicsContext Canvas graphics context.
+---@param left string Left-aligned label.
+---@param right string Right-aligned label.
+---@param options? table Optional `{ prioritizeRight = boolean, rightColor = Color|table }`.
+function M.paintSplitHeader(gc, left, right, options)
+  options = options or {}
+  local colors = gc.theme.color
+  gc.color = colors.window_face
+  gc:fillRect(Rectangle(0, 0, gc.width, gc.height))
+
+  local gap = left ~= "" and right ~= "" and 8 or 0
+  local available = math.max(0, gc.width - gap)
+  local leftWidth = gc:measureText(left).width
+  local rightWidth = gc:measureText(right).width
+  if leftWidth + rightWidth > available then
+    local half = available // 2
+    if options.prioritizeRight then
+      local rightLimit = math.min(rightWidth, math.max(half, available - leftWidth))
+      right = M.fitText(gc, right, rightLimit)
+      rightWidth = gc:measureText(right).width
+      left = M.fitText(gc, left, math.max(0, available - rightWidth))
+    else
+      local leftLimit = math.min(leftWidth, math.max(half, available - rightWidth))
+      left = M.fitText(gc, left, leftLimit)
+      right = M.fitText(gc, right, available - gc:measureText(left).width)
+    end
+  end
+  local rightSize = gc:measureText(right)
+  local textHeight = options.prioritizeRight and (gc:measureText("Ag").height or 8)
+    or gc:measureText(left .. " " .. right).height
+  local y = math.max(0, (gc.height - textHeight) // 2)
+  gc.color = colors.text
+  gc:fillText(left, 0, y)
+  if right ~= "" then
+    gc.color = options.rightColor or colors.text
+    gc:fillText(right, gc.width - rightSize.width, y)
+  end
+end
 
 ---Paint a crisp 1px-bordered pill badge matching Asemode's badge style.
 ---@param gc GraphicsContext Canvas graphics context.
@@ -401,6 +503,20 @@ function M.toolButton(gc, rect, state, clipBottom)
   if clipped then
     gc:restore()
   end
+end
+
+---Paint a compact native tool button with centered text label.
+---@param gc GraphicsContext Canvas graphics context.
+---@param rect Rectangle|table Bounding rectangle.
+---@param label string Button text.
+---@param state string Visual state ("normal", "hot", "pushed", "active").
+---@param enabled boolean Whether the button is enabled.
+function M.paintLabeledButton(gc, rect, label, state, enabled)
+  M.toolButton(gc, rect, state, false)
+  local measured = gc:measureText(label)
+  local textY = rect.y + math.max(0, (rect.height - (measured.height or 8)) // 2)
+  gc.color = M.toolIconColors(gc.theme.color, state, enabled)
+  M.drawCenteredText(gc, rect, label, textY)
 end
 
 ---Paint a native Aseprite floating popup frame (matching `popup_window` style).

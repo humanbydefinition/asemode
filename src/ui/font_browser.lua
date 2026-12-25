@@ -1,28 +1,19 @@
-local Parser = require("src.fonts.parser")
-local Metrics = require("src.core.metrics")
-local Render = require("src.fonts.render")
 local Loader = require("src.fonts.loader")
-local Tileset = require("src.fonts.tileset")
+local Specimen = require("src.fonts.specimen")
+local ScrollableList = require("src.ui.scrollable_list")
 local Theme = require("src.ui.theme")
 local M = {}
 
 M.WIDTH = 326
 M.HEIGHT = 120
-M.MIN_WIDTH = 300
-M.MIN_HEIGHT = 112
 
 local LIST_MIN_WIDTH = 144
 local LIST_MAX_WIDTH = 210
 local LIST_RATIO = 0.45
 local PANE_GAP = 6
-local LIST_INSET = 3
-local LIST_PAD = 5
 local ROW_HEIGHT = 18
-local DEFAULT_VISIBLE_ROWS = math.max(1, math.floor((M.HEIGHT - 2 * LIST_PAD) / ROW_HEIGHT))
-local SCROLL_TRACK_WIDTH = 9
-local SCROLL_WIDTH = 8
-local SCROLL_THUMB_BOTTOM_INSET = 1
-local SCROLL_GAP = 3
+local DEFAULT_VISIBLE_ROWS =
+  math.max(1, math.floor((M.HEIGHT - 2 * ScrollableList.PAD) / ROW_HEIGHT))
 local SPECIMEN_HEIGHT = 82
 local SPECIMEN_META_RESERVE = 62
 local SPECIMEN_ROW_GAP = 3
@@ -33,52 +24,14 @@ local SPECIMEN_REF_WIDTH = (SPECIMEN_REF_CELL + SPECIMEN_COL_GAP) * SPECIMEN_COL
 local SPECIMEN_REF_HEIGHT = SPECIMEN_REF_CELL * 2 + SPECIMEN_ROW_GAP
 local TILESET_REF_WIDTH = SPECIMEN_REF_WIDTH
 local TILESET_REF_HEIGHT = SPECIMEN_REF_HEIGHT
-local SPECIMEN_SAMPLE = { "AaBb 012", "CcDd @#?" }
 local BUTTON_HEIGHT = 18
 local BUTTON_GAP = 4
 local CACHE_LIMIT = 32
+local DARK_SPECIMEN_INK = { 255, 255, 255 }
 
----Compute perceived brightness in [0, 255] for a color.
----@param color Color|table? Color value.
----@return number luma Perceived brightness.
-local function luma(color)
-  if not color then
-    return 0
-  end
-  return 0.299 * (color.red or 0) + 0.587 * (color.green or 0) + 0.114 * (color.blue or 0)
-end
-
----Choose a high-contrast monochrome specimen ink color for the current editor surface.
----@param colors table Theme colors.
----@return integer r Red byte.
----@return integer g Green byte.
----@return integer b Blue byte.
-local function specimenInkRgb(colors)
-  local surface = colors and (colors.editor_face or colors.window_face)
-  if surface and luma(surface) > 150 then
-    return 24, 24, 28
-  end
-  return 255, 255, 255
-end
-
----Blend two RGB colors into a Color object or table.
----@param a Color|table First color.
----@param b Color|table Second color.
----@param t number Blend factor in [0, 1].
----@return Color|table blended Blended color.
-local function blend(a, b, t)
-  local r = math.floor((a.red or 0) + ((b.red or 0) - (a.red or 0)) * t + 0.5)
-  local g = math.floor((a.green or 0) + ((b.green or 0) - (a.green or 0)) * t + 0.5)
-  local bl = math.floor((a.blue or 0) + ((b.blue or 0) - (a.blue or 0)) * t + 0.5)
-  local al = math.floor((a.alpha or 255) + ((b.alpha or 255) - (a.alpha or 255)) * t + 0.5)
-  if type(Color) == "function" or type(Color) == "table" then
-    local ok, value = pcall(Color, { r = r, g = g, b = bl, a = al })
-    if ok and value then
-      return value
-    end
-  end
-  return { red = r, green = g, blue = bl, alpha = al }
-end
+local blend = Theme.blendColor
+local paintBadgePill = Theme.paintBadgePill
+local inRect = Theme.inRect
 
 ---Return a clean display title without redundant parenthesized type suffixes.
 ---@param entry table Catalog entry.
@@ -88,40 +41,6 @@ local function cleanDisplayName(entry)
   local cleaned =
     raw:gsub("%s*%(Tileset%s*·%s*User%)$", ""):gsub("%s*%(Tileset%)$", ""):gsub("%s*%(User%)$", "")
   return cleaned ~= "" and cleaned or raw
-end
-
----Paint a crisp 1px-bordered pill badge matching Asemode's footer size pill style.
----@param gc GraphicsContext Canvas graphics context.
----@param x integer Pill left edge.
----@param y integer Pill top edge.
----@param width integer Pill width.
----@param height integer Pill height.
----@param label string Badge text.
----@param borderColor Color|table Border color.
----@param fillColor Color|table Interior fill color.
----@param textColor Color|table Label text color.
-local function paintBadgePill(gc, x, y, width, height, label, borderColor, fillColor, textColor)
-  gc.color = borderColor
-  gc:fillRect(Rectangle(x, y, width, height))
-  gc.color = fillColor
-  gc:fillRect(Rectangle(x + 1, y + 1, math.max(0, width - 2), math.max(0, height - 2)))
-  gc.color = textColor
-  local measured = gc:measureText(label)
-  local textY = y + math.max(0, (height - (measured.height or 8)) // 2) + 1
-  Theme.drawCenteredText(gc, { x = x, y = y, width = width, height = height }, label, textY)
-end
-
----Check whether a point falls inside a rectangle.
----@param x number Pointer X.
----@param y number Pointer Y.
----@param rect table? Rectangle `{ x, y, width, height }`.
----@return boolean inside True when inside bounds.
-local function inRect(x, y, rect)
-  return rect ~= nil
-    and x >= rect.x
-    and y >= rect.y
-    and x < rect.x + rect.width
-    and y < rect.y + rect.height
 end
 
 ---Determine the concise badge text for a catalog entry.
@@ -153,87 +72,12 @@ end
 ---@return integer? glyphCount Total mapped glyphs in font.
 ---@return table? cellDimensions Default cell dimensions `{ width, height }` at 8px.
 function M.renderSfntSpecimen(bytes, inkR, inkG, inkB)
-  if type(Image) ~= "function" and type(Image) ~= "table" then
-    return nil, nil
-  end
-  local ok, font = pcall(Parser.parse, bytes)
-  if not ok or not font then
-    return nil, nil
-  end
-  local glyphCount = 0
-  for _ in pairs(font.mapping or {}) do
-    glyphCount = glyphCount + 1
-  end
-  local rows, supported, maxCols = {}, {}, 0
-  for _, line in ipairs(SPECIMEN_SAMPLE) do
-    local row = {}
-    for _, cp in utf8.codes(line) do
-      local key = utf8.char(cp)
-      row[#row + 1] = key
-      if font.mapping[cp] then
-        supported[#supported + 1] = key
-      end
-    end
-    rows[#rows + 1] = row
-    maxCols = math.max(maxCols, #row)
-  end
-  if #supported < 3 then
-    -- Symbol or non-ASCII font: fall back to first 16 mapped visible glyphs.
-    rows, supported, maxCols = { {}, {} }, {}, 0
-    local cps = {}
-    for cp in pairs(font.mapping or {}) do
-      if cp > 32 then
-        cps[#cps + 1] = cp
-      end
-    end
-    table.sort(cps)
-    for i = 1, math.min(16, #cps) do
-      local key = utf8.char(cps[i])
-      local rowIndex = i <= 8 and 1 or 2
-      rows[rowIndex][#rows[rowIndex] + 1] = key
-      supported[#supported + 1] = key
-      maxCols = math.max(maxCols, #rows[rowIndex])
-    end
-  end
-  local keys = table.concat(supported)
-  if keys == "" or maxCols == 0 then
-    return nil, glyphCount
-  end
-  local glyphs = font:characters(keys)
-  local profile = Metrics.measure(font, glyphs, { pixelSize = 8 })
-  local masks = {}
-  local pc = app and app.pixelColor
-  for _, glyph in ipairs(glyphs) do
-    local mask = Render.mask(glyph, profile)
-    if mask and pc and (inkR ~= 255 or inkG ~= 255 or inkB ~= 255) then
-      for pixel in mask:pixels() do
-        local a = pc.rgbaA(pixel())
-        if a > 0 then
-          pixel(pc.rgba(inkR, inkG, inkB, a))
-        end
-      end
-    end
-    masks[glyph.glyphKey] = mask
-  end
-  local rowCount = #rows[2] > 0 and 2 or 1
-  local imgW = math.max(1, (profile.cellWidth + SPECIMEN_COL_GAP) * maxCols - SPECIMEN_COL_GAP)
-  local imgH = math.max(1, profile.cellHeight * rowCount + SPECIMEN_ROW_GAP * (rowCount - 1))
-  local image = Image(imgW, imgH, ColorMode.RGB)
-  for rowIndex = 1, rowCount do
-    for colIndex, key in ipairs(rows[rowIndex]) do
-      local mask = masks[key]
-      if mask then
-        image:drawImage(
-          mask,
-          Point(
-            (colIndex - 1) * (profile.cellWidth + SPECIMEN_COL_GAP),
-            (rowIndex - 1) * (profile.cellHeight + SPECIMEN_ROW_GAP)
-          )
-        )
-      end
-    end
-  end
-  return image, glyphCount, { width = profile.cellWidth, height = profile.cellHeight }
+  return Specimen.renderSfnt(bytes, {
+    inkR = inkR,
+    inkG = inkG,
+    inkB = inkB,
+    fallbackToMapped = true,
+  })
 end
 
 ---Render a compact specimen image for a decoded tileset payload.
@@ -244,108 +88,7 @@ end
 ---@param inkB integer Remap ink blue.
 ---@return Image? image Rendered specimen image.
 function M.renderTilesetSpecimen(data, colorMode, inkR, inkG, inkB)
-  if type(Image) ~= "function" and type(Image) ~= "table" then
-    return nil
-  end
-  if not (data and data.tileWidth and data.tileHeight and data.characters) then
-    return nil
-  end
-  local tilePixels = data.tilePixels
-  if not tilePixels and data.rleBytes and data.byteLength then
-    tilePixels = Tileset.decodeRle(data.rleBytes, data.byteLength)
-  end
-  if type(tilePixels) ~= "string" then
-    return nil
-  end
-  local tw, th = data.tileWidth, data.tileHeight
-  local tileBytes = tw * th * 4
-  local count = #data.characters
-  if count == 0 or #tilePixels < tileBytes then
-    return nil
-  end
-  local byChar = {}
-  for i, ch in ipairs(data.characters) do
-    byChar[ch] = i
-  end
-  local indices, seen = {}, {}
-  local maskMode = data.defaultMaskMode or "textmode"
-  local function isVisible(i)
-    if not i or i < 1 or i > count then
-      return false
-    end
-    local base = (i - 1) * tileBytes
-    if base + tileBytes > #tilePixels then
-      return false
-    end
-    for p = base + 1, base + tileBytes, 4 do
-      local r, g, b, a = tilePixels:byte(p, p + 3)
-      if
-        a > 0
-        and (
-          colorMode == "native"
-          or maskMode == "alpha"
-          or (0.299 * r + 0.587 * g + 0.114 * b) > 127.5
-        )
-      then
-        return true
-      end
-    end
-    return false
-  end
-  local supported = 0
-  for _, line in ipairs(SPECIMEN_SAMPLE) do
-    for _, cp in utf8.codes(line) do
-      local ch = utf8.char(cp)
-      local i = ch ~= " " and byChar[ch] or nil
-      if isVisible(i) then
-        supported = supported + 1
-        indices[#indices + 1] = i - 1
-      else
-        indices[#indices + 1] = false
-      end
-    end
-  end
-  if supported < 3 then
-    indices = {}
-    for i = 1, count do
-      if #indices >= 16 then
-        break
-      end
-      if not seen[i] and isVisible(i) then
-        seen[i] = true
-        indices[#indices + 1] = i - 1
-      end
-    end
-    if #indices == 0 then
-      return nil
-    end
-  end
-  local cols = math.min(SPECIMEN_COLS, #indices)
-  local rows = #indices > SPECIMEN_COLS and 2 or 1
-  local img = Image(
-    cols * tw + (cols - 1) * SPECIMEN_COL_GAP,
-    rows * th + (rows - 1) * SPECIMEN_ROW_GAP,
-    ColorMode.RGB
-  )
-  local pc = app and app.pixelColor
-  for n, sheetIndex in ipairs(indices) do
-    local col = (n - 1) % 8
-    local row = (n - 1) // 8
-    local tileImg = sheetIndex ~= false
-      and Tileset.renderTileImage(tilePixels, sheetIndex, tw, th, tw, th, colorMode, maskMode)
-    if tileImg and pc then
-      if colorMode ~= "native" and (inkR ~= 255 or inkG ~= 255 or inkB ~= 255) then
-        for pixel in tileImg:pixels() do
-          local a = pc.rgbaA(pixel())
-          if a > 0 then
-            pixel(pc.rgba(inkR, inkG, inkB, a))
-          end
-        end
-      end
-      img:drawImage(tileImg, Point(col * (tw + SPECIMEN_COL_GAP), row * (th + SPECIMEN_ROW_GAP)))
-    end
-  end
-  return img
+  return Specimen.renderTileset(data, colorMode, inkR, inkG, inkB)
 end
 
 ---Compute uniform display scale and dimensions for a specimen image inside the preview well.
@@ -369,33 +112,17 @@ function M.specimenScale(assetKind, specimenW, specimenH, availW, availH)
     math.max(1, math.floor(specimenH * scale))
 end
 
----Paint a subtle checkerboard pattern inside a rectangle for RGBA tileset previews.
----@param gc GraphicsContext Canvas graphics context.
----@param rect table Interior bounds `{ x, y, width, height }`.
----@param colors table Theme colors.
-local function paintCheckerboard(gc, rect, colors)
-  local base = colors.editor_face or colors.window_face
-  local alt = blend(base, colors.text or colors.button_normal_text, 0.08)
-  local step = 6
-  local xEnd = rect.x + rect.width
-  local yEnd = rect.y + rect.height
-  gc.color = alt
-  for y = rect.y, yEnd - 1, step do
-    local rowParity = ((y - rect.y) // step) % 2
-    for x = rect.x, xEnd - 1, step do
-      if (((x - rect.x) // step) + rowParity) % 2 == 1 then
-        gc:fillRect(Rectangle(x, y, math.min(step, xEnd - x), math.min(step, yEnd - y)))
-      end
-    end
-  end
-end
-
 ---Create a stateful Studio Browser canvas controller for fonts and tilesets.
 ---@param options table `{ library, geometry, onSelect, onOpenLink, onActivate, tooltip }`.
 ---@return table browser FontBrowser instance.
 function M.new(options)
   options = options or {}
   local library = options.library
+  local list = ScrollableList.new({
+    rowHeight = ROW_HEIGHT,
+    wheelStep = 2,
+    defaultPage = DEFAULT_VISIBLE_ROWS,
+  })
   local self = {
     entries = {},
     filtered = {},
@@ -410,7 +137,6 @@ function M.new(options)
     pressedButton = nil,
     scrollbarHot = false,
     draggingScrollbar = false,
-    dragGrabY = 0,
     lastClickKey = nil,
     lastClickTime = 0,
     specimenCache = {},
@@ -419,6 +145,13 @@ function M.new(options)
     cellDimensions = {},
     layout = nil,
   }
+
+  local function syncFromList()
+    self.scroll = list.scroll
+    self.hoverIndex = list.hoverIndex
+    self.scrollbarHot = list.scrollbarHot
+    self.draggingScrollbar = list.dragging
+  end
 
   local function entryKey(entry)
     return entry and (entry.kind .. ":" .. entry.id) or nil
@@ -619,7 +352,7 @@ function M.new(options)
     if not entry then
       return nil
     end
-    local inkR, inkG, inkB = specimenInkRgb(colors)
+    local inkR, inkG, inkB = Theme.specimenInkRgb(colors, DARK_SPECIMEN_INK)
     local mode = entry.assetKind == "tileset" and self.tilesetColorMode or "sfnt"
     local cacheKey = string.format("%s|%s|%d,%d,%d", entryKey(entry), mode, inkR, inkG, inkB)
     local cached = self.specimenCache[cacheKey]
@@ -680,7 +413,7 @@ function M.new(options)
       height = math.max(20, height - specH - 4),
     }
 
-    local innerListH = math.max(ROW_HEIGHT, height - 2 * LIST_PAD)
+    local innerListH = math.max(ROW_HEIGHT, height - 2 * ScrollableList.PAD)
     local visibleRows = math.max(1, math.floor(innerListH / ROW_HEIGHT))
     local previous = self.layout
     local selectedIndex
@@ -698,44 +431,12 @@ function M.new(options)
         selectedIndex = nil
       end
     end
-    local maxScroll = math.max(0, #self.filtered - visibleRows, self.scrollFloor or 0)
-    self.scroll = math.max(0, math.min(maxScroll, self.scroll))
-    if selectedIndex then
-      self.scroll =
-        math.max(0, math.min(maxScroll, math.max(self.scroll, selectedIndex - visibleRows)))
-    end
-    local needsScroll = #self.filtered > visibleRows
-    local rowAreaW = listW - 2 * LIST_PAD - (needsScroll and (SCROLL_TRACK_WIDTH + SCROLL_GAP) or 0)
-    local scrollTrack = needsScroll
-        and {
-          x = listW - LIST_PAD - SCROLL_TRACK_WIDTH,
-          y = LIST_PAD,
-          width = SCROLL_TRACK_WIDTH,
-          height = innerListH,
-        }
-      or nil
-    local scrollThumb, scrollTravel
-    if scrollTrack then
-      -- Aseprite's mini_scrollbar_thumb 9-slice includes 1px transparent top/left
-      -- padding but is opaque on its bottom/right edges; reserve 1px at the bottom
-      -- of the track (mirroring SCROLL_TRACK_WIDTH - SCROLL_WIDTH horizontally) so
-      -- the black rail frames the thumb symmetrically on all four sides.
-      local trackUsableH = math.max(1, scrollTrack.height - SCROLL_THUMB_BOTTOM_INSET)
-      local thumbH = math.min(
-        trackUsableH,
-        math.max(18, math.floor(trackUsableH * (visibleRows / math.max(1, #self.filtered))) + 2)
-      )
-      local travel = math.max(0, trackUsableH - thumbH)
-      local ratio = maxScroll > 0 and (self.scroll / maxScroll) or 0
-      local thumbY = scrollTrack.y + math.floor(travel * ratio + 0.5)
-      scrollThumb = {
-        x = scrollTrack.x,
-        y = thumbY,
-        width = SCROLL_WIDTH,
-        height = thumbH,
-      }
-      scrollTravel = travel
-    end
+    list.scroll = self.scroll
+    local listLayout = list:computeLayout(listRect, #self.filtered, ROW_HEIGHT, {
+      scrollFloor = self.scrollFloor,
+      keepVisibleIndex = selectedIndex,
+    })
+    syncFromList()
 
     -- Compute clickable link buttons at bottom of metadata pane
     local buttons = {}
@@ -774,13 +475,13 @@ function M.new(options)
       listRect = listRect,
       specRect = specRect,
       metaRect = metaRect,
-      rowX = LIST_PAD,
-      rowY = LIST_PAD,
-      rowW = math.max(20, rowAreaW),
-      visibleRows = visibleRows,
-      scrollTrack = scrollTrack,
-      scrollThumb = scrollThumb,
-      scrollTravel = scrollTravel,
+      rowX = listLayout.rowX,
+      rowY = listLayout.rowY,
+      rowW = listLayout.rowW,
+      visibleRows = listLayout.visibleRows,
+      scrollTrack = listLayout.track,
+      scrollThumb = listLayout.thumb,
+      scrollTravel = listLayout.travel,
       buttons = buttons,
     }
     self.layout = layout
@@ -802,18 +503,9 @@ function M.new(options)
 
     -- 1. Left pane: Scrollable asset list using native sunken chrome + window_face contrast
     local lr = layout.listRect
-    gc:drawThemeRect("sunken_normal", Rectangle(lr.x, lr.y, lr.width, lr.height))
-    gc.color = colors.window_face
-    gc:fillRect(
-      Rectangle(
-        lr.x + LIST_INSET,
-        lr.y + LIST_INSET,
-        math.max(0, lr.width - 2 * LIST_INSET),
-        math.max(0, lr.height - 2 * LIST_INSET)
-      )
-    )
     local mutedText = blend(colors.window_face, colors.text or colors.button_normal_text, 0.58)
     local subtleBorder = Theme.disabledIconColor(colors)
+    ScrollableList.paintSurface(gc, lr)
     if #self.filtered == 0 then
       gc.color = mutedText
       if options.libraryEmptyState then
@@ -835,9 +527,6 @@ function M.new(options)
       end
     else
       local selectedKey = self.selectedKey
-      local selectedFill = blend(colors.window_face, colors.selected or colors.text, 0.16)
-      local selectedEdge = blend(colors.window_face, colors.selected or colors.text, 0.36)
-      local hoverFill = blend(colors.window_face, colors.text or colors.selected, 0.08)
       for row = 0, layout.visibleRows - 1 do
         local idx = self.scroll + row + 1
         local entry = self.filtered[idx]
@@ -847,22 +536,15 @@ function M.new(options)
         local ry = layout.rowY + row * ROW_HEIGHT
         local isSelected = entryKey(entry) == selectedKey
         local isHover = self.hoverIndex == idx
-        local rowFill = colors.window_face
-        if isSelected then
-          rowFill = selectedFill
-          gc.color = selectedFill
-          gc:fillRect(Rectangle(layout.rowX, ry, layout.rowW, ROW_HEIGHT))
-          gc.color = selectedEdge
-          gc:fillRect(Rectangle(layout.rowX, ry, layout.rowW, 1))
-          gc:fillRect(Rectangle(layout.rowX, ry + ROW_HEIGHT - 1, layout.rowW, 1))
-          gc:fillRect(Rectangle(layout.rowX + layout.rowW - 1, ry, 1, ROW_HEIGHT))
-          gc.color = colors.selected
-          gc:fillRect(Rectangle(layout.rowX, ry, 2, ROW_HEIGHT))
-        elseif isHover then
-          rowFill = hoverFill
-          gc.color = hoverFill
-          gc:fillRect(Rectangle(layout.rowX, ry, layout.rowW, ROW_HEIGHT))
-        end
+        local rowFill = ScrollableList.paintRowChrome(
+          gc,
+          layout.rowX,
+          ry,
+          layout.rowW,
+          ROW_HEIGHT,
+          isSelected,
+          isHover
+        )
 
         local badge = entryBadge(entry)
         local badgeW = gc:measureText(badge).width + 6
@@ -882,27 +564,7 @@ function M.new(options)
       end
 
       -- Native Aseprite mini_scrollbar (identical to main Asemode panel)
-      if layout.scrollTrack and layout.scrollThumb then
-        local suffix = (self.scrollbarHot or self.draggingScrollbar) and "_hot" or ""
-        gc:drawThemeRect(
-          "mini_scrollbar_bg" .. suffix,
-          Rectangle(
-            layout.scrollTrack.x,
-            layout.scrollTrack.y,
-            layout.scrollTrack.width,
-            layout.scrollTrack.height
-          )
-        )
-        gc:drawThemeRect(
-          "mini_scrollbar_thumb" .. suffix,
-          Rectangle(
-            layout.scrollThumb.x,
-            layout.scrollThumb.y,
-            layout.scrollThumb.width,
-            layout.scrollThumb.height
-          )
-        )
-      end
+      ScrollableList.paintScrollbar(gc, list.layout, self.scrollbarHot or self.draggingScrollbar)
     end
 
     -- 2. Right pane top: Live Specimen Well
@@ -923,7 +585,7 @@ function M.new(options)
         height = math.max(1, layout.specRect.height - 6),
       }
       if entry.assetKind == "tileset" and self.tilesetColorMode == "native" then
-        paintCheckerboard(gc, innerSpec, colors)
+        Theme.paintChecker(gc, innerSpec, colors, 6)
       end
       local specimen = resolveSpecimen(entry, colors)
       if specimen then
@@ -1024,30 +686,6 @@ function M.new(options)
     end
   end
 
-  ---Locate list index under pointer coordinates.
-  ---@param x number Pointer X.
-  ---@param y number Pointer Y.
-  ---@return integer? index 1-based filtered list index.
-  local function hitListIndex(x, y)
-    local layout = self.layout
-    if not layout then
-      return nil
-    end
-    if
-      x >= layout.rowX
-      and x < layout.rowX + layout.rowW
-      and y >= layout.rowY
-      and y < layout.rowY + layout.visibleRows * ROW_HEIGHT
-    then
-      local row = math.floor((y - layout.rowY) / ROW_HEIGHT)
-      local idx = self.scroll + row + 1
-      if idx >= 1 and idx <= #self.filtered then
-        return idx
-      end
-    end
-    return nil
-  end
-
   ---Locate interactive link button under pointer coordinates.
   ---@param x number Pointer X.
   ---@param y number Pointer Y.
@@ -1069,33 +707,15 @@ function M.new(options)
   ---@param ev table Mouse event `{ x, y, button }`.
   ---@return boolean dirty True if canvas needs repaint.
   function self:handleMouseDown(ev)
-    local layout = self.layout
-    if not layout then
+    if not self.layout then
       return false
     end
-    if layout.scrollTrack and inRect(ev.x, ev.y, layout.scrollTrack) then
+    list.scroll = self.scroll
+    local kind, idx = list:handleMouseDown(ev, #self.filtered)
+    if kind == "scrollbar" then
       self.scrollFloor = nil
-      if
-        layout.scrollThumb
-        and ev.y >= layout.scrollThumb.y
-        and ev.y < layout.scrollThumb.y + layout.scrollThumb.height
-      then
-        self.draggingScrollbar = true
-        self.dragGrabY = ev.y - layout.scrollThumb.y
-      elseif layout.scrollThumb then
-        local travel = layout.scrollTravel or 0
-        local maxScroll = math.max(0, #self.filtered - layout.visibleRows)
-        if travel > 0 and maxScroll > 0 then
-          local rel = math.max(
-            0,
-            math.min(travel, ev.y - layout.scrollTrack.y - layout.scrollThumb.height / 2)
-          )
-          self.scroll = math.floor((rel / travel) * maxScroll + 0.5)
-        else
-          self.scroll = 0
-        end
-        clampScroll()
-      end
+      syncFromList()
+      clampScroll()
       return true
     end
     local btn = hitButton(ev.x, ev.y)
@@ -1103,8 +723,7 @@ function M.new(options)
       self.pressedButton = btn.id
       return true
     end
-    local idx = hitListIndex(ev.x, ev.y)
-    if idx then
+    if kind == "row" and idx then
       local entry = self.filtered[idx]
       local key = entryKey(entry)
       local now = os.clock()
@@ -1132,36 +751,21 @@ function M.new(options)
   ---@param ev table Mouse event `{ x, y }`.
   ---@return boolean dirty True if canvas needs repaint.
   function self:handleMouseMove(ev)
-    local layout = self.layout
-    if not layout then
+    if not self.layout then
       return false
     end
-    if self.draggingScrollbar and layout.scrollTrack and layout.scrollThumb then
-      local travel = layout.scrollTravel or 0
-      if travel <= 0 then
-        return false
-      end
-      local rel = math.max(0, math.min(travel, ev.y - layout.scrollTrack.y - self.dragGrabY))
-      local maxScroll = math.max(0, #self.filtered - layout.visibleRows)
-      local nextScroll = math.floor((rel / travel) * maxScroll + 0.5)
-      if nextScroll ~= self.scroll then
-        self.scroll = nextScroll
+    list.scroll = self.scroll
+    local listDirty, draggingNow = list:handleMouseMove(ev, #self.filtered)
+    syncFromList()
+    if draggingNow then
+      if listDirty then
         clampScroll()
-        return true
       end
-      return false
+      return listDirty
     end
-    local nextScrollHot = layout.scrollTrack ~= nil and inRect(ev.x, ev.y, layout.scrollTrack)
-    local nextHoverIndex = nextScrollHot and nil or hitListIndex(ev.x, ev.y)
     local btn = hitButton(ev.x, ev.y)
     local nextHoverBtn = btn and btn.id or nil
-    if
-      nextScrollHot ~= self.scrollbarHot
-      or nextHoverIndex ~= self.hoverIndex
-      or nextHoverBtn ~= self.hoverButton
-    then
-      self.scrollbarHot = nextScrollHot
-      self.hoverIndex = nextHoverIndex
+    if listDirty or nextHoverBtn ~= self.hoverButton then
       self.hoverButton = nextHoverBtn
       return true
     end
@@ -1172,11 +776,8 @@ function M.new(options)
   ---@param ev table Mouse event `{ x, y }`.
   ---@return boolean dirty True if canvas needs repaint.
   function self:handleMouseUp(ev)
-    local dirty = false
-    if self.draggingScrollbar then
-      self.draggingScrollbar = false
-      dirty = true
-    end
+    local dirty = list:handleMouseUp()
+    syncFromList()
     if self.pressedButton then
       local pressed = self.pressedButton
       self.pressedButton = nil
@@ -1193,19 +794,14 @@ function M.new(options)
   ---@param ev table Wheel event `{ x, y, deltaY }`.
   ---@return boolean dirty True if scroll offset changed.
   function self:handleWheel(ev)
-    local layout = self.layout
-    if not layout or not inRect(ev.x, ev.y, layout.listRect) then
+    if not self.layout then
       return false
     end
-    local delta = ev.deltaY or 0
-    if delta == 0 then
-      return false
-    end
-    local prev = self.scroll
     self.scrollFloor = nil
-    self.scroll = self.scroll + (delta > 0 and 2 or -2)
-    clampScroll()
-    return self.scroll ~= prev
+    list.scroll = self.scroll
+    local dirty = list:handleWheel(ev, #self.filtered, self.layout.listRect)
+    syncFromList()
+    return dirty
   end
 
   ---Handle keyboard navigation events on the canvas.
@@ -1222,24 +818,8 @@ function M.new(options)
         break
       end
     end
-    local page = self.layout and self.layout.visibleRows or DEFAULT_VISIBLE_ROWS
-    local nextIndex = current
-    if ev.code == "ArrowUp" then
-      nextIndex = math.max(1, current - 1)
-    elseif ev.code == "ArrowDown" then
-      nextIndex = math.min(#self.filtered, current + 1)
-    elseif ev.code == "Home" then
-      nextIndex = 1
-    elseif ev.code == "End" then
-      nextIndex = #self.filtered
-    elseif ev.code == "PageUp" then
-      nextIndex = math.max(1, current - page)
-    elseif ev.code == "PageDown" then
-      nextIndex = math.min(#self.filtered, current + page)
-    else
-      return false
-    end
-    if nextIndex == current then
+    local handled, nextIndex = list:handleKeyDown(ev, #self.filtered, current)
+    if not handled or not nextIndex or nextIndex == current then
       return false
     end
     self.scrollFloor = nil
@@ -1253,6 +833,52 @@ function M.new(options)
   end
 
   return self
+end
+
+---Attach a FontBrowser canvas with standard paint, pointer, wheel, and key handlers.
+---@param d Dialog Target dialog.
+---@param id string Canvas widget ID.
+---@param browser table Browser controller returned by `M.new`.
+---@param options? table Optional `{ width, height, guard }`.
+---@return Dialog dialog Target dialog for chaining.
+function M.attachCanvas(d, id, browser, options)
+  options = options or {}
+  local paintFn = function(ev)
+    browser:paint(ev.context)
+  end
+  return d:canvas({
+    id = id,
+    width = options.width or M.WIDTH,
+    height = options.height or M.HEIGHT,
+    hexpand = true,
+    vexpand = true,
+    onpaint = options.guard and options.guard(paintFn) or paintFn,
+    onmousedown = function(ev)
+      if browser:handleMouseDown(ev) then
+        d:repaint()
+      end
+    end,
+    onmousemove = function(ev)
+      if browser:handleMouseMove(ev) then
+        d:repaint()
+      end
+    end,
+    onmouseup = function(ev)
+      if browser:handleMouseUp(ev) then
+        d:repaint()
+      end
+    end,
+    onwheel = function(ev)
+      if browser:handleWheel(ev) then
+        d:repaint()
+      end
+    end,
+    onkeydown = function(ev)
+      if browser:handleKeyDown(ev) then
+        d:repaint()
+      end
+    end,
+  })
 end
 
 return M

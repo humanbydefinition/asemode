@@ -16,57 +16,13 @@ local CHIP_GAP = 4
 local DRAG_THRESHOLD = 3
 local ZOOM_STEPS = { 0.5, 1, 2, 3, 4, 6, 8 }
 
----Create a Color value with explicit RGBA channels.
----@param r integer Red byte.
----@param g integer Green byte.
----@param b integer Blue byte.
----@param a integer Alpha byte.
----@return Color|table color Color instance or table.
-function M.makeColor(r, g, b, a)
-  if type(Color) == "function" or type(Color) == "table" then
-    local ok, value = pcall(Color, { r = r, g = g, b = b, a = a })
-    if ok and value then
-      return value
-    end
-  end
-  return { red = r, green = g, blue = b, alpha = a }
-end
+M.makeColor = Theme.makeColor
+M.blend = Theme.blendColor
+M.specimenInkRgb = Theme.specimenInkRgb
+M.paintChecker = Theme.paintChecker
+M.paintBadgePill = Theme.paintBadgePill
 
----Blend two RGBA colors linearly.
----@param a Color|table First color.
----@param b Color|table Second color.
----@param t number Blend ratio in [0, 1].
----@return Color|table blended Blended color.
-function M.blend(a, b, t)
-  local r = math.floor((a.red or 0) + ((b.red or 0) - (a.red or 0)) * t + 0.5)
-  local g = math.floor((a.green or 0) + ((b.green or 0) - (a.green or 0)) * t + 0.5)
-  local bl = math.floor((a.blue or 0) + ((b.blue or 0) - (a.blue or 0)) * t + 0.5)
-  local al = math.floor((a.alpha or 255) + ((b.alpha or 255) - (a.alpha or 255)) * t + 0.5)
-  return M.makeColor(r, g, bl, al)
-end
-
----Compute perceived brightness in [0, 255] for a color.
----@param color Color|table? Color value.
----@return number luma Perceived brightness.
-local function colorLuma(color)
-  if not color then
-    return 0
-  end
-  return 0.299 * (color.red or 0) + 0.587 * (color.green or 0) + 0.114 * (color.blue or 0)
-end
-
----Choose high-contrast monochrome ink RGB values for the active editor surface.
----@param colors table Theme colors.
----@return integer r Red byte.
----@return integer g Green byte.
----@return integer b Blue byte.
-function M.specimenInkRgb(colors)
-  local surface = colors and (colors.editor_face or colors.window_face)
-  if surface and colorLuma(surface) > 150 then
-    return 24, 24, 28
-  end
-  return 244, 240, 232
-end
+local inRect = Theme.inRect
 
 ---Format a single Unicode character as its U+XXXX codepoint for readouts.
 ---The character itself is never painted. The UI font cannot render many glyphs reliably.
@@ -95,49 +51,6 @@ function M.unicodeName(ch)
     return ""
   end
   return UnicodeNames.name(cp) or string.format("U+%04X", cp)
-end
-
----Paint a subtle checkerboard pattern inside a rectangle.
----@param gc GraphicsContext Canvas graphics context.
----@param rect table Rectangle `{ x, y, width, height }`.
----@param colors table Theme colors.
----@param step? integer Checker square size; defaults to 5.
-function M.paintChecker(gc, rect, colors, step)
-  local base = colors.editor_face or colors.window_face
-  local alt = M.blend(base, colors.text or colors.button_normal_text, 0.08)
-  step = step or 5
-  local xEnd = rect.x + rect.width
-  local yEnd = rect.y + rect.height
-  gc.color = alt
-  for y = rect.y, yEnd - 1, step do
-    local parity = ((y - rect.y) // step) % 2
-    for x = rect.x, xEnd - 1, step do
-      if (((x - rect.x) // step) + parity) % 2 == 1 then
-        gc:fillRect(Rectangle(x, y, math.min(step, xEnd - x), math.min(step, yEnd - y)))
-      end
-    end
-  end
-end
-
----Paint a crisp 1px-bordered metadata chip matching Asemode's badge style.
----@param gc GraphicsContext Canvas graphics context.
----@param x integer Chip left edge.
----@param y integer Chip top edge.
----@param width integer Chip width.
----@param height integer Chip height.
----@param label string Chip text.
----@param borderColor Color|table Border color.
----@param fillColor Color|table Fill color.
----@param textColor Color|table Text color.
-function M.paintBadgePill(gc, x, y, width, height, label, borderColor, fillColor, textColor)
-  gc.color = borderColor
-  gc:fillRect(Rectangle(x, y, width, height))
-  gc.color = fillColor
-  gc:fillRect(Rectangle(x + 1, y + 1, math.max(0, width - 2), math.max(0, height - 2)))
-  gc.color = textColor
-  local measured = gc:measureText(label)
-  local textY = y + math.max(0, (height - (measured.height or 8)) // 2) + 1
-  Theme.drawCenteredText(gc, { x = x, y = y, width = width, height = height }, label, textY)
 end
 
 ---Shorten a filename first, then limit the widest badge labels if needed.
@@ -179,19 +92,6 @@ local function chipTextLimit(gc, chips, width)
     remaining = remaining - textWidth
   end
   return width
-end
-
----Check whether a point falls inside a rectangle.
----@param x number Pointer X.
----@param y number Pointer Y.
----@param rect table? Rectangle `{ x, y, width, height }`.
----@return boolean inside True when inside bounds.
-local function inRect(x, y, rect)
-  return rect ~= nil
-    and x >= rect.x
-    and y >= rect.y
-    and x < rect.x + rect.width
-    and y < rect.y + rect.height
 end
 
 local function artworkRect(layout, fitMode)
@@ -830,11 +730,7 @@ function M.new(adapter)
       local textColor = Theme.actionColor(colors, "button_" .. state, btn.enabled)
       M.paintBadgePill(gc, btn.x, btn.y, btn.width, btn.height, btn.label, border, fill, textColor)
     else
-      Theme.toolButton(gc, btn, state, false)
-      local measured = gc:measureText(btn.label)
-      local textY = btn.y + math.max(0, (btn.height - (measured.height or 8)) // 2)
-      gc.color = Theme.toolIconColors(colors, state, btn.enabled)
-      Theme.drawCenteredText(gc, btn, btn.label, textY)
+      Theme.paintLabeledButton(gc, btn, btn.label, state, btn.enabled)
     end
   end
 
@@ -1016,6 +912,38 @@ function M.new(adapter)
   end
 
   return self
+end
+
+local DELEGATED_METHODS = {
+  "handleMouseMove",
+  "handleMouseDown",
+  "handleMouseUp",
+  "handleWheel",
+  "handleTouchMagnify",
+  "handleDoubleClick",
+  "handleKeyDown",
+}
+
+---Install standard preview deck forwarding methods onto an adapter controller.
+---@param target table Public preview controller receiving the methods.
+---@param adapter table Mode adapter implementing `hitTest`.
+---@param deck table Deck controller returned by `M.new`.
+---@param onSync fun() Sync callback invoked after every forwarded interaction or paint.
+function M.delegate(target, adapter, deck, onSync)
+  function target:hitTest(x, y)
+    return adapter:hitTest(x, y, deck.drawRect)
+  end
+  for _, name in ipairs(DELEGATED_METHODS) do
+    target[name] = function(_, ev)
+      local dirty = deck[name](deck, ev)
+      onSync()
+      return dirty
+    end
+  end
+  function target:paint(gc)
+    deck:paint(gc)
+    onSync()
+  end
 end
 
 ---Attach an ImportPreviewDeck canvas widget with full zoom/pan/hover/keyboard handlers.

@@ -1,6 +1,6 @@
-local Metrics = require("src.core.metrics")
+local Metrics = require("src.fonts.metrics")
+local Specimen = require("src.fonts.specimen")
 local Theme = require("src.ui.theme")
-local Render = require("src.fonts.render")
 local M = {}
 M.WIDTH, M.HEIGHT = 180, 100
 M.COMPACT_WIDTH, M.COMPACT_HEIGHT = 180, 70
@@ -73,49 +73,20 @@ end
 function M.prepare(job, sample)
   local p = job.profile
   local extent = { left = 0, right = 0, top = 0, bottom = 0 }
-  local pc = app.pixelColor
   for _, item in ipairs(sample) do
     local glyph = job.glyphs[item.index]
     if item.clipped and glyph.contours and #glyph.contours > 0 then
-      local x = p.originX + (glyph.offsetX or 0)
-      local raw = {
-        left = math.max(0, math.ceil(-(x + glyph.xMin * p.scale))),
-        right = math.max(0, math.ceil(x + glyph.xMax * p.scale - p.cellWidth)),
-        top = math.max(0, math.ceil(glyph.yMax * p.scale - p.baseline)),
-        bottom = math.max(0, math.ceil(p.baseline - glyph.yMin * p.scale - p.cellHeight)),
-      }
-      local padding = {}
-      for _, edge in ipairs({ "left", "right", "top", "bottom" }) do
-        padding[edge] = math.min(OVERFLOW_LIMIT, raw[edge])
-        extent[edge] = math.max(extent[edge], padding[edge])
-      end
-      local width = p.cellWidth + padding.left + padding.right
-      local height = p.cellHeight + padding.top + padding.bottom
-      local raster = Render.mask(glyph, {
-        cellWidth = width,
-        cellHeight = height,
-        originX = p.originX + padding.left,
-        baseline = p.baseline + padding.top,
-        scale = p.scale,
+      local overflow, padding = Specimen.renderOverflow(glyph, p, {
+        padLimit = OVERFLOW_LIMIT,
+        maxAlpha = 255,
       })
-      local overflow = Image(width, height, ColorMode.RGB)
-      for y = 0, height - 1 do
-        for xPixel = 0, width - 1 do
-          if
-            xPixel < padding.left
-            or xPixel >= padding.left + p.cellWidth
-            or y < padding.top
-            or y >= padding.top + p.cellHeight
-          then
-            local alpha = pc.rgbaA(raster:getPixel(xPixel, y))
-            if alpha > 0 then
-              overflow:drawPixel(xPixel, y, pc.rgba(255, 193, 72, alpha))
-            end
-          end
+      if overflow and padding then
+        for _, edge in ipairs({ "left", "right", "top", "bottom" }) do
+          extent[edge] = math.max(extent[edge], padding[edge])
         end
+        item.overflow = overflow
+        item.padding = padding
       end
-      item.overflow = overflow
-      item.padding = padding
     end
   end
   return extent

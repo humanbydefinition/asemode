@@ -13,49 +13,6 @@ M.CANVAS_HEIGHT = ImportPreviewDeck.CANVAS_HEIGHT
 
 local COLOR_LABELS = { "Color-remapped (monochrome)", "Native tile colors (RGBA)" }
 
----Build a cached monochrome preview using the textmode threshold.
----@param sheetImage Image Source tileset sheet image.
----@param inkR integer Monochrome ink red channel.
----@param inkG integer Monochrome ink green channel.
----@param inkB integer Monochrome ink blue channel.
----@return Image? masked Rendered monochrome sheet image, or nil when unsupported in hostless tests.
-local function renderMaskedSheet(sheetImage, inkR, inkG, inkB)
-  local pc = app and app.pixelColor
-  if
-    not (
-      pc
-      and sheetImage
-      and sheetImage.getPixel
-      and (type(Image) == "function" or type(Image) == "table")
-    )
-  then
-    return nil
-  end
-  local w, h = sheetImage.width, sheetImage.height
-  if w <= 0 or h <= 0 or w * h > 1024 * 1024 then
-    return nil
-  end
-  local out = Image(w, h, ColorMode.RGB)
-  local mode = sheetImage.colorMode
-  for y = 0, h - 1 do
-    for x = 0, w - 1 do
-      local p = sheetImage:getPixel(x, y)
-      local r, g, b, a = 0, 0, 0, 0
-      if mode == ColorMode.RGB then
-        r, g, b, a = pc.rgbaR(p), pc.rgbaG(p), pc.rgbaB(p), pc.rgbaA(p)
-      elseif mode == ColorMode.GRAY then
-        local v = pc.grayaV(p)
-        r, g, b, a = v, v, v, pc.grayaA(p)
-      end
-      local lum = 0.299 * r + 0.587 * g + 0.114 * b
-      if a > 0 and lum > 127.5 then
-        out:drawPixel(x, y, pc.rgba(inkR, inkG, inkB, 255))
-      end
-    end
-  end
-  return out
-end
-
 ---Create a stateful live sprite-sheet slicer controller backed by ImportPreviewDeck.
 ---@return table preview Slicer preview controller.
 function M.newPreview()
@@ -128,7 +85,7 @@ function M.newPreview()
     local key = string.format("%s|%d,%d,%d", tostring(self.imagePath), r, g, b)
     if self.maskCacheKey ~= key then
       self.maskCacheKey = key
-      self.maskCacheImage = renderMaskedSheet(self.sheetImage, r, g, b)
+      self.maskCacheImage = Tileset.renderMaskedSheet(self.sheetImage, r, g, b)
     end
     return self.maskCacheImage or self.sheetImage
   end
@@ -543,83 +500,7 @@ function M.newPreview()
     return false
   end
 
-  ---Compute the tile under pointer coordinates in the sheet preview well.
-  ---@param x number Pointer X.
-  ---@param y number Pointer Y.
-  ---@return table? hit Tile descriptor or nil.
-  function self:hitTest(x, y)
-    return adapter:hitTest(x, y, deck.drawRect)
-  end
-
-  ---Handle mouse movement across the preview deck.
-  ---@param ev table Mouse event `{ x, y }`.
-  ---@return boolean dirty True when canvas needs repaint.
-  function self:handleMouseMove(ev)
-    local dirty = deck:handleMouseMove(ev)
-    syncState()
-    return dirty
-  end
-
-  ---Handle mouse down on toolbar buttons or viewport.
-  ---@param ev table Mouse event `{ x, y, button }`.
-  ---@return boolean dirty True when canvas needs repaint.
-  function self:handleMouseDown(ev)
-    local dirty = deck:handleMouseDown(ev)
-    syncState()
-    return dirty
-  end
-
-  ---Handle mouse up on toolbar buttons or viewport.
-  ---@param ev table Mouse event `{ x, y, button }`.
-  ---@return boolean dirty True when canvas needs repaint.
-  function self:handleMouseUp(ev)
-    local dirty = deck:handleMouseUp(ev)
-    syncState()
-    return dirty
-  end
-
-  ---Handle mouse wheel zoom inside the grid viewport.
-  ---@param ev table Mouse wheel event.
-  ---@return boolean dirty True when canvas needs repaint.
-  function self:handleWheel(ev)
-    local dirty = deck:handleWheel(ev)
-    syncState()
-    return dirty
-  end
-
-  ---Handle trackpad pinch zoom inside the grid viewport.
-  ---@param ev table Touch magnify event.
-  ---@return boolean dirty True when canvas needs repaint.
-  function self:handleTouchMagnify(ev)
-    local dirty = deck:handleTouchMagnify(ev)
-    syncState()
-    return dirty
-  end
-
-  ---Handle double-click zoom toggle inside the grid viewport.
-  ---@param ev table Mouse event.
-  ---@return boolean dirty True when canvas needs repaint.
-  function self:handleDoubleClick(ev)
-    local dirty = deck:handleDoubleClick(ev)
-    syncState()
-    return dirty
-  end
-
-  ---Handle keyboard navigation and zoom shortcuts.
-  ---@param ev table Key event.
-  ---@return boolean dirty True when canvas needs repaint.
-  function self:handleKeyDown(ev)
-    local dirty = deck:handleKeyDown(ev)
-    syncState()
-    return dirty
-  end
-
-  ---Paint the Canvas-First Loupe Deck for the tileset slicer.
-  ---@param gc GraphicsContext Canvas graphics context.
-  function self:paint(gc)
-    deck:paint(gc)
-    syncState()
-  end
+  ImportPreviewDeck.delegate(self, adapter, deck, syncState)
 
   return self
 end

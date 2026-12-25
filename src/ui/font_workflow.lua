@@ -4,17 +4,15 @@ local Profile = require("src.document.profile")
 local Loader = require("src.fonts.loader")
 local Edit = require("src.document.edit")
 local Validate = require("src.document.validate")
-local FontNames = require("src.fonts.names")
 local Task = require("src.core.task")
-local Settings = require("src.core.settings")
+local Settings = require("src.session.settings")
 local Controls = require("src.ui.controls")
 local FontPreview = require("src.ui.font_preview")
 local FontBrowser = require("src.ui.font_browser")
 local FontImportPreview = require("src.ui.font_import_preview")
-local WarningIcon = require("src.ui.warning_icon")
-local ImportPreviewDeck = require("src.ui.import_preview_deck")
+local ManageLibraryDialog = require("src.ui.manage_library_dialog")
+local ImportFontDialog = require("src.ui.import_font_dialog")
 local TilesetSlicer = require("src.ui.tileset_slicer")
-local Theme = require("src.ui.theme")
 local M = {}
 
 local FILTER_MAP = {
@@ -31,22 +29,6 @@ local TILESET_COLOR_OPTIONS = {
 local OPTION_LABEL_WIDTH_GRID = 50
 local OPTION_LABEL_WIDTH_FULL = 66
 local FONT_METRICS_LABEL_WIDTH = 36
-
----Check whether a given layer exists within a target sprite.
----@param sprite Sprite? Target sprite.
----@param layer Layer? Candidate layer.
----@return boolean exists True if candidate is among sprite layers.
-local function documentHasLayer(sprite, layer)
-  if not (sprite and sprite.isValid and layer) then
-    return false
-  end
-  for _, candidate in ipairs(Model.layers(sprite)) do
-    if candidate == layer then
-      return true
-    end
-  end
-  return false
-end
 
 ---Choose the default library entry according to saved settings.
 ---@param entries table[] Catalog entries.
@@ -72,79 +54,37 @@ end
 function M.new(deps)
   local library = deps.library
   local self = { libraryViews = {}, tasks = deps.tasks, drawing = deps.drawing }
+  local documentHasLayer = Edit.hasLayer
+  local selectedFramesOnLayer = Edit.selectedFrames
+  local hasLinkedCelOutsideScope = Edit.hasLinkedCelOutsideScope
 
   ---Resolve a frame number in the host or host-free preview tests.
   ---@param frame Frame|integer? Optional frame.
   ---@return integer number 1-based frame number.
-  local function frameNumber(frame)
+  local function resolveFrameNumber(frame)
     return frame and U.frameNumber(frame) or 1
   end
 
-  ---Return the active frame or selected frames on the active layer.
-  ---@param layer Layer Target layer.
-  ---@return integer[] frames Sorted frame numbers.
-  local function selectedFramesOnLayer(layer)
-    local frames, seen = {}, {}
-    local rangeType = rawget(_G, "RangeType")
-    local range = app.range
-    if range and rangeType and range.type == rangeType.CELS then
-      for _, cel in ipairs(range.cels or {}) do
-        local sameLayer = cel.layer == layer
-        if not sameLayer and cel.layer and layer.uuid then
-          sameLayer = cel.layer.uuid == layer.uuid
+  ---Register a library view for refresh notifications and cleanup on close.
+  ---@param d Dialog Dialog owning the view.
+  ---@param refresh fun(selectEntry?: table) Refresh callback.
+  ---@param onClose? fun() Optional cleanup callback.
+  local function registerView(d, refresh, onClose)
+    local view = { dialog = d, refresh = refresh }
+    self.libraryViews[#self.libraryViews + 1] = view
+    if deps.onDialogClose then
+      deps.onDialogClose(d, function()
+        if onClose then
+          onClose()
         end
-        if sameLayer then
-          local number = U.frameNumber(cel.frame)
-          if not seen[number] then
-            seen[number] = true
-            frames[#frames + 1] = number
+        for i = #self.libraryViews, 1, -1 do
+          if self.libraryViews[i] == view then
+            table.remove(self.libraryViews, i)
+            break
           end
         end
-      end
+      end)
     end
-    if #frames == 0 then
-      frames[1] = frameNumber(app.frame)
-    end
-    table.sort(frames)
-    return frames
-  end
-
-  ---Check whether the selected cels link to cels outside the target scope.
-  ---@param sprite Sprite Target document.
-  ---@param layer Layer Target layer.
-  ---@param frames integer[] Target frames.
-  ---@return boolean linked True when at least one linked peer is outside scope.
-  local function hasLinkedCelOutsideScope(sprite, layer, frames)
-    local selected, imageIds = {}, {}
-    for _, frame in ipairs(frames) do
-      selected[tostring(layer.uuid) .. "\0" .. tostring(frame)] = true
-      local cel = layer.cel and layer:cel(frame) or nil
-      if cel then
-        imageIds[cel.image.id] = true
-      end
-    end
-    if next(imageIds) == nil then
-      return false
-    end
-    for _, candidateLayer in ipairs(Model.layers(sprite)) do
-      for _, cel in ipairs(candidateLayer.cels or {}) do
-        if imageIds[cel.image.id] then
-          local key = tostring(candidateLayer.uuid) .. "\0" .. tostring(U.frameNumber(cel.frame))
-          if not selected[key] then
-            return true
-          end
-        end
-      end
-    end
-    return false
-  end
-
-  ---Choose primary and secondary glyphs from a font repertoire.
-  ---@param glyphs table[] Prepared glyphs.
-  ---@return string primary Primary glyph key.
-  ---@return string secondary Secondary glyph key.
-  function self:defaultBrushes(glyphs)
-    return Profile.defaultStamps(glyphs)
   end
 
   ---Add a font catalog selector and register it for library refreshes.
@@ -238,208 +178,13 @@ function M.new(deps)
 
   ---Open dialog for renaming and removing user-imported fonts and tilesets.
   local function manageUserFonts()
-    if deps.focusDialog and deps.focusDialog("manageUserFonts") then
-      return
-    end
-    local d = deps.dialog("Manage User Library", { singleton = "manageUserFonts" })
-    local browser
-
-    local function syncSelection()
-      local entry = browser:selected()
-      local enabled = entry ~= nil and not library.error
-      d:modify({ id = "name", text = entry and entry.name or "", enabled = enabled })
-      d:modify({ id = "rename", enabled = enabled })
-      d:modify({ id = "remove", enabled = enabled })
-      d:repaint()
-    end
-
-    browser = FontBrowser.new({
-      library = library,
-      libraryEmptyState = true,
-      libraryError = function()
-        return library.error ~= nil
-      end,
-      onSelect = syncSelection,
+    ManageLibraryDialog.open(deps, {
+      FontBrowser = FontBrowser,
+      registerView = registerView,
+      refreshLibraries = refreshLibraries,
+      openImportFont = openImportFontDialog,
+      openImportTileset = openImportTilesetDialog,
     })
-
-    local function refresh()
-      local entries = {}
-      for _, entry in ipairs(library:catalog()) do
-        if entry.kind == "user" then
-          entries[#entries + 1] = entry
-        end
-      end
-      browser:clearCache()
-      browser:setEntries(entries, browser:selected())
-      syncSelection()
-      local count, bytes = library:usage()
-      d:modify({
-        id = "usage",
-        text = string.format("%d / 64 items · %.2f / 32 MiB", count, bytes / 1024 / 1024),
-      })
-    end
-
-    local view = { dialog = d, refresh = refresh }
-    self.libraryViews[#self.libraryViews + 1] = view
-    if deps.onDialogClose then
-      deps.onDialogClose(d, function()
-        browser:clearCache()
-        for i = #self.libraryViews, 1, -1 do
-          if self.libraryViews[i] == view then
-            table.remove(self.libraryViews, i)
-            break
-          end
-        end
-      end)
-    end
-
-    d:button({
-      id = "manageImportFont",
-      text = "+ Font..",
-      onclick = deps.guard(function()
-        openImportFontDialog()
-      end),
-    })
-      :samerow()
-      :button({
-        id = "manageImportTileset",
-        text = "+ Tileset..",
-        onclick = deps.guard(function()
-          openImportTilesetDialog()
-        end),
-      })
-      :newrow()
-    d:combobox({
-      id = "userFilter",
-      options = { "All", "Fonts", "Tilesets" },
-      option = "All",
-      hexpand = false,
-      onchange = function()
-        browser:setFilter(FILTER_MAP[d.data.userFilter] or "all")
-        syncSelection()
-      end,
-    })
-      :samerow()
-      :entry({
-        id = "userSearch",
-        text = "",
-        placeholder = "Search fonts & tilesets",
-        hexpand = true,
-        onchange = function()
-          browser:setSearch(d.data.userSearch)
-          syncSelection()
-        end,
-      })
-      :newrow()
-      :canvas({
-        id = "userBrowser",
-        width = FontBrowser.WIDTH,
-        height = FontBrowser.HEIGHT + 18,
-        hexpand = true,
-        vexpand = true,
-        onpaint = deps.guard(function(ev)
-          browser:paint(ev.context)
-        end),
-        onmousedown = function(ev)
-          if browser:handleMouseDown(ev) then
-            d:repaint()
-          end
-        end,
-        onmousemove = function(ev)
-          if browser:handleMouseMove(ev) then
-            d:repaint()
-          end
-        end,
-        onmouseup = function(ev)
-          if browser:handleMouseUp(ev) then
-            d:repaint()
-          end
-        end,
-        onwheel = function(ev)
-          if browser:handleWheel(ev) then
-            d:repaint()
-          end
-        end,
-        onkeydown = function(ev)
-          if browser:handleKeyDown(ev) then
-            d:repaint()
-          end
-        end,
-      })
-      :newrow()
-    Controls.addAlignedLabel(d, "manageNameLabel", "Display name")
-      :samerow()
-      :entry({ id = "name", text = "" })
-      :samerow()
-      :button({
-        id = "rename",
-        text = "Rename",
-        onclick = deps.guard(function()
-          local entry = browser:selected()
-          if not entry then
-            return
-          end
-          library:rename(entry.id, d.data.name)
-          refreshLibraries()
-        end),
-      })
-      :newrow()
-      :label({ id = "usage", text = "" })
-      :samerow()
-      :button({
-        id = "remove",
-        text = "Remove..",
-        onclick = deps.guard(function()
-          local entry = browser:selected()
-          if not entry then
-            return
-          end
-          if
-            app.alert({
-              title = "Remove User Item",
-              text = {
-                "Remove this item from the local Library?",
-                "Existing artwork and source files are preserved.",
-              },
-              buttons = { "Remove", "Cancel" },
-            }) == 1
-          then
-            library:remove(entry.id)
-            refreshLibraries()
-          end
-        end),
-      })
-    if library.error then
-      d:newrow()
-      WarningIcon.add(d, "userLibraryErrorIcon", nil)
-        :samerow()
-        :label({
-          id = "userLibraryError",
-          text = "The saved Library is unreadable. Its original data has been preserved.",
-        })
-        :newrow()
-        :button({
-          id = "resetUserLibrary",
-          text = "Reset User Library",
-          onclick = deps.guard(function()
-            if
-              app.alert({
-                title = "Reset User Library",
-                text = "Discard the unreadable saved font library?",
-                buttons = { "Reset", "Cancel" },
-              }) == 1
-            then
-              library:reset()
-              d:close()
-              refreshLibraries()
-              manageUserFonts()
-            end
-          end),
-        })
-    end
-    refresh()
-    d:show({ wait = false, autoscrollbars = true })
-    d:repaint()
   end
 
   ---Run font preparation jobs and invoke a completion callback.
@@ -769,127 +514,11 @@ function M.new(deps)
 
   ---Open the library-only Import Font (.ttf/.otf) dialog with Canvas-First Loupe Deck preview.
   openImportFontDialog = function()
-    if deps.focusDialog and deps.focusDialog("importFontFile") then
-      return
-    end
-    local d = deps.dialog("Import Font", {
-      singleton = "importFontFile",
-      resizeable = true,
+    ImportFontDialog.open(deps, {
+      Loader = Loader,
+      FontImportPreview = FontImportPreview,
+      refreshLibraries = refreshLibraries,
     })
-    local candidate
-    local fontPreview = FontImportPreview.new()
-
-    if deps.onDialogClose then
-      deps.onDialogClose(d, function()
-        fontPreview:clearCache()
-      end)
-    end
-
-    ---Sync live preview metrics and glyph rasterization with the selected font size.
-    local function syncPreview()
-      fontPreview:setOptions({
-        pixelSize = tonumber(d.data.size) or 8,
-      })
-      d:repaint()
-    end
-
-    ---Inspect the selected font file and load it into the live glyph grid preview.
-    ---@return table inspected Inspected SFNT candidate.
-    local function inspectUpload()
-      local path = d.data.path
-      if not candidate or candidate.path ~= path then
-        candidate = nil
-        fontPreview:setCandidate(nil)
-      end
-      U.check(
-        type(path) == "string"
-          and path ~= ""
-          and (path:lower():match("%.ttf$") ~= nil or path:lower():match("%.otf$") ~= nil),
-        "Choose a .ttf or .otf font file"
-      )
-      if not candidate or candidate.path ~= path then
-        candidate = Loader.inspect(path)
-        d:modify({ id = "displayName", text = candidate.name })
-        fontPreview:setCandidate(candidate)
-        syncPreview()
-      end
-      return candidate
-    end
-
-    local saveUpload = deps.guard(function()
-      U.check(not library.error, "Saved Library unavailable")
-      local uploaded = inspectUpload()
-      local data = d.data
-      local name = U.check(
-        FontNames.clean(data.displayName),
-        "Enter a display name of 1–128 characters without control characters"
-      )
-      local staged = library:stage(uploaded, name)
-      library:commit(staged)
-      if staged.duplicate then
-        app.alert({
-          text = {
-            "This font is already in your Library.",
-            "Its existing name will be used.",
-          },
-        })
-      end
-      refreshLibraries({ id = staged.id, kind = "user" })
-      d:close()
-    end)
-
-    -- Zone 1: Source font file
-    d:label({ text = "Font file", hexpand = false })
-      :samerow()
-      :file({
-        id = "path",
-        title = "Choose a TrueType/OpenType font",
-        open = true,
-        filetypes = { "ttf", "otf" },
-        onchange = deps.guard(inspectUpload),
-      })
-      :newrow()
-
-    -- Zone 2: Full-Width Canvas-First Loupe Deck
-    ImportPreviewDeck.attachCanvas(d, "uploadSpecimen", fontPreview, {
-      width = FontImportPreview.CANVAS_WIDTH,
-      height = FontImportPreview.CANVAS_HEIGHT,
-      vexpand = true,
-    })
-
-    -- Zone 3: Font size preview control
-    d:separator({})
-    Controls.addAlignedLabel(d, "sizeLabel", "Font size"):samerow()
-    deps.controls:addFontSizeInput(d, "8", {
-      compact = true,
-      noLabel = true,
-      onchange = syncPreview,
-    })
-    d:newrow()
-
-    -- Zone 4: Library identity & save action
-    d:separator({})
-    Controls.addAlignedLabel(d, "displayNameLabel", "Display name")
-      :samerow()
-      :entry({ id = "displayName", text = "" })
-      :newrow()
-      :button({
-        id = "cancelUpload",
-        text = "Cancel",
-        onclick = function()
-          d:close()
-        end,
-      })
-      :samerow()
-      :button({
-        id = "saveFontToLibrary",
-        text = "Save to Library",
-        enabled = not library.error,
-        focus = true,
-        onclick = saveUpload,
-      })
-    d:show({ wait = false })
-    d:repaint()
   end
 
   ---Open the library-only Import Tileset dialog with live sprite-sheet slicer preview.
@@ -940,16 +569,11 @@ function M.new(deps)
     local g = target and Model.managed(target) and U.copy(Model.geometry(target)) or nil
     local sprite, layer = target, target and app.layer or nil
     local canReplace = target and Model.textLayer(target, layer) or false
-    local frameNumber = canReplace and frameNumber(app.frame) or nil
+    local activeFrameNumber = canReplace and resolveFrameNumber(app.frame) or nil
     local activeCelProfileId, activeCelOverride
     local selectedFrames = {}
     if canReplace then
-      if Model.celProfileId then
-        activeCelProfileId, activeCelOverride = Model.celProfileId(sprite, layer, frameNumber)
-      else
-        activeCelProfileId = Model.meta(layer).fontProfileId
-        activeCelOverride = false
-      end
+      activeCelProfileId, activeCelOverride = Model.celProfileId(sprite, layer, activeFrameNumber)
       selectedFrames = selectedFramesOnLayer(layer)
     end
     local selectedFramesKey = table.concat(selectedFrames, ",")
@@ -961,7 +585,7 @@ function M.new(deps)
         activeLibrary.target == target
         and activeLibrary.layer == layer
         and activeLibrary.canReplace == canReplace
-        and activeLibrary.frameNumber == frameNumber
+        and activeLibrary.frameNumber == activeFrameNumber
         and activeLibrary.activeCelProfileId == activeCelProfileId
         and activeLibrary.selectedFramesKey == selectedFramesKey
         and sameGrid(activeLibrary.g, g)
@@ -980,58 +604,12 @@ function M.new(deps)
     local context = target and { geometry = g, unmanaged = not g, anchor = layer } or nil
     local currentProfile = canReplace and Profile.index(sprite, activeCelProfileId).profile or nil
     local d = deps.dialog("Fonts & Tilesets", { singleton = libraryKey })
-    local state = {
-      target = target,
-      layer = layer,
-      g = g,
-      canReplace = canReplace,
-      context = context,
-      currentProfile = currentProfile,
-      frameNumber = frameNumber,
-      activeCelProfileId = activeCelProfileId,
-      activeCelOverride = activeCelOverride,
-      selectedFrames = selectedFrames,
-    }
 
     local browser
     local syncedLabel
     local dialogShown = false
-    local controlVisible = {}
-    local controlEnabled = {}
-
-    ---Apply visibility/enabled updates only when state actually changes so Aseprite does not reset dialog bounds.
-    ---@param id string Widget ID.
-    ---@param visible? boolean Desired visibility.
-    ---@param enabled? boolean Desired enabled state.
-    ---@param extra? table Optional additional modify properties (e.g. `option`).
-    ---@return boolean layoutChanged True when `visible` changed.
-    local function modifyIfChanged(id, visible, enabled, extra)
-      local patch = {}
-      local changed = false
-      local layoutChanged = false
-      if visible ~= nil and controlVisible[id] ~= visible then
-        controlVisible[id] = visible
-        patch.visible = visible
-        changed = true
-        layoutChanged = true
-      end
-      if enabled ~= nil and controlEnabled[id] ~= enabled then
-        controlEnabled[id] = enabled
-        patch.enabled = enabled
-        changed = true
-      end
-      if extra then
-        for k, v in pairs(extra) do
-          patch[k] = v
-          changed = true
-        end
-      end
-      if changed then
-        patch.id = id
-        d:modify(patch)
-      end
-      return layoutChanged
-    end
+    local modifyIfChanged, modifyState = Controls.createModifyCache(d)
+    local controlEnabled = modifyState.enabled
 
     ---Resolve the currently selected library entry, honoring programmatic test overrides.
     ---@return table? entry Selected catalog entry.
@@ -1276,41 +854,8 @@ function M.new(deps)
       })
 
     -- Row 2: Two-Column Visual Studio Browser Canvas
-    d:newrow():canvas({
-      id = "fontBrowser",
-      width = FontBrowser.WIDTH,
-      height = FontBrowser.HEIGHT,
-      hexpand = true,
-      vexpand = true,
-      onpaint = deps.guard(function(ev)
-        browser:paint(ev.context)
-      end),
-      onmousedown = function(ev)
-        if browser:handleMouseDown(ev) then
-          d:repaint()
-        end
-      end,
-      onmousemove = function(ev)
-        if browser:handleMouseMove(ev) then
-          d:repaint()
-        end
-      end,
-      onmouseup = function(ev)
-        if browser:handleMouseUp(ev) then
-          d:repaint()
-        end
-      end,
-      onwheel = function(ev)
-        if browser:handleWheel(ev) then
-          d:repaint()
-        end
-      end,
-      onkeydown = function(ev)
-        if browser:handleKeyDown(ev) then
-          d:repaint()
-        end
-      end,
-    })
+    d:newrow()
+    FontBrowser.attachCanvas(d, "fontBrowser", browser, { guard = deps.guard })
 
     -- Row 3: Context-Aware Options (Vector Font vs Tileset — flush edge-to-edge)
     local optionLabelWidth = g and OPTION_LABEL_WIDTH_GRID or OPTION_LABEL_WIDTH_FULL
@@ -1435,7 +980,7 @@ function M.new(deps)
       end),
     })
     d:newrow()
-    WarningIcon.add(d, "libraryErrorIcon", nil, library.error ~= nil):samerow():label({
+    Controls.addWarningIcon(d, "libraryErrorIcon", nil, library.error ~= nil):samerow():label({
       id = "libraryError",
       text = "Saved Library unavailable. Open <Manage..> to reset it.",
       visible = library.error ~= nil,
@@ -1449,7 +994,7 @@ function M.new(deps)
       layer = layer,
       g = g,
       canReplace = canReplace,
-      frameNumber = frameNumber,
+      frameNumber = activeFrameNumber,
       activeCelProfileId = activeCelProfileId,
       selectedFramesKey = selectedFramesKey,
     }
