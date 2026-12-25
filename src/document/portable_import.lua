@@ -758,7 +758,9 @@ end
 ---@param firstFrame integer 1-based first target frame number.
 ---@param imported Layer[] Created native layers.
 ---@param nativeVariants table Map from variant group to created layer.
-local function createImportCels(plan, sprite, firstFrame, imported, nativeVariants)
+---@param ids table Map from prepared font to installed profile ID.
+---@param tileMaps table Map from prepared font to shared paint tile indices.
+local function createImportCels(plan, sprite, firstFrame, imported, nativeVariants, ids, tileMaps)
   local byFrame = {}
   for _, entry in ipairs(plan.layers) do
     local layer = nativeVariants[entry.variant]
@@ -767,21 +769,40 @@ local function createImportCels(plan, sprite, firstFrame, imported, nativeVarian
       not layer:cel(frameNumber),
       "Duplicate native layer variant in frame " .. entry.frameIndex
     )
+    local tileMap = tileMaps[entry.font]
+    local image = entry.image
+    if tileMap then
+      image = Image(entry.image.width, entry.image.height, ColorMode.TILEMAP)
+      for pixel in entry.image:pixels() do
+        local value = pixel()
+        local oldIndex, flags = app.pixelColor.tileI(value), app.pixelColor.tileF(value)
+        if oldIndex > 0 then
+          local newIndex = U.check(tileMap[oldIndex], "Imported paint tile was not installed")
+          value = app.pixelColor.tile(newIndex, flags)
+        end
+        image:drawPixel(pixel.x, pixel.y, value)
+      end
+    end
     local cel = sprite:newCel(
       layer,
       frameNumber,
-      entry.image,
+      image,
       Point(
         plan.geometry.originX + plan.firstCol * plan.geometry.cellWidth,
         plan.geometry.originY + plan.firstRow * plan.geometry.cellHeight
       )
     )
     cel.opacity = #plan.frames == 1 and 255 or (entry.source.visible and entry.opacity or 0)
+    local celMetadata = {}
     if #plan.frames > 1 then
-      Model.setMeta(
-        cel,
-        { portableHidden = not entry.source.visible, portableOpacity = entry.opacity }
-      )
+      celMetadata.portableHidden = not entry.source.visible
+      celMetadata.portableOpacity = entry.opacity
+    end
+    if entry.font ~= entry.variant.font then
+      celMetadata.fontProfileId = ids[entry.font]
+    end
+    if next(celMetadata) then
+      Model.setMeta(cel, celMetadata)
     end
     byFrame[frameNumber] = byFrame[frameNumber] or {}
     byFrame[frameNumber][#byFrame[frameNumber] + 1] = { cel = cel, layer = layer }
@@ -851,14 +872,18 @@ function M.commitImport(plan, consent)
           sprite:setPalette(app.defaultPalette)
         end
       end
+      if not created and Model.meta(sprite).schemaVersion == 1 then
+        Model.upgradeToV2(sprite)
+      end
       Model.initialize(sprite, plan.geometry.cellWidth, plan.geometry.cellHeight)
       if created then
         sprite.gridBounds = Rectangle(0, 0, plan.geometry.cellWidth, plan.geometry.cellHeight)
       end
       local original = created and sprite.layers[1]
-      local ids = {}
+      local ids, tileMaps = {}, {}
       for _, font in ipairs(plan.fonts) do
-        ids[font] = Profile.install(sprite, font.job, consent.allowClipping, font.variants)
+        ids[font], tileMaps[font] =
+          Profile.install(sprite, font.job, consent.allowClipping, font.variants)
       end
       local parent = target.anchor
           and (target.anchor.isGroup and target.anchor or target.anchor.parent)
@@ -878,7 +903,7 @@ function M.commitImport(plan, consent)
       end
       local nativeVariants
       imported, nativeVariants = createImportLayers(plan, sprite, ids, parent, insertion)
-      createImportCels(plan, sprite, firstFrame, imported, nativeVariants)
+      createImportCels(plan, sprite, firstFrame, imported, nativeVariants, ids, tileMaps)
       active = imported[#imported]
       for i = #imported, 1, -1 do
         if imported[i].isVisible then
@@ -909,15 +934,29 @@ function M.commitImport(plan, consent)
             if secondary then
               state.secondary = { glyph = secondary, fg = stampFg, bg = stampBg, flags = 0 }
             end
-            statesById[id] = StampState.encode(state)
+            statesById[id] = state
           end
         end
         for _, layer in ipairs(imported) do
-          local id = Model.meta(layer).fontProfileId
-          local encoded = statesById[id]
-          if encoded then
+          local group
+          for candidate, candidateLayer in pairs(nativeVariants) do
+            if candidateLayer == layer then
+              group = candidate
+              break
+            end
+          end
+          local byProfile = {}
+          for font in pairs(group and group.fonts or {}) do
+            local id = ids[font]
+            local state = statesById[id]
+            if state then
+              local encoded = JSON.parse(StampState.encode(state))
+              byProfile[id] = { primary = encoded.primary, secondary = encoded.secondary }
+            end
+          end
+          if next(byProfile) then
             local meta = Model.meta(layer)
-            meta.stampStateJson = encoded
+            meta.stampStateJson = JSON.stringify({ version = 2, byProfile = byProfile })
             Model.setMeta(layer, meta)
           end
         end

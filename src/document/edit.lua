@@ -105,7 +105,7 @@ end
 ---@return integer count Number of changed cells.
 ---@return integer[]? tiles Distinct written tiles in first-write order, if requested.
 function M.change(sprite, layer, frame, transform, collectTiles)
-  Model.editable(sprite, layer)
+  Model.editable(sprite, layer, frame)
   Validate.requireValid(sprite, layer)
   local cel = layer:cel(U.frameNumber(frame))
   if not cel then
@@ -153,7 +153,7 @@ end
 ---@return integer count Number of changed cells.
 ---@return integer[]? tiles Distinct written tiles when replacing glyphs.
 function M.recolor(sprite, layer, frame, fg, bg, glyph, orientation)
-  local id = Model.editable(sprite, layer)
+  local id = Model.editable(sprite, layer, frame)
   if glyph then
     Repertoire.scalar(glyph)
   end
@@ -181,7 +181,7 @@ end
 ---@param tabSize? integer Tab width in cells; defaults to four.
 ---@return integer count Number of cells written.
 function M.insert(sprite, layer, frame, text, col, row, fg, bg, tabSize)
-  local id = Model.editable(sprite, layer)
+  local id = Model.editable(sprite, layer, frame)
   Validate.requireValid(sprite, layer)
   U.integer(col, "Column", 0, 4095)
   U.integer(row, "Row", 0, 4095)
@@ -243,14 +243,67 @@ function M.insert(sprite, layer, frame, text, col, row, fg, bg, tabSize)
   return #writes
 end
 
----List distinct characters used in all cels of a text layer.
+---Resolve a frame argument into unique, sorted frame numbers.
+---@param layer Layer Text layer to inspect.
+---@param frames? any One frame, a frame list, or nil for every cel.
+---@return integer[] numbers Selected frame numbers.
+local function frameNumbers(layer, frames)
+  if frames == nil then
+    local result = {}
+    for _, cel in ipairs(layer.cels) do
+      result[#result + 1] = cel.frameNumber
+    end
+    table.sort(result)
+    return result
+  end
+  local values = type(frames) == "table" and not frames.frameNumber and not frames.layer and frames
+    or { frames }
+  local seen, result = {}, {}
+  for _, value in ipairs(values) do
+    local number = U.frameNumber(value)
+    if not seen[number] then
+      seen[number] = true
+      result[#result + 1] = number
+    end
+  end
+  table.sort(result)
+  return result
+end
+
+---Validate and collect the cels selected by a frame argument.
 ---@param sprite Sprite Source document.
 ---@param layer Layer Text layer to inspect.
+---@param frames? any One frame, a frame list, or nil for every cel.
+---@return Cel[] cels Selected existing cels.
+local function selectedCels(sprite, layer, frames)
+  local cels = {}
+  if frames == nil then
+    Validate.requireValid(sprite, layer)
+    for _, cel in ipairs(layer.cels) do
+      cels[#cels + 1] = cel
+    end
+    return cels
+  end
+  for _, number in ipairs(frameNumbers(layer, frames)) do
+    local issues = Validate.run(sprite, layer, { frame = number })
+    U.check(#issues == 0, Validate.text(issues))
+    local cel = layer:cel(number)
+    if cel then
+      cels[#cels + 1] = cel
+    end
+  end
+  return cels
+end
+
+---List distinct characters used by selected cels of a text layer.
+---@param sprite Sprite Source document.
+---@param layer Layer Text layer to inspect.
+---@param frames? any One frame, a frame list, or nil for every cel.
 ---@return string[] keys Characters in first-seen order.
-function M.characters(sprite, layer)
-  Validate.requireValid(sprite, layer)
+function M.characters(sprite, layer, frames)
+  local cels = selectedCels(sprite, layer, frames)
   local keys, seen = {}, {}
-  for _, cel in ipairs(layer.cels) do
+  for _, cel in ipairs(cels) do
     for pixel in cel.image:pixels() do
       local meta = Profile.decode(layer, pixel())
       if meta and not seen[meta.glyphKey] then
@@ -265,8 +318,9 @@ end
 ---Capture a signature of layer content, bindings, and document geometry.
 ---@param sprite Sprite Source document.
 ---@param layer Layer Text layer to inspect.
+---@param frames? any One frame, a frame list, or nil for every cel.
 ---@return string signature Signature used to detect stale operations.
-function M.layerSignature(sprite, layer)
+function M.layerSignature(sprite, layer, frames)
   Model.editable(sprite, layer)
   local tilesetIndex = 0
   for i, tileset in ipairs(sprite.tilesets) do
@@ -284,30 +338,57 @@ function M.layerSignature(sprite, layer)
     sprite.height,
     #sprite.frames,
   }
-  local index = Profile.index(sprite, Model.meta(layer).fontProfileId)
-  parts[#parts + 1] = json.encode(Model.meta(index.masks))
-  for _, key in ipairs(index.order) do
-    local source = index.glyphs[key]
-    parts[#parts + 1] = json.encode(Model.meta(source.tile)) .. U.hash(source.tile.image.bytes)
+  local ids = { [Model.meta(layer).fontProfileId] = true }
+  local selectedFrames = {}
+  if frames ~= nil then
+    for _, frameNumber in ipairs(frameNumbers(layer, frames)) do
+      selectedFrames[frameNumber] = true
+    end
+  end
+  local selected = {}
+  for _, cel in ipairs(layer.cels) do
+    local frameNumber = cel.frameNumber
+    if frames == nil or selectedFrames[frameNumber] then
+      selected[frameNumber] = true
+      ids[Model.celProfileId(sprite, layer, cel)] = true
+      parts[#parts + 1] = json.encode(Model.meta(cel))
+    end
+  end
+  local profileIds = {}
+  for id in pairs(ids) do
+    profileIds[#profileIds + 1] = id
+  end
+  table.sort(profileIds)
+  for _, id in ipairs(profileIds) do
+    local index = Profile.index(sprite, id)
+    parts[#parts + 1] = id .. json.encode(Model.meta(index.masks))
+    for _, key in ipairs(index.order) do
+      local source = index.glyphs[key]
+      parts[#parts + 1] = json.encode(Model.meta(source.tile)) .. U.hash(source.tile.image.bytes)
+    end
   end
   for _, cel in ipairs(layer.cels) do
-    parts[#parts + 1] = table.concat(
-      { cel.frameNumber, cel.image.id, U.hash(cel.image.bytes), cel.position.x, cel.position.y },
-      ":"
-    )
+    if selected[cel.frameNumber] then
+      parts[#parts + 1] = table.concat(
+        { cel.frameNumber, cel.image.id, U.hash(cel.image.bytes), cel.position.x, cel.position.y },
+        ":"
+      )
+    end
   end
   return table.concat(parts, "|")
 end
 
----Find layer characters absent from the target font profile.
+---Find selected cel characters absent from the target font profile.
 ---@param sprite Sprite Source document.
 ---@param layer Layer Text layer to inspect.
 ---@param id string Target profile identifier.
+---@param frames? any One frame, a frame list, or nil for every cel.
 ---@return string[] missing Missing character keys.
-function M.missing(sprite, layer, id)
+function M.missing(sprite, layer, id, frames)
   local target = Profile.index(sprite, id)
   local missing = {}
-  for _, cel in ipairs(layer.cels) do
+  local cels = selectedCels(sprite, layer, frames)
+  for _, cel in ipairs(cels) do
     for pixel in cel.image:pixels() do
       local meta = Profile.decode(layer, pixel())
       if meta and not target.glyphs[meta.glyphKey] then
@@ -323,6 +404,135 @@ function M.missing(sprite, layer, id)
   return result
 end
 
+---Create default-color variants for a profile's primary and secondary stamps.
+---@param sprite Sprite Document containing the profile.
+---@param id string Font profile identifier.
+local function warmDefaultStamps(sprite, id)
+  local primary, secondary = Profile.defaultStamps(Profile.index(sprite, id))
+  if primary then
+    Profile.variant(sprite, id, primary, "#ffffffff", "#00000000")
+    if secondary then
+      Profile.variant(sprite, id, secondary, "#ffffffff", "#00000000")
+    end
+  end
+end
+
+---Drop saved stamp profiles that no longer belong to a layer.
+---@param sprite Sprite Document containing the layer.
+---@param layer Layer Text layer to update.
+local function pruneStampProfiles(sprite, layer)
+  local saved = {}
+  for id in pairs(Model.layerProfiles(sprite, layer)) do
+    local state = StampState.read(layer, id)
+    if state then
+      saved[id] = state
+    end
+  end
+  StampState.replaceProfiles(layer, saved)
+end
+
+---Return profile identifiers that are no longer used by any layer or cel.
+---@param sprite Sprite Document to inspect.
+---@param candidates table<string, boolean> Previous profile identifiers.
+---@return boolean unused Whether a candidate profile became unreferenced.
+local function hasUnusedProfiles(sprite, candidates)
+  local used = {}
+  for _, candidate in ipairs(Model.layers(sprite)) do
+    if Model.layerManaged(candidate) then
+      for id in pairs(Model.layerProfiles(sprite, candidate)) do
+        used[id] = true
+      end
+    end
+  end
+  for id in pairs(candidates) do
+    if not used[id] then
+      return true
+    end
+  end
+  return false
+end
+
+---Replace the font used by selected cels on one text layer.
+---@param sprite Sprite Document containing the layer.
+---@param layer Layer Text layer to update.
+---@param frames integer[] Frames to change.
+---@param targetId string Installed target font profile identifier.
+function M.replaceCelsFont(sprite, layer, frames, targetId)
+  local numbers = frameNumbers(layer, frames)
+  U.check(#numbers > 0, "Select at least one frame")
+  Model.editable(sprite, layer, numbers[1])
+  Validate.requireValid(sprite, layer)
+  Profile.index(sprite, targetId)
+  local missing = M.missing(sprite, layer, targetId, numbers)
+  local layerDefaultId = Model.meta(layer).fontProfileId
+  local previousIds = {}
+  local descriptors = {}
+  local celsByFrame = {}
+  for _, number in ipairs(numbers) do
+    local cel = layer:cel(number)
+    if cel then
+      local sourceId = Model.celProfileId(sprite, layer, cel)
+      previousIds[sourceId] = true
+      celsByFrame[number] = cel
+      if sourceId ~= targetId then
+        descriptors[#descriptors + 1] = {
+          layer = layer,
+          cel = cel,
+          sourceId = sourceId,
+          targetId = targetId,
+        }
+      end
+    end
+  end
+  local geometry = Model.geometry(sprite)
+  app.transaction("Replace Cel Font", function()
+    if Model.meta(sprite).schemaVersion == 1 then
+      Model.upgradeToV2(sprite)
+      Profile.invalidate()
+    end
+    Profile.ensureCharacters(sprite, targetId, missing)
+    Remap.cels(sprite, descriptors)
+    for _, number in ipairs(numbers) do
+      local cel = celsByFrame[number]
+      if cel then
+        Profile.bindCel(cel, targetId, layerDefaultId)
+      elseif targetId ~= layerDefaultId then
+        cel = sprite:newCel(
+          layer,
+          number,
+          Image(1, 1, ColorMode.TILEMAP),
+          Point(geometry.originX, geometry.originY)
+        )
+        Profile.bindCel(cel, targetId, layerDefaultId)
+      end
+    end
+    pruneStampProfiles(sprite, layer)
+    warmDefaultStamps(sprite, targetId)
+    StampState.reconcileLayer(sprite, layer, targetId)
+    if hasUnusedProfiles(sprite, previousIds) then
+      Profile.compactSharedPaint(sprite)
+    end
+  end)
+  Profile.invalidate()
+end
+
+---Replace the font used by one cel.
+---@param sprite Sprite Document containing the layer.
+---@param layer Layer Text layer to update.
+---@param frame Frame|Cel|integer Target cel or frame.
+---@param targetId string Installed target font profile identifier.
+function M.replaceCelFont(sprite, layer, frame, targetId)
+  M.replaceCelsFont(sprite, layer, { U.frameNumber(frame) }, targetId)
+end
+
+---Reset one cel to its layer's default font.
+---@param sprite Sprite Document containing the layer.
+---@param layer Layer Text layer to update.
+---@param frame Frame|Cel|integer Target cel or frame.
+function M.resetCelFont(sprite, layer, frame)
+  M.replaceCelFont(sprite, layer, frame, Model.meta(layer).fontProfileId)
+end
+
 ---Replace a layer font and remap its cels and saved stamps.
 ---@param sprite Sprite Document to update.
 ---@param layer Layer Text layer to update.
@@ -331,18 +541,43 @@ function M.replaceFont(sprite, layer, id)
   Model.editable(sprite, layer)
   Validate.requireValid(sprite, layer)
   local missing = M.missing(sprite, layer, id)
-  local index = Profile.index(sprite, id)
+  Profile.index(sprite, id)
+  local previousIds = Model.layerProfiles(sprite, layer)
+  local descriptors = {}
+  for _, cel in ipairs(layer.cels) do
+    local sourceId = Model.celProfileId(sprite, layer, cel)
+    descriptors[#descriptors + 1] = {
+      layer = layer,
+      cel = cel,
+      sourceId = sourceId,
+      targetId = id,
+    }
+  end
   app.transaction("Replace Text Layer Font", function()
+    if Model.meta(sprite).schemaVersion == 1 then
+      Model.upgradeToV2(sprite)
+      Profile.invalidate()
+    end
     Profile.ensureCharacters(sprite, id, missing)
-    M.remapLayer(sprite, layer, id)
-    Profile.bindLayer(layer, id, index)
+    Remap.cels(sprite, descriptors)
+    for _, cel in ipairs(layer.cels) do
+      Profile.bindCel(cel, id, id)
+    end
+    local targetIndex = Profile.index(sprite, id)
+    Profile.bindLayer(layer, id, targetIndex)
+    pruneStampProfiles(sprite, layer)
+    warmDefaultStamps(sprite, id)
     StampState.reconcileLayer(sprite, layer, id)
+    if hasUnusedProfiles(sprite, previousIds) then
+      Profile.compactSharedPaint(sprite)
+    end
   end)
   Profile.invalidate()
 end
 
 ---Remap linked cels across layers before replacing any source image.
 M.remapLayers = Remap.layers
+M.remapCels = Remap.cels
 
 ---Remap layer cels to variants from another font profile.
 ---@param sprite Sprite Document containing both profiles.
@@ -370,6 +605,8 @@ local function signature(sprite)
     if Model.layerManaged(layer) then
       parts[#parts + 1] = Model.meta(layer).fontProfileId
       for _, cel in ipairs(layer.cels) do
+        parts[#parts + 1] = json.encode(Model.meta(cel))
+        parts[#parts + 1] = Model.celProfileId(sprite, layer, cel)
         parts[#parts + 1] = string.format(
           "%d:%d:%d:%s",
           cel.frameNumber,
@@ -485,6 +722,9 @@ function M.prepareRegrid(sprite, width, height, resolve)
       )
     elseif Model.layerManaged(layer) then
       usedProfiles[Model.meta(layer).fontProfileId] = true
+      for _, cel in ipairs(layer.cels) do
+        usedProfiles[Model.celProfileId(sprite, layer, cel)] = true
+      end
     end
   end
   local jobs = { context = signature(sprite) }
@@ -595,47 +835,105 @@ function M.regrid(sprite, jobs, width, height, allowClipping, allowHidden)
       Model.editable(sprite, layer)
       local copies = {}
       for _, cel in ipairs(layer.cels) do
-        copies[#copies + 1] = { cel = cel, x = cel.position.x, y = cel.position.y }
+        copies[#copies + 1] = {
+          cel = cel,
+          profileId = Model.celProfileId(sprite, layer, cel),
+          x = cel.position.x,
+          y = cel.position.y,
+        }
       end
-      oldLayers[#oldLayers + 1] =
-        { layer = layer, id = Model.meta(layer).fontProfileId, cels = copies }
+      local stamps = {}
+      for profileId in pairs(Model.layerProfiles(sprite, layer)) do
+        local state = StampState.read(layer, profileId)
+        if state then
+          stamps[profileId] = state
+        end
+      end
+      oldLayers[#oldLayers + 1] = {
+        layer = layer,
+        id = Model.meta(layer).fontProfileId,
+        cels = copies,
+        stamps = stamps,
+      }
     end
   end
   for _, entry in ipairs(Profile.profiles(sprite)) do
     local index = Profile.index(sprite, entry.id)
-    oldProfiles[#oldProfiles + 1], oldProfiles[#oldProfiles + 2] = index.masks, index.paint
+    oldProfiles[#oldProfiles + 1] = index.masks
   end
   local ok, err = pcall(function()
     app.transaction("Regrid Textmode Sprite", function()
+      if Model.meta(sprite).schemaVersion == 1 then
+        Model.upgradeToV2(sprite)
+      end
       local geometry = U.copy(old)
       geometry.cellWidth, geometry.cellHeight = width, height
+      geometry.schemaVersion = 2
       Model.setMeta(sprite, geometry)
+      local oldPaint = Model.sharedPaintTileset(sprite)
+      U.check(oldPaint, "Document has no unique shared paint tileset")
+      local oldPaintMeta = Model.meta(oldPaint)
+      oldPaintMeta.role = "retired-paint"
+      Model.setMeta(oldPaint, oldPaintMeta)
+      local newPaint = sprite:newTileset(Grid({ 0, 0, width, height }), 1)
+      newPaint.name = "Asemode paint"
+      Model.setMeta(newPaint, { schemaVersion = 2, role = "paint" })
+      Profile.invalidate()
       local replacements = {}
       for _, item in ipairs(jobs) do
         replacements[item.oldId] = Profile.install(sprite, item.job, allowClipping)
       end
+      local descriptors = {}
       for _, data in ipairs(oldLayers) do
-        local targetIndex =
-          Profile.index(sprite, U.check(replacements[data.id], "Prepared font profile is missing"))
-        M.remapLayer(sprite, data.layer, targetIndex.id)
-        Profile.bindLayer(data.layer, targetIndex.id, targetIndex)
-        StampState.reconcileLayer(sprite, data.layer, targetIndex.id)
-      end
-      sprite.width, sprite.height = target.width, target.height
-      if not target.mixed then
-        Model.resizeBackgrounds(target.backgrounds, target.width, target.height)
-      end
-      for _, data in ipairs(oldLayers) do
+        U.check(replacements[data.id], "Prepared layer font profile is missing")
         for _, copy in ipairs(data.cels) do
+          local targetId =
+            U.check(replacements[copy.profileId], "Prepared cel font profile is missing")
+          descriptors[#descriptors + 1] = {
+            layer = data.layer,
+            cel = copy.cel,
+            sourceId = copy.profileId,
+            targetId = targetId,
+          }
+        end
+      end
+      Remap.cels(sprite, descriptors)
+      local replacementMasks = {}
+      for _, data in ipairs(oldLayers) do
+        local defaultId = replacements[data.id]
+        local targetIndex = Profile.index(sprite, defaultId)
+        Profile.bindLayer(data.layer, defaultId, targetIndex)
+        local nextStamps = {}
+        for _, copy in ipairs(data.cels) do
+          local targetId = replacements[copy.profileId]
+          Profile.bindCel(copy.cel, targetId, defaultId)
           copy.cel.position = Point(
             old.originX + (copy.x - old.originX) // old.cellWidth * width,
             old.originY + (copy.y - old.originY) // old.cellHeight * height
           )
         end
+        for sourceId, state in pairs(data.stamps) do
+          local targetId = replacements[sourceId]
+          if targetId then
+            nextStamps[targetId] = state
+          end
+        end
+        StampState.replaceProfiles(data.layer, nextStamps)
+        for targetId in pairs(Model.layerProfiles(sprite, data.layer)) do
+          replacementMasks[Profile.index(sprite, targetId).masks] = true
+          StampState.reconcileLayer(sprite, data.layer, targetId)
+        end
+      end
+      sprite.width, sprite.height = target.width, target.height
+      if not target.mixed then
+        Model.resizeBackgrounds(target.backgrounds, target.width, target.height)
       end
       for _, ts in ipairs(oldProfiles) do
-        sprite:deleteTileset(ts)
+        if not replacementMasks[ts] then
+          sprite:deleteTileset(ts)
+        end
       end
+      sprite:deleteTileset(oldPaint)
     end)
   end)
   Profile.invalidate()

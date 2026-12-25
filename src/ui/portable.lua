@@ -171,7 +171,8 @@ function M.new(deps)
       d:close()
       return
     end
-    local index = Profile.index(result.sprite, Model.meta(app.layer).fontProfileId)
+    local profileId = Model.celProfileId(result.sprite, app.layer, app.frame)
+    local index = Profile.index(result.sprite, profileId)
     local primary, secondary = Profile.defaultStamps(index)
     if plan.target.mode ~= "new" then
       secondary = primary

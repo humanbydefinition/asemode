@@ -1,6 +1,24 @@
 local U = require("src.core.util")
 local M = {}
 
+---Return whether Asemode can read a document schema version.
+---@param version any Schema version stored in Aseprite properties.
+---@return boolean supported Whether the version is supported.
+function M.supportedSchema(version)
+  return version == 1 or version == 2
+end
+
+---Read a supported Asemode schema version from a sprite.
+---@param sprite Sprite? Candidate document.
+---@return integer? version Supported schema version, or nil when absent or unsupported.
+function M.schemaVersion(sprite)
+  if not (sprite and sprite.isValid) then
+    return nil
+  end
+  local version = M.meta(sprite).schemaVersion
+  return M.supportedSchema(version) and version or nil
+end
+
 ---Copy the Asemode property namespace from a host object.
 ---@param object any Aseprite object supporting properties.
 ---@return table metadata Copy of its Asemode metadata.
@@ -23,14 +41,14 @@ end
 ---@param sprite Sprite? Sprite to inspect.
 ---@return boolean? managed True for a managed sprite; nil when absent.
 function M.managed(sprite)
-  return sprite and sprite.isValid and M.meta(sprite).schemaVersion == 1
+  return sprite and sprite.isValid and M.supportedSchema(M.meta(sprite).schemaVersion)
 end
 
 ---Check whether a tilemap layer has the current Asemode schema.
 ---@param layer Layer? Layer to inspect.
 ---@return boolean? managed True for a managed layer; nil when absent.
 function M.layerManaged(layer)
-  return layer and layer.isTilemap and M.meta(layer).schemaVersion == 1
+  return layer and layer.isTilemap and M.supportedSchema(M.meta(layer).schemaVersion)
 end
 
 ---Read and validate the grid geometry of a managed RGB document.

@@ -10,18 +10,32 @@ function M.install(session, state, changed)
   ---@param source string Change origin.
   ---@param channel? string Changed native color channel.
   function session:queueColorCommit(source, channel)
-    local sprite, layer = self:active()
+    local sprite, layer, frame, profileId = self:active()
     if not (sprite and layer) then
       state.pendingColors = nil
       return
     end
-    if source == "external" and (sprite ~= state.ownerSprite or layer ~= state.lastLayer) then
+    if
+      source == "external"
+      and (
+        sprite ~= state.ownerSprite
+        or layer ~= state.lastLayer
+        or profileId ~= state.lastProfileId
+        or (frame and frame.frameNumber ~= state.lastFrame)
+      )
+    then
       return
     end
     local previous = state.pendingColors
     local fg, bg
     if source == "external" then
-      if previous and previous.sprite == sprite and previous.layer == layer then
+      if
+        previous
+        and previous.sprite == sprite
+        and previous.layer == layer
+        and previous.profileId == profileId
+        and previous.frame == (frame and frame.frameNumber or 1)
+      then
         fg, bg =
           previous.source == "dialog" and state.fg or previous.fg,
           previous.source == "dialog" and state.bg or previous.bg
@@ -38,6 +52,8 @@ function M.install(session, state, changed)
     state.pendingColors = {
       sprite = sprite,
       layer = layer,
+      profileId = profileId,
+      frame = frame and frame.frameNumber or 1,
       source = source,
       quietTicks = 0,
       fg = fg,

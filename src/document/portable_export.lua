@@ -227,7 +227,10 @@ function M.export(sprite, layer, frame, options)
         if type(source.name) == "string" and source.name ~= "" then
           output.name = source.name
         end
-        local profile = Profile.index(sprite, Model.meta(source).fontProfileId).profile
+        local profileId = entry.profileId
+          or (Model.celProfileId and Model.celProfileId(sprite, source, cel))
+          or Model.meta(source).fontProfileId
+        local profile = Profile.index(sprite, profileId).profile
         local reference, refKind =
           Loader.reference(profile, options.resolveFont, options.checkpoint)
         if reference then

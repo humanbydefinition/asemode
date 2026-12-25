@@ -59,6 +59,7 @@ function M.new(options)
     deferred = {},
   }
   local session = {}
+  local trackCanvas
 
   ---Notify host listener that session state has changed.
   local function changed()
@@ -90,6 +91,14 @@ function M.new(options)
     return layer.id or layer
   end
 
+  ---Build a lookup key for one layer and font profile.
+  ---@param layer Layer Target layer.
+  ---@param profileId string Font profile identifier.
+  ---@return string key Profile-specific layer key.
+  local function profileKey(layer, profileId)
+    return tostring(layerKey(layer)) .. "\0" .. profileId
+  end
+
   ---Return a copy of the current drawing selection and pending colors.
   ---@return table snapshot Drawing session state.
   function session:snapshot()
@@ -110,6 +119,8 @@ function M.new(options)
       pendingColors = pending and {
         sprite = pending.sprite,
         layer = pending.layer,
+        profileId = pending.profileId,
+        frame = pending.frame,
         source = pending.source,
         quietTicks = pending.quietTicks,
       } or nil,
@@ -157,21 +168,31 @@ function M.new(options)
   ---Find the active valid text layer and its sprite.
   ---@return Sprite? sprite Active sprite, if eligible.
   ---@return Layer? layer Active text layer, if eligible.
+  ---@return Frame? frame Active frame, if eligible.
+  ---@return string? profileId Effective cel font profile.
   function session:active()
     local sprite, layer = app.sprite, app.layer
-    if Model.textLayer(sprite, layer) then
-      return sprite, layer
+    if layer and Model.textLayer(sprite, layer) then
+      local frame = app.frame
+      local metadata = Model.meta and Model.meta(layer)
+      local profileId = Model.celProfileId and Model.celProfileId(sprite, layer, frame)
+        or (metadata and metadata.fontProfileId)
+      if profileId then
+        return sprite, layer, frame, profileId
+      end
     end
   end
 
   ---Require an active editable text layer.
   ---@return Sprite sprite Active document.
   ---@return Layer layer Active editable text layer.
+  ---@return Frame frame Active frame.
+  ---@return string profileId Effective cel font profile.
   function session:target()
-    local sprite, layer = self:active()
+    local sprite, layer, frame, profileId = self:active()
     U.check(sprite and layer, "Select an Asemode layer or create a new textmode sprite")
-    Model.editable(sprite, layer)
-    return sprite, layer
+    profileId = Model.editable(sprite, layer, frame) or profileId or Model.meta(layer).fontProfileId
+    return sprite, layer, frame, profileId
   end
 
   ColorSync.install(session, state, changed)
@@ -198,18 +219,19 @@ function M.new(options)
     state.primaryError, state.secondaryError = nil, nil
     state.invalidSaved = nil
     state.secondaryFg, state.secondaryBg = state.fg, state.bg
-    local sprite, layer = self:active()
+    local sprite, layer, frame, profileId = self:active()
     if sprite then
-      state.ownerSprite, state.lastLayer = sprite, layer
+      state.ownerSprite, state.lastLayer, state.lastFrame, state.lastProfileId =
+        sprite, layer, frame and frame.frameNumber, profileId
       state.lastPersisted = nil
-      state.deferred[layerKey(layer)] = nil
+      state.deferred[profileKey(layer, profileId)] = nil
     end
     state.lastTile, state.lastBgTile = nil, nil
   end
 
   ---Discard cached stamp ownership and native tile selections.
   function session:invalidateStamps()
-    state.ownerSprite, state.lastLayer = nil, nil
+    state.ownerSprite, state.lastLayer, state.lastFrame, state.lastProfileId = nil, nil, nil, nil
     state.lastTile, state.lastBgTile = nil, nil
     state.historyRestore = nil
   end
@@ -222,7 +244,10 @@ function M.new(options)
       return
     end
     local entries = {}
-    local profileId = Model.meta(layer).fontProfileId
+    local profileId = layer == state.lastLayer and state.lastProfileId
+      or (Model.celProfileId and Model.celProfileId(state.ownerSprite, layer, app.frame))
+      or Model.meta(layer).fontProfileId
+    local foreign = false
     for _, value in ipairs(tiles) do
       local ok, meta, flags = pcall(Profile.decode, layer, value)
       if ok and meta and meta.fontProfileId == profileId then
@@ -232,7 +257,17 @@ function M.new(options)
           fg = meta.foregroundRGBA,
           bg = meta.backgroundRGBA,
         }
+      elseif ok and meta then
+        foreign = true
       end
+    end
+    if foreign and app.tip then
+      local profile = Profile.index(app.sprite, profileId).profile
+      app.tip(
+        "That tile belongs to another font; pick glyphs for "
+          .. profile.name
+          .. " in the Asemode panel."
+      )
     end
     if #entries > 0 then
       options.remember(entries)
@@ -254,7 +289,7 @@ function M.new(options)
     if self:isBusy() then
       return
     end
-    local sprite, layer = self:target()
+    local sprite, layer, frame, profileId = self:target()
     self:ensureActive()
     state.invalidSaved = nil
     button = button or MouseButton.LEFT
@@ -265,12 +300,14 @@ function M.new(options)
       and pending
       and pending.sprite == sprite
       and pending.layer == layer
+      and pending.profileId == profileId
+      and pending.frame == (frame and frame.frameNumber or 1)
       and pending.source ~= "dialog"
     then
       state.pendingColors = nil
       state.fg, state.bg = pending.fg, pending.bg
     end
-    local id = Model.meta(layer).fontProfileId
+    local id = profileId
     glyph, flags = glyph or state.glyph, flags == nil and state.flags or flags
     local appliedFg = fg or state.fg
     local appliedBg = bg or state.bg
@@ -357,8 +394,14 @@ function M.new(options)
   ---@param target? integer|string Optional target: MouseButton.LEFT, MouseButton.RIGHT, "secondary", "both".
   ---@return boolean allowed Whether the action can run.
   function session:canRunAction(id, target)
-    local sprite, layer = self:active()
-    if not sprite or sprite ~= state.ownerSprite or layer ~= state.lastLayer then
+    local sprite, layer, frame, profileId = self:active()
+    if
+      not sprite
+      or sprite ~= state.ownerSprite
+      or layer ~= state.lastLayer
+      or (frame and frame.frameNumber ~= state.lastFrame)
+      or profileId ~= state.lastProfileId
+    then
       return false
     end
     return Stamps.canExecute(id, self:isBusy(), target)
@@ -375,6 +418,8 @@ function M.new(options)
     local sameTarget = pending
       and pending.sprite == captured.sprite
       and pending.layer == captured.layer
+      and pending.profileId == captured.profileId
+      and pending.frame == captured.frame
     local fg = captured.primary and captured.primary.meta.foregroundRGBA or state.fg
     local bg = captured.primary and captured.primary.meta.backgroundRGBA or state.bg
     if sameTarget then
@@ -391,7 +436,8 @@ function M.new(options)
       end)
     end)
     self:bindSprite(result.sprite)
-    state.lastLayer = result.layer
+    state.lastLayer, state.lastFrame, state.lastProfileId =
+      result.layer, result.frame, result.profileId
     if result.primary then
       state.glyph, state.flags, state.lastTile =
         result.primary.meta.glyphKey, result.primary.flags, result.fgTile
@@ -455,11 +501,14 @@ function M.new(options)
 
   ---Save the current valid stamp selection on the active layer.
   function session:persist()
-    local sprite, layer = self:active()
+    local sprite, layer, frame, profileId = self:active()
     if
       not sprite
       or state.ownerSprite ~= sprite
       or state.lastLayer ~= layer
+      or not frame
+      or state.lastFrame ~= frame.frameNumber
+      or state.lastProfileId ~= profileId
       or self:isBusy()
       or state.primaryError
       or state.secondaryError
@@ -469,41 +518,73 @@ function M.new(options)
     end
     local snapshot = stampSnapshot()
     local encoded = StampState.encode(snapshot)
+    local key = profileKey(layer, profileId)
     if encoded == state.lastPersisted then
-      state.deferred[layerKey(layer)] = nil
+      state.deferred[key] = nil
       return
     end
     self:withSuppression(function()
       self:withUsageUnchanged(function()
-        StampState.write(sprite, layer, snapshot)
+        StampState.write(sprite, layer, snapshot, profileId)
       end)
     end)
     state.lastPersisted = encoded
-    state.deferred[layerKey(layer)] = nil
+    state.deferred[key] = nil
   end
 
   ---Restore saved or default stamp selection for a text layer.
   ---@param sprite Sprite Active document.
   ---@param layer Layer Active text layer.
-  function session:restore(sprite, layer)
-    local saved, problem = StampState.read(layer)
+  ---@param frame? Frame Active frame.
+  ---@param profileId? string Effective cel font profile.
+  function session:restore(sprite, layer, frame, profileId)
+    frame = frame or app.frame
+    profileId = profileId
+      or (Model.celProfileId and Model.celProfileId(sprite, layer, frame))
+      or Model.meta(layer).fontProfileId
+    local frameNumber = frame and frame.frameNumber
+    local key = profileKey(layer, profileId)
+    local saved, problem = StampState.read(layer, profileId)
     if problem then
       print("[Asemode] " .. problem .. "; select a stamp to replace it.")
     end
-    local deferred = state.deferred[layerKey(layer)]
+    local deferred = state.deferred[key]
     if deferred then
       saved = deferred.snapshot
     elseif not saved then
-      local index = Profile.index(sprite, Model.meta(layer).fontProfileId)
+      local index = Profile.index(sprite, profileId)
+      local variants = Profile.paintVariants(index)
+      local function carried(glyph, fg, bg, flags)
+        if not glyph or not index.glyphs[glyph] then
+          return nil
+        end
+        local stamp = { glyph = glyph, fg = fg, bg = bg, flags = flags or 0 }
+        local key = U.key(stamp.glyph, stamp.fg, stamp.bg, stamp.flags)
+        if variants[key] then
+          return stamp
+        end
+        if stamp.flags ~= 0 and index.profile.cellWidth == index.profile.cellHeight then
+          key = U.key(stamp.glyph, stamp.fg, stamp.bg, 0)
+          if variants[key] then
+            return stamp
+          end
+        end
+      end
       local primary, secondary = Profile.defaultStamps(index, true)
       primary, secondary = primary or "0", secondary or primary or "0"
+      local carriedPrimary
+      if state.lastProfileId ~= profileId then
+        carriedPrimary = carried(state.glyph, state.fg, state.bg, state.flags)
+      end
       saved = {
-        primary = { glyph = primary, fg = "#ffffffff", bg = "#000000ff", flags = 0 },
-        secondary = { glyph = secondary, fg = "#ffffffff", bg = "#000000ff", flags = 0 },
+        primary = carriedPrimary
+          or { glyph = primary, fg = "#ffffffff", bg = "#000000ff", flags = 0 },
+        secondary = carried(state.bgGlyph, state.secondaryFg, state.secondaryBg, state.bgFlags)
+          or { glyph = secondary, fg = "#ffffffff", bg = "#000000ff", flags = 0 },
       }
     end
     local primary, secondary = saved.primary, saved.secondary
-    local id = Model.meta(layer).fontProfileId
+    local id = profileId
     local fgTile, bgTile, missingPrimary, missingSecondary
     self:withSuppression(function()
       local index = Profile.index(sprite, id)
@@ -579,30 +660,92 @@ function M.new(options)
       secondary and secondary.glyph or nil, secondary and secondary.flags or 0
     state.secondaryFg = secondary and secondary.fg or primary.fg
     state.secondaryBg = secondary and secondary.bg or primary.bg
-    state.ownerSprite, state.lastLayer = sprite, layer
+    state.ownerSprite, state.lastLayer, state.lastFrame, state.lastProfileId =
+      sprite, layer, frameNumber, profileId
     state.lastTile, state.lastBgTile = fgTile, bgTile
     state.primaryError, state.secondaryError = missingPrimary, missingSecondary
     state.invalidSaved = problem ~= nil and not (deferred and deferred.replaceInvalid)
     state.historyRestore = nil
     state.lastPersisted = not deferred and StampState.encode(saved) or nil
-    state.deferred[layerKey(layer)] = nil
+    state.deferred[key] = nil
     state.pendingColors = nil
     changed()
   end
 
   ---Restore the drawing session when the active target has changed.
   function session:ensureActive()
-    local sprite, layer = self:target()
-    if state.ownerSprite ~= sprite or state.lastLayer ~= layer then
-      self:restore(sprite, layer)
+    local sprite, layer, frame, profileId = self:target()
+    if
+      state.ownerSprite == sprite
+      and state.lastLayer == layer
+      and state.lastProfileId == profileId
+      and frame
+      and state.lastFrame ~= frame.frameNumber
+    then
+      state.lastFrame = frame.frameNumber
+      trackCanvas(sprite, false)
+    elseif
+      state.ownerSprite ~= sprite
+      or state.lastLayer ~= layer
+      or state.lastProfileId ~= profileId
+    then
+      self:restore(sprite, layer, frame, profileId)
     end
   end
 
   ---Read native stamp selections into the active session.
   function session:syncNative()
-    local sprite, layer = self:active()
-    if not sprite or sprite ~= state.ownerSprite or layer ~= state.lastLayer or self:isBusy() then
+    local sprite, layer, frame, profileId = self:active()
+    if
+      not sprite
+      or sprite ~= state.ownerSprite
+      or layer ~= state.lastLayer
+      or (frame and frame.frameNumber ~= state.lastFrame)
+      or profileId ~= state.lastProfileId
+      or self:isBusy()
+    then
       return
+    end
+
+    ---Reject a native ColorBar tile owned by another cel profile.
+    ---@param property string Native tile preference name.
+    ---@param previous integer Previous profile-owned tile.
+    ---@return boolean rejected Whether the current tile was rejected.
+    local function rejectForeign(property, previous)
+      local value = app[property]
+      if value == 0 then
+        return false
+      end
+      local ok, meta = pcall(Profile.decode, layer, value)
+      if ok and meta and meta.fontProfileId ~= profileId then
+        local fallback = 0
+        if previous and previous ~= 0 then
+          local previousOk, previousMeta = pcall(Profile.decode, layer, previous)
+          if previousOk and previousMeta and previousMeta.fontProfileId == profileId then
+            fallback = previous
+          end
+        end
+        self:withSuppression(function()
+          setNativeTile(property, fallback)
+        end)
+        if app.tip then
+          local profile = Profile.index(sprite, profileId).profile
+          app.tip(
+            "That tile belongs to another font; pick glyphs for "
+              .. profile.name
+              .. " in the Asemode panel."
+          )
+        end
+        return true
+      end
+      return false
+    end
+
+    if rejectForeign("fgTile", state.lastTile) then
+      state.lastTile = app.fgTile
+    end
+    if rejectForeign("bgTile", state.lastBgTile) then
+      state.lastBgTile = app.bgTile
     end
     local tile = app.fgTile
     if tile ~= state.lastTile then
@@ -652,8 +795,16 @@ function M.new(options)
 
   ---Apply pending color changes and persist the active selection.
   function session:flush()
-    local sprite, layer = self:active()
-    if not sprite or state.ownerSprite ~= sprite or state.lastLayer ~= layer or self:isBusy() then
+    local sprite, layer, frame, profileId = self:active()
+    if
+      not sprite
+      or state.ownerSprite ~= sprite
+      or state.lastLayer ~= layer
+      or not frame
+      or state.lastFrame ~= frame.frameNumber
+      or state.lastProfileId ~= profileId
+      or self:isBusy()
+    then
       return
     end
     self:syncNative()
@@ -673,11 +824,13 @@ function M.new(options)
   ---@param key any Lookup key for the layer.
   ---@param sprite Sprite Target sprite.
   ---@param layer Layer Target layer.
+  ---@param profileId string Profile that owns the snapshot.
   ---@param snapshot table Serialized stamp snapshot.
-  local function queueDeferredStamps(key, sprite, layer, snapshot)
+  local function queueDeferredStamps(key, sprite, layer, profileId, snapshot)
     state.deferred[key] = {
       sprite = sprite,
       layer = layer,
+      profileId = profileId,
       snapshot = snapshot,
       replaceInvalid = not state.invalidSaved,
     }
@@ -713,7 +866,7 @@ function M.new(options)
         else
           self:withSuppression(function()
             self:withUsageUnchanged(function()
-              StampState.write(sprite, deferred.layer, deferred.snapshot)
+              StampState.write(sprite, deferred.layer, deferred.snapshot, deferred.profileId)
             end)
           end)
           state.deferred[key] = nil
@@ -727,7 +880,7 @@ function M.new(options)
   ---@param update boolean Capture changes on the same site as well.
   ---@return table? previous Previous snapshot, if the site matches.
   ---@return table? current Current snapshot.
-  local function trackCanvas(sprite, update)
+  trackCanvas = function(sprite, update)
     if not options.remember or not sprite then
       state.canvas = nil
       return
@@ -801,12 +954,10 @@ function M.new(options)
   ---Synchronize the session when the drawing panel opens.
   ---@param first boolean First-open indicator supplied by the caller.
   function session:panelOpened(first)
-    local sprite, layer = self:active()
+    local sprite, layer, frame, profileId = self:active()
     if sprite then
       self:bindSprite(sprite)
-      if state.ownerSprite ~= sprite or state.lastLayer ~= layer then
-        self:restore(sprite, layer)
-      end
+      self:ensureActive()
     end
   end
 
@@ -854,18 +1005,23 @@ function M.new(options)
       self:restoreHostModes(false)
     end
     self:bindSprite(sprite)
-    if sprite and (state.ownerSprite ~= sprite or state.lastLayer ~= layer) then
+    if sprite then
       if self:isBusy() then
         return
       end
-      self:restore(sprite, layer)
+      self:ensureActive()
     end
     if sprite then
       self:syncNative()
     end
     if state.pendingColors then
       local pending = state.pendingColors
-      if pending.sprite == sprite and pending.layer == layer then
+      if
+        pending.sprite == sprite
+        and pending.layer == layer
+        and pending.profileId == state.lastProfileId
+        and pending.frame == state.lastFrame
+      then
         pending.quietTicks = pending.quietTicks + 1
         if pending.quietTicks >= 2 and not (state.primaryError or state.secondaryError) then
           if pending.source == "dialog" then
@@ -891,7 +1047,7 @@ function M.new(options)
         self:flushDeferred(sprite)
       end
     else
-      state.ownerSprite, state.lastLayer = nil, nil
+      state.ownerSprite, state.lastLayer, state.lastFrame, state.lastProfileId = nil, nil, nil, nil
     end
   end
 
@@ -921,13 +1077,28 @@ function M.new(options)
       end
       if not (ev and ev.fromUndo) then
         if self:isBusy() then
-          local sprite, layer = self:active()
-          if sprite and state.ownerSprite == sprite and state.lastLayer == layer then
-            if state.pendingColors and state.pendingColors.source == "external" then
+          local sprite, layer, _, profileId = self:active()
+          if
+            sprite
+            and state.ownerSprite == sprite
+            and state.lastLayer == layer
+            and state.lastProfileId == profileId
+          then
+            if
+              state.pendingColors
+              and state.pendingColors.profileId == profileId
+              and state.pendingColors.source == "external"
+            then
               state.fg, state.bg = state.pendingColors.fg, state.pendingColors.bg
               state.secondaryFg, state.secondaryBg = state.fg, state.bg
             end
-            queueDeferredStamps(layerKey(layer), sprite, layer, stampSnapshot())
+            queueDeferredStamps(
+              profileKey(layer, profileId),
+              sprite,
+              layer,
+              profileId,
+              stampSnapshot()
+            )
           end
         else
           self:flush()
@@ -936,7 +1107,7 @@ function M.new(options)
       end
     end)
     state.subscriptions[#state.subscriptions + 1] = app.events:on("sitechange", function()
-      local sprite, layer = self:active()
+      local sprite, layer, frame, profileId = self:active()
       if sprite == state.observedSprite then
         trackCanvas(sprite, false)
       else
@@ -945,27 +1116,40 @@ function M.new(options)
       if
         state.suppressionDepth == 0
         and state.ownerSprite
-        and (state.ownerSprite ~= sprite or state.lastLayer ~= layer)
+        and (
+          state.ownerSprite ~= sprite
+          or state.lastLayer ~= layer
+          or state.lastProfileId ~= profileId
+        )
       then
-        local ok, key = pcall(layerKey, state.lastLayer)
+        local ok, key = pcall(profileKey, state.lastLayer, state.lastProfileId)
         if ok and key then
           local pending = state.pendingColors
           local outgoingPending = pending
             and pending.sprite == state.ownerSprite
             and pending.layer == state.lastLayer
+            and pending.profileId == state.lastProfileId
+            and pending.frame == state.lastFrame
           if outgoingPending and pending.source == "external" then
             state.fg, state.bg = state.pendingColors.fg, state.pendingColors.bg
             state.secondaryFg, state.secondaryBg = state.fg, state.bg
           end
           local snapshot = stampSnapshot()
           if outgoingPending or StampState.encode(snapshot) ~= state.lastPersisted then
-            queueDeferredStamps(key, state.ownerSprite, state.lastLayer, snapshot)
+            queueDeferredStamps(
+              key,
+              state.ownerSprite,
+              state.lastLayer,
+              state.lastProfileId,
+              snapshot
+            )
           end
         end
       end
       if state.suppressionDepth == 0 and not self:isBusy() then
         if self:isManagedLayerActive() then
           self:enter()
+          self:ensureActive()
         elseif state.contextLayer or state.spriteSnapContext then
           self:leaveDrawingContext(false)
         else
@@ -982,7 +1166,7 @@ function M.new(options)
       local ok, decision = pcall(NativeOperations.classify, ev.name, ev.params, {
         sprite = app.sprite,
         layer = app.layer,
-        range = ev.name == "FlattenLayers" and app.range or nil,
+        range = (ev.name == "FlattenLayers" or ev.name == "LinkCels") and app.range or nil,
         tilemapMode = app.site and app.site.tilemapMode or nil,
       })
       if not ok then
@@ -1054,7 +1238,7 @@ function M.new(options)
         then
           return
         end
-        local sprite, layer = self:active()
+        local sprite, layer, frame, profileId = self:active()
         local document = app.sprite
         local hasDeferred = false
         for _, deferred in pairs(state.deferred) do
@@ -1068,8 +1252,17 @@ function M.new(options)
         end
         local ok, problem = pcall(function()
           U.check(not self:isBusy(), "Finish the current Asemode operation first")
-          if sprite and (state.ownerSprite ~= sprite or state.lastLayer ~= layer) then
-            self:restore(sprite, layer)
+          local frameNumber = frame and frame.frameNumber
+          if
+            sprite
+            and (
+              state.ownerSprite ~= sprite
+              or state.lastLayer ~= layer
+              or state.lastFrame ~= frameNumber
+              or state.lastProfileId ~= profileId
+            )
+          then
+            self:restore(sprite, layer, frame, profileId)
           end
           self:flush()
           self:flushDeferred(document)
@@ -1096,12 +1289,15 @@ function M.new(options)
           state.canceledHistory = nil
           return
         end
-        local sprite, layer = self:active()
-        if layer then
-          state.deferred[layerKey(layer)] = nil
+        local sprite, layer, frame, profileId = self:active()
+        if layer and profileId then
+          state.deferred[profileKey(layer, profileId)] = nil
         end
-        state.ownerSprite, state.lastLayer = nil, nil
-        state.historyRestore = sprite and { sprite = sprite, layer = layer } or nil
+        state.ownerSprite, state.lastLayer, state.lastFrame, state.lastProfileId =
+          nil, nil, nil, nil
+        state.historyRestore = sprite
+            and { sprite = sprite, layer = layer, frame = frame, profileId = profileId }
+          or nil
         state.pendingColors = nil
         changed()
       end

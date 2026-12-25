@@ -29,6 +29,25 @@
 ---@field portableFont? table
 ---@field portableTileset? table
 
+---@class AsemodeCelMetadata
+---@field fontProfileId? string Cel profile override; absent means the layer default.
+---@field portableHidden? boolean Portable visibility hint.
+---@field portableOpacity? number Portable opacity hint.
+
+---@class AsemodeDocumentMetadata
+---@field schemaVersion 1|2 Stored document schema version.
+---@field cellWidth integer Shared grid cell width in pixels.
+---@field cellHeight integer Shared grid cell height in pixels.
+---@field originX integer Shared grid origin on the canvas.
+---@field originY integer Shared grid origin on the canvas.
+---@field background? string Background mode or RGBA color.
+
+---@class AsemodeLayerMetadata
+---@field schemaVersion 1|2 Layer schema version.
+---@field fontProfileId string Default font profile identifier.
+---@field portableLayerIdJson? string Portable layer identity.
+---@field stampStateJson? string Versioned per-profile stamp state.
+
 ---@class AsemodeFontJob
 ---@field profile AsemodeFontProfile
 ---@field glyphs table[]
@@ -47,6 +66,7 @@
 ---@class AsemodeStampSnapshot
 ---@field sprite any Captured native target; verify before applying.
 ---@field layer any
+---@field frame integer Captured active frame number.
 ---@field profileId string
 
 ---@class AsemodeImportTarget
