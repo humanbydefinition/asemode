@@ -50,8 +50,7 @@ for _, fixture in ipairs({
   end
   output.sprite:close()
 end
--- The font-variants fixture changes the font of one layer across frames, so
--- import must split it into one native layer per font.
+-- Font changes across frames stay on one native layer and use cel overrides.
 local fontVariants =
   Import.read(U.read(root .. "/tests/test-documents/font-variants.textmode.json"))
 assert(fontVariants.ok, fontVariants.error and fontVariants.error.message)
@@ -66,69 +65,45 @@ local fontVariantPlan = Import.prepareImport(
   { jobs = { bundledJob("atascii"), bundledJob("bescii") } },
   { mode = "new" }
 )
-assert(fontVariantPlan.layerVariantsSplit and #fontVariantPlan.layerVariants == 2)
+assert(not fontVariantPlan.layerVariantsSplit and #fontVariantPlan.layerVariants == 1)
 local variantCodes = {}
 for _, diagnostic in ipairs(fontVariantPlan.diagnostics) do
   variantCodes[diagnostic.code] = true
 end
-assert(variantCodes["LAYER_VARIANTS"], "font change across frames must report LAYER_VARIANTS")
+assert(not variantCodes["LAYER_VARIANTS"], "font changes must not split native layers")
 local fontVariantOutput = Import.commitImport(fontVariantPlan, { allowClipping = true })
+assert(#fontVariantOutput.layers == 1, "font change across frames must remain on one native layer")
+local fontVariantLayer = fontVariantOutput.layers[1]
+assert(fontVariantLayer:cel(1) and fontVariantLayer:cel(2), "both frames need a cel")
 assert(
-  #fontVariantOutput.layers == 2,
-  "font change across frames must split into two native layers"
+  Model.celProfileId(fontVariantOutput.sprite, fontVariantLayer, 1)
+    ~= Model.celProfileId(fontVariantOutput.sprite, fontVariantLayer, 2),
+  "different frame fonts must use different cel profiles"
 )
-assert(
-  Model.meta(fontVariantOutput.layers[1]).fontProfileId
-    ~= Model.meta(fontVariantOutput.layers[2]).fontProfileId,
-  "split layers must use different font profiles"
-)
-for index, layer in ipairs(fontVariantOutput.layers) do
-  assert(layer:cel(index), "split layer " .. index .. " must have a cel in its matching frame")
-  assert(
-    not layer:cel(3 - index),
-    "split layer " .. index .. " must not have a cel in the other frame"
-  )
-end
 assert(#Validate.run(fontVariantOutput.sprite) == 0)
--- Exporting the split variants gives each one a distinct portable ID.
-fontVariantOutput.layers[1].name = "Variant A"
-fontVariantOutput.layers[2].name = "Variant B"
+-- Export keeps one portable ID while each frame keeps its own font reference.
 local disjointExport = Export.export(fontVariantOutput.sprite, fontVariantOutput.layers[1], 1, {
   target = "all",
   frames = "all",
 })
 assert(
-  disjointExport.review.layerCount == 2 and disjointExport.review.maxLayers == 1,
-  "split variants must count as two exported layers"
+  disjointExport.review.layerCount == 1 and disjointExport.review.maxLayers == 1,
+  "font variants must count as one exported layer"
 )
 assert(
   #disjointExport.document.frames[1].layers == 1
     and #disjointExport.document.frames[2].layers == 1
     and disjointExport.document.frames[1].layers[1].id
-      ~= disjointExport.document.frames[2].layers[1].id,
-  "disjoint variants must export with distinct IDs"
+      == disjointExport.document.frames[2].layers[1].id,
+  "cel font variants must export with one stable layer ID"
 )
-fontVariantOutput.sprite:newCel(
-  fontVariantOutput.layers[2],
-  1,
-  Image(64, 24, ColorMode.TILEMAP),
-  Point(0, 0)
-)
-local variantExport = Export.export(fontVariantOutput.sprite, fontVariantOutput.layers[1], 1, {
-  target = "all",
-  frames = "all",
-})
-local frame1Layers, frame2Layers =
-  variantExport.document.frames[1].layers, variantExport.document.frames[2].layers
-assert(#frame1Layers == 2, "both variants in one frame must export without a conflict")
-assert(frame1Layers[1].id ~= frame1Layers[2].id, "split variants must export with distinct IDs")
-assert(frame1Layers[1].name == "Variant A" and frame1Layers[2].name == "Variant B")
 assert(
-  #frame2Layers == 1 and frame2Layers[1].id == frame1Layers[2].id,
-  "the second variant must keep its distinct ID in its own frame"
+  disjointExport.document.frames[1].layers[1].font.id
+    ~= disjointExport.document.frames[2].layers[1].font.id,
+  "each cel must export its own font identity"
 )
 fontVariantOutput.sprite:close()
--- Variant suffixes must fit the codec ID limit for maximum-length source IDs.
+-- Long source IDs remain stable across font variants and within the codec limit.
 for _, longId in ipairs({ string.rep("a", 1024), string.rep("😀", 512) }) do
   for _, frame in ipairs(fontVariants.document.frames) do
     for _, layer in ipairs(frame.layers) do
@@ -147,7 +122,7 @@ for _, longId in ipairs({ string.rep("a", 1024), string.rep("😀", 512) }) do
   })
   local firstId = longExport.document.frames[1].layers[1].id
   local secondId = longExport.document.frames[2].layers[1].id
-  assert(firstId ~= secondId, "maximum-length variant IDs must stay distinct")
+  assert(firstId == secondId, "font variants must keep one maximum-length layer ID")
   local function idUnits(value)
     local units = 0
     for _, codepoint in utf8.codes(value) do
@@ -187,7 +162,6 @@ for _, code in ipairs({
   "CELL_METRICS_CHANGED",
   "LAYER_PRESENTATION_DISCARDED",
   "OPACITY_QUANTIZED",
-  "LAYER_LABEL_CHANGED",
   "HIDDEN_IMPORTED_CELLS",
   "MISSING_GLYPHS_AS_SPACES",
   "CELL_ROTATION_ROUNDED",
@@ -533,7 +507,7 @@ for _, entry in ipairs(blendModes) do
   assert(exportedById[entry[1]] == entry[1], "export must preserve blend mode " .. entry[1])
 end
 assert(#blendExport.document.frames[2].layers == 1)
-assert(blendExport.document.frames[2].layers[1].id == "hslHue")
+assert(blendExport.document.frames[2].layers[1].id == "hslHue-2")
 assert(blendExport.document.frames[2].layers[1].blendMode == "divide")
 blendImport.sprite:close()
 local blendDocument = JSON.parse(U.read(root .. "/tests/test-documents/blend-modes.textmode.json"))

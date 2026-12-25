@@ -6,7 +6,13 @@ return function(test)
   end
   local sprite = {}
   local group = { parent = sprite, isVisible = true }
-  local textLayer = { parent = group, marked = true, isVisible = false, isTilemap = true }
+  local textLayer = {
+    parent = group,
+    marked = true,
+    managed = true,
+    isVisible = false,
+    isTilemap = true,
+  }
   local regular = { parent = sprite, isImage = true }
   local tilemap = { parent = sprite, isTilemap = true }
   sprite.layers = { regular, textLayer }
@@ -27,6 +33,12 @@ return function(test)
     end,
     markedLayer = function(_, layer)
       return layer and layer.marked or false
+    end,
+    layerManaged = function(layer)
+      return layer and layer.managed or false
+    end,
+    celProfileId = function(_, _, cel)
+      return cel.profileId
     end,
   }
   package.loaded["src.document.flatten"] = nil
@@ -139,6 +151,20 @@ return function(test)
     assert(flip.action == "replace" and flip.operation == "flip" and flip.orientation == "vertical")
     assert(policy.classify("Flip", {}, context).orientation == "horizontal")
     assert(action("Flip", { target = "mask", orientation = "horizontal" }) == "allow")
+  end)
+
+  test("LinkCels blocks only selections with conflicting cel profiles", function()
+    local first = { layer = textLayer, frameNumber = 1, profileId = "font-a" }
+    local second = { layer = textLayer, frameNumber = 2, profileId = "font-a" }
+    context.range = { cels = { first, second } }
+    assert(action("LinkCels") == "allow")
+    second.profileId = "font-b"
+    local result = policy.classify("LinkCels", nil, context)
+    assert(result.action == "block" and result.message[1]:find("different Asemode fonts", 1, true))
+    assert(result.message[2]:find("same font", 1, true))
+    context.range = { cels = { first, { layer = regular, profileId = "font-b" } } }
+    assert(action("LinkCels") == "allow", "ordinary cels do not need a font check")
+    context.range = { cels = {} }
   end)
 
   test("tile drawing mode commands are guarded only on active Asemode layers", function()

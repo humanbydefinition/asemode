@@ -35,7 +35,7 @@ end
 assert(ursaSfntEntry ~= nil, "Bundled UrsaFont SFNT font missing")
 
 -- 1. User-imported UrsaFont.png + UrsaFont.char in remap mode:
---    verify golden hash, paint, regrid 8x8 -> 16x16, export v4.1.0, and test both SFNT alias & exact tileset import!
+--    verify golden hash, paint, regrid 8x8 -> 16x16, export v4.2.0, and test both SFNT alias & exact tileset import!
 local ursaCandidate = Loader.inspectTileset(fixturePng, fixtureChar, {
   columns = 16,
   rows = 16,
@@ -88,9 +88,9 @@ Edit.regrid(sprite, regridJobs, 16, 16, true, true)
 assert(Model.geometry(sprite).cellWidth == 16 and Model.geometry(sprite).cellHeight == 16)
 assert(#Validate.run(sprite) == 0, "Regridded tileset sprite failed validation")
 
--- Export v4.1.0 and assert tileset reference matches golden ID
+-- Export v4.2.0 and assert tileset reference matches golden ID
 local exported = Export.export(sprite, layer, 1, { target = "all", frames = "all" })
-assert(exported.document.formatVersion == "4.1.0")
+assert(exported.document.formatVersion == "4.2.0")
 local exportedLayer = exported.document.frames[1].layers[1]
 assert(exportedLayer.font == nil and exportedLayer.tileset ~= nil)
 assert(exportedLayer.tileset.id == URSA_TILESET_ID)
@@ -249,6 +249,74 @@ local reexportedRow = reexported.document.frames[1].layers[1].cells.rows[1]
 assert(reexportedRow[1].character == " " and reexportedRow[1].foreground == "#ffffffff")
 assert(reexportedRow[2].foreground == "#00000000" and reexportedRow[2].background == "#00000000")
 nImported.sprite:close()
+
+-- Different font and tileset profiles on one layer round-trip per cel.
+local mixedFontJob = library
+  :job(ursaSfntEntry, {
+    pixelSize = 8,
+    cellWidth = 8,
+    cellHeight = 8,
+    characters = "AB",
+  })
+  :finish()
+local mixedSprite, mixedLayer = Model.create(mixedFontJob, 3, 1, true, "transparent")
+app.sprite, app.layer = mixedSprite, mixedLayer
+Edit.insert(mixedSprite, mixedLayer, 1, "A", 0, 0, "#ffffffff", "#00000000")
+app.command.NewFrame({ content = "empty" })
+app.command.NewFrame({ content = "empty" })
+local remapJob =
+  library:job(ursaUserEntry, { cellWidth = 8, cellHeight = 8, colorMode = "remap" }):finish()
+local remapId = Profile.install(mixedSprite, remapJob, true)
+Edit.replaceCelFont(mixedSprite, mixedLayer, 2, remapId)
+Edit.insert(mixedSprite, mixedLayer, 2, "A", 1, 0, "#ff0000ff", "#00000000")
+local mixedNativeId = Profile.install(mixedSprite, nativeJob, true)
+Edit.replaceCelFont(mixedSprite, mixedLayer, 3, mixedNativeId)
+Edit.insert(mixedSprite, mixedLayer, 3, "A", 2, 0, "#00ff00ff", "#00000000")
+assert(#Validate.run(mixedSprite) == 0)
+local mixedExport = Export.export(mixedSprite, mixedLayer, 1, {
+  target = "all",
+  frames = "all",
+})
+for frame = 1, 3 do
+  assert(#mixedExport.document.frames[frame].layers == 1)
+  assert(
+    mixedExport.document.frames[frame].layers[1].id == mixedExport.document.frames[1].layers[1].id
+  )
+end
+assert(mixedExport.document.frames[1].layers[1].font.id == mixedFontJob.profile.portableFont.id)
+assert(mixedExport.document.frames[2].layers[1].tileset.colorMode == "remap")
+assert(mixedExport.document.frames[3].layers[1].tileset.colorMode == "native")
+local mixedParsed = Import.read(mixedExport.text)
+assert(mixedParsed.ok, mixedParsed.error and mixedParsed.error.message)
+local mixedImport = Import.commitImport(
+  Import.prepareImport(mixedParsed.document, {
+    jobs = {
+      library
+        :job(ursaSfntEntry, {
+          pixelSize = 8,
+          cellWidth = 8,
+          cellHeight = 8,
+          characters = "AB",
+        })
+        :finish(),
+      library:job(ursaUserEntry, { cellWidth = 8, cellHeight = 8, colorMode = "remap" }):finish(),
+      library:job(nativeEntry, { cellWidth = 8, cellHeight = 8, colorMode = "native" }):finish(),
+    },
+    substitutes = { false, false, false },
+  }, { mode = "new" }),
+  { allowClipping = true }
+)
+assert(#mixedImport.layers == 1)
+local mixedReexport = Export.export(mixedImport.sprite, mixedImport.layers[1], 1, {
+  target = "all",
+  frames = "all",
+})
+assert(mixedReexport.document.frames[1].layers[1].font.id == mixedFontJob.profile.portableFont.id)
+assert(mixedReexport.document.frames[2].layers[1].tileset.colorMode == "remap")
+assert(mixedReexport.document.frames[3].layers[1].tileset.colorMode == "native")
+assert(#Validate.run(mixedImport.sprite) == 0)
+mixedImport.sprite:close()
+mixedSprite:close()
 
 -- A real PNG plus an unsupported grapheme must fail before producing any tileset ID.
 local charPath =
@@ -498,4 +566,4 @@ assert(fontPreview.profile.clippedGlyphs > 0)
 fontPreview:clearCache()
 
 controller:close()
-print("PASS tileset import, alias matching, regrid, native colors, and v4.1.0 round-trip")
+print("PASS tileset import, alias matching, regrid, native colors, and v4.2.0 round-trip")
