@@ -1,5 +1,6 @@
 local U = require("src.core.util")
 local Codec = require("src.portable.codec")
+local FileFormat = require("src.portable.file_format")
 local Identity = require("src.fonts.identity")
 local PortableImport = require("src.document.portable_import")
 local PortableExport = require("src.document.portable_export")
@@ -12,24 +13,59 @@ local ImportLayerList = require("src.ui.import_layer_list")
 local ImportTaskDeck = require("src.ui.import_task_deck")
 local ImportWarningList = require("src.ui.import_warning_list")
 local ImportClippedFonts = require("src.ui.import_clipped_fonts")
+local Theme = require("src.ui.theme")
 local WarningIcon = require("src.ui.warning_icon")
 local M = {}
 
----Append wrapped message labels to a dialog to prevent wide text overflows.
----@param dialog Dialog Destination dialog.
----@param message string Message string to format.
-local function labels(dialog, message)
-  -- Native labels do not wrap. Keep the review readable on small displays.
-  local chars, line = U.characters(message), {}
-  for _, char in ipairs(chars) do
-    line[#line + 1] = char
-    if #line == 88 then
-      dialog:label({ text = table.concat(line) }):newrow()
-      line = {}
+---Wrap text into lines of at most `maxChars` characters without splitting words unless a word is longer than a line.
+---@param text string Source text.
+---@param maxChars integer Maximum characters per line.
+---@return string[] lines Wrapped lines.
+local function wrapText(text, maxChars)
+  maxChars = math.max(1, maxChars or 46)
+  local lines, current = {}, ""
+  local function flush()
+    if current ~= "" then
+      lines[#lines + 1] = current
+      current = ""
     end
   end
-  if #line > 0 then
-    dialog:label({ text = table.concat(line) }):newrow()
+  local function pushWord(word)
+    local chars = U.characters(word)
+    while #chars > maxChars do
+      flush()
+      lines[#lines + 1] = table.concat(chars, "", 1, maxChars)
+      local rest = {}
+      for index = maxChars + 1, #chars do
+        rest[#rest + 1] = chars[index]
+      end
+      chars = rest
+    end
+    local chunk = table.concat(chars)
+    if current == "" then
+      current = chunk
+    elseif #U.characters(current) + 1 + #chars <= maxChars then
+      current = current .. " " .. chunk
+    else
+      lines[#lines + 1] = current
+      current = chunk
+    end
+  end
+  for word in tostring(text or ""):gmatch("%S+") do
+    pushWord(word)
+  end
+  flush()
+  return lines
+end
+
+---Append word-wrapped message labels to a dialog to prevent wide text overflows.
+---@param dialog Dialog Destination dialog.
+---@param message string Message string to format.
+---@param maxChars? integer Maximum characters per line.
+local function labels(dialog, message, maxChars)
+  -- Native labels do not wrap. Keep the review readable on small displays.
+  for _, line in ipairs(wrapText(message, maxChars)) do
+    dialog:label({ text = line }):newrow()
   end
 end
 
@@ -64,11 +100,22 @@ local function sanitizeLabel(text, maxChars)
   return table.concat(chars, "", 1, cut) .. "..."
 end
 
----Render a warning icon canvas and label row inside a dialog.
+local warningSpacerCount = 0
+
+---Render a warning icon followed by word-wrapped native labels.
 ---@param dialog Dialog Destination dialog.
 ---@param message string Warning message text.
 local function warningLabel(dialog, message)
-  WarningIcon.add(dialog):samerow():label({ text = message }):newrow()
+  for index, line in ipairs(wrapText(message, 44)) do
+    if index == 1 then
+      WarningIcon.add(dialog):samerow():label({ text = line }):newrow()
+    else
+      -- An icon-width spacer keeps wrapped lines aligned after the icon.
+      warningSpacerCount = warningSpacerCount + 1
+      Controls.addAlignedLabel(dialog, "reviewWarningIndent" .. warningSpacerCount, "", 12)
+      dialog:samerow():label({ text = line }):newrow()
+    end
+  end
 end
 
 ---Create the portable import and export UI workflow.
@@ -145,12 +192,79 @@ function M.new(deps)
     end
   end
 
-  ---Display an import error or issue modal with an action to return to options.
-  ---@param message string Problem description message.
-  local function portableImportProblem(message)
+  ---Build a friendly import problem from a structured decode error.
+  ---@param err table Structured error `{ code, path, message }`.
+  ---@return table problem Display problem `{ headline, body, code, path }`.
+  local function problemFromError(err)
+    err = err or {}
+    local message = tostring(err.message or "The import could not be completed.")
+    local headline, body
+    if err.code == "UNSUPPORTED_FORMAT" and message:find("Create project", 1, true) then
+      headline = "This is a Create project."
+      body = "Open it in Create and export it as a Textmode Document, then try again."
+    elseif err.code == "UNSUPPORTED_FORMAT" then
+      headline = "This file is not a Textmode Document."
+      body = "Choose a .textmode or .textmode.json export, then try again."
+    elseif err.code == "UNSUPPORTED_VERSION" then
+      headline = "This document version is not supported."
+      body = message
+    elseif err.code == "INVALID_JSON" then
+      headline = "This file is not valid JSON."
+      body = message
+    else
+      local first, rest = message:match("^([^.]*%.%s*)(.*)$")
+      if first and rest and rest:gsub("^%s+", "") ~= "" then
+        headline = first:gsub("%s+$", "")
+        body = rest:gsub("^%s+", "")
+      else
+        headline = message
+        body = "Choose another Textmode Document file, then try again."
+      end
+    end
+    return { headline = headline, body = body, code = err.code, path = err.path }
+  end
+
+  ---Display an import error with a friendly headline, guidance, and a muted diagnostic footnote.
+  ---@param problem table Display problem `{ headline, body?, code?, path? }`.
+  local function portableImportProblem(problem)
     local d = deps.dialog("Import needs changes")
-    for line in (message .. "\n"):gmatch("([^\n]*)\n") do
-      labels(d, line)
+    local headlineLines = wrapText(problem.headline or "The import could not be completed.", 42)
+    for index, line in ipairs(headlineLines) do
+      if index == 1 then
+        WarningIcon.add(d, "importProblemIcon"):samerow():label({ text = line }):newrow()
+      else
+        d:label({ text = line }):newrow()
+      end
+    end
+    if problem.body and problem.body ~= "" then
+      labels(d, problem.body, 46)
+    end
+    local diagnostic = problem.code and problem.path and (problem.code .. " · " .. problem.path)
+      or problem.code
+      or problem.path
+    if diagnostic then
+      d:canvas({
+        id = "importProblemDiagnostic",
+        width = 210,
+        height = 16,
+        hexpand = false,
+        vexpand = false,
+        autoscaling = true,
+        onpaint = function(ev)
+          local gc = ev.context
+          local colors = gc.theme.color
+          gc.color = colors.window_face
+          gc:fillRect(Rectangle(0, 0, gc.width, gc.height))
+          gc.color = Theme.blendColor(colors.window_face, colors.text, 0.34)
+          for x = 0, gc.width - 2, 4 do
+            gc:fillRect(Rectangle(x, 1, 2, 1))
+          end
+          gc.color = Theme.blendColor(colors.window_face, colors.text, 0.58)
+          local text = Theme.fitText(gc, diagnostic, gc.width)
+          local textH = gc:measureText("Ag").height or 8
+          gc:fillText(text, 0, 1 + math.max(0, (gc.height - 1 - textH + 1) // 2))
+        end,
+      }):newrow()
     end
     d:button({
       text = "Back to options",
@@ -752,7 +866,7 @@ function M.new(deps)
     ---@return string name Clean layer display name.
     local function layerLabel(index)
       local layer = layers[index]
-      local clean = sanitizeLabel(layer.id, DISPLAY_NAME_MAX_CHARS)
+      local clean = sanitizeLabel(PortableImport.rawLayerLabel(layer), DISPLAY_NAME_MAX_CHARS)
       return clean or "Unsupported source ID"
     end
 
@@ -762,7 +876,7 @@ function M.new(deps)
     ---@return string? font Formatted font description.
     local function layerDetails(index)
       local layer = layers[index]
-      local clean = sanitizeLabel(layer.id, DISPLAY_NAME_MAX_CHARS)
+      local clean = sanitizeLabel(PortableImport.rawLayerLabel(layer), DISPLAY_NAME_MAX_CHARS)
       local name = clean and ("Layer name: " .. clean)
         or "Layer name: Source ID contains unsupported text"
       local font
@@ -1352,7 +1466,7 @@ function M.new(deps)
       return
     end
     local pending, closed
-    local d = deps.dialog("Import Textmode JSON", {
+    local d = deps.dialog("Import Textmode Document", {
       singleton = "importDocument",
       onclose = function()
         closed = true
@@ -1372,10 +1486,9 @@ function M.new(deps)
     end
     d:file({
       id = "file",
-      label = "Artwork JSON",
-      title = "Import Textmode JSON",
+      title = "Import Textmode Document",
       open = true,
-      filetypes = { "json" },
+      filetypes = { "textmode", "json" },
       onchange = function()
         local path = d.data.file
         if not closed then
@@ -1383,12 +1496,36 @@ function M.new(deps)
         end
       end,
     }):newrow({ always = true })
-    d:label({ text = "Open portable artworks from:" }):newrow({ always = true })
+    d:label({ text = "Open from:" })
+      :samerow()
+      :canvas({
+        id = "importFileTypes",
+        width = 140,
+        height = 10,
+        hexpand = true,
+        vexpand = false,
+        autoscaling = true,
+        onpaint = function(ev)
+          local gc = ev.context
+          local colors = gc.theme.color
+          gc.color = colors.window_face
+          gc:fillRect(Rectangle(0, 0, gc.width, gc.height))
+          gc.color = Theme.blendColor(colors.window_face, colors.text, 0.58)
+          local text = Theme.fitText(gc, ".textmode, .textmode.json, .json", gc.width)
+          local textH = gc:measureText("Ag").height or 8
+          gc:fillText(
+            text,
+            gc.width - gc:measureText(text).width,
+            math.max(0, (gc.height - textH + 1) // 2)
+          )
+        end,
+      })
+      :newrow({ always = true })
     d:label({ text = "- extension.textmode.art" }):newrow({ always = true })
     d:label({ text = "- export.textmode.art" }):newrow({ always = true })
     d:label({ text = "- create.textmode.art" }):newrow({ always = true })
     d:label({ text = "- code.textmode.art" }):newrow({ always = true })
-    d:label({ text = "- this extension" }):newrow({ always = true })
+    d:label({ text = "- Asemode (this extension)" }):newrow({ always = true })
     d
       :button({
         id = "read",
@@ -1396,31 +1533,41 @@ function M.new(deps)
         focus = true,
         enabled = false,
         onclick = deps.guard(function()
-          local path =
-            U.check(d.data.file ~= "" and d.data.file, "Choose an artwork JSON file first")
+          local file = d.data.file
+          local path = U.check(
+            type(file) == "string" and file ~= "" and file,
+            "Choose a Textmode Document file first"
+          )
           U.check(not self.tasks:isActive(), "Finish or cancel the current import first")
           -- The protected host read may open a modal permission window. Finish it
           -- on the main Lua thread before arming the incremental decode timer.
           local read, bytes = pcall(U.read, path, Codec.maxBytes)
           if not read then
-            local reason = tostring(bytes):gsub("^.-:%d+: ", "")
+            local reason = U.cleanError(bytes)
             if reason:lower():find("the script doesn't have access to file", 1, true) then
               reason = "The script doesn't have access to the selected file."
             elseif path and path ~= "" then
-              local pattern = path:gsub("([%%%^%$%(%)%%.%[%]%*%+%-%?])", "%%%1")
-              reason = reason:gsub("^" .. pattern .. ":%s*", "")
-              reason = reason:gsub("['\"]" .. pattern .. "['\"]", "the selected file")
-              reason = reason:gsub(pattern, "the selected file")
+              local function escape(value)
+                return (value:gsub("([%%%^%$%(%)%%.%[%]%*%+%-%?])", "%%%1"))
+              end
+              local variants = { path, (path:gsub("\\", "/")), (path:gsub("/", "\\")) }
+              for _, value in ipairs(variants) do
+                local pattern = escape(value)
+                reason = reason:gsub("^" .. pattern .. ":%s*", "")
+                reason = reason:gsub("['\"]" .. pattern .. "['\"]", "the selected file")
+                reason = reason:gsub(pattern, "the selected file")
+              end
             end
-            portableImportProblem(
-              "Cannot read artwork JSON: "
-                .. reason
-                .. ".\nCheck the file and allow read access when Aseprite asks, then try again."
-            )
+            local detail = reason:sub(-1) == "." and reason or (reason .. ".")
+            portableImportProblem({
+              headline = "Cannot read the selected file.",
+              body = detail
+                .. " Check the file and allow read access when Aseprite asks, then try again.",
+            })
             return
           end
           enable(false)
-          pending = runPortableTask("Read Textmode JSON", function(checkpoint)
+          pending = runPortableTask("Read Textmode Document", function(checkpoint)
             return PortableImport.read(bytes, { checkpoint = checkpoint })
           end, function(result)
             pending = nil
@@ -1434,11 +1581,21 @@ function M.new(deps)
               )
             else
               enable(true)
-              portableImportProblem(Codec.message(result))
+              portableImportProblem(problemFromError(result.error or result))
             end
           end, function()
             pending = nil
             enable(true)
+          end, function(err)
+            pending = nil
+            if not closed then
+              enable(true)
+              local detail = U.cleanError(err)
+              portableImportProblem({
+                headline = "Cannot read the selected file.",
+                body = detail:sub(-1) == "." and detail or (detail .. "."),
+              })
+            end
           end)
         end),
       })
@@ -1449,14 +1606,50 @@ function M.new(deps)
   ---@param sprite Sprite Source document.
   ---@param layer Layer? Selected source layer.
   ---@param frame Frame Source frame.
-  ---@param options table Export selection options.
-  ---@param path string Destination JSON path.
+  ---@param options table Export selection and file format options.
+  ---@param path string Destination path before normalization.
   function self:exportDocument(sprite, layer, frame, options, path)
     U.check(
       sprite.isValid and app.sprite == sprite and app.frame == frame,
       "The captured export sprite or frame changed"
     )
     U.check(not self.tasks:isActive(), "Finish or cancel the current import first")
+    options = options or {}
+    local requestedFormat = options.format
+    if requestedFormat == nil then
+      requestedFormat = options.pretty == true and "textmode.json" or FileFormat.DEFAULT
+    end
+    local formatOk, formatEntry = pcall(FileFormat.format, requestedFormat)
+    U.check(formatOk, "Unknown Textmode Document format: " .. tostring(requestedFormat))
+    local format = formatEntry.value
+    local formatLabel = formatEntry.label
+    options.format = format
+    options.pretty = formatEntry.pretty
+    ---Replace control characters for native dialog display.
+    ---@param value string Display text.
+    ---@return string display Safe display text.
+    local function displayText(value)
+      return (value:gsub("[%z\1-\31]", "?"))
+    end
+    ---Check whether a destination path is an existing directory.
+    ---@param candidate string Candidate path.
+    ---@return boolean isDirectory True if the host reports an existing directory.
+    local function isExistingDirectory(candidate)
+      return app.fs and app.fs.isDirectory ~= nil and app.fs.isDirectory(candidate) or false
+    end
+    ---Check whether a destination path currently exists as a file.
+    ---@param candidate string Candidate path.
+    ---@return boolean exists True if the host reports an existing file.
+    local function fileExists(candidate)
+      return app.fs and app.fs.isFile ~= nil and app.fs.isFile(candidate) or false
+    end
+    local finalPath, pathProblem = FileFormat.normalize(path, format, {
+      isDirectory = isExistingDirectory,
+    })
+    if finalPath and not finalPath:find("[/\\]") then
+      finalPath, pathProblem = nil, "Choose a folder for this file."
+    end
+    U.check(finalPath, pathProblem or "Choose a Textmode Document filename")
     local changed = false
     local subscription = sprite.events:on("change", function()
       changed = true
@@ -1498,6 +1691,15 @@ function M.new(deps)
               unsubscribe()
             end,
           })
+          local fileName = sanitizeLabel(U.basename(finalPath), 80) or "Textmode document"
+          -- Aligned label canvases avoid Aseprite's global label gutter, following
+          -- the Font Metrics Preview pattern, so notes and Save stay flush left.
+          local function summaryField(id, label, text)
+            Controls.addAlignedLabel(d, id, label, 54)
+            d:samerow():label({ text = text }):newrow()
+          end
+          summaryField("reviewFileLabel", "File:", fileName)
+          summaryField("reviewFormatLabel", "Format:", formatLabel)
           local frameCount = #result.document.frames
           local frameText = tostring(frameCount)
           if #sprite.frames > 1 then
@@ -1509,19 +1711,16 @@ function M.new(deps)
             end
           end
           local review = result.review
-          local layerText = tostring(review.maxLayers)
-          if review.minLayers ~= review.maxLayers then
-            layerText = "up to " .. layerText .. " per frame"
-          end
+          local layerText = tostring(review.layerCount or review.maxLayers)
           if review.layerName then
             local name = sanitizeLabel(review.layerName, 20)
             if name then
               layerText = layerText .. " (" .. name .. ")"
             end
           end
-          d:label({ label = "Frames:", text = frameText }):newrow()
-          d:label({ label = "Layers:", text = layerText }):newrow()
-          d:label({ label = "Coverage:", text = "Current canvas" }):newrow()
+          summaryField("reviewFramesLabel", "Frames:", frameText)
+          summaryField("reviewLayersLabel", "Layers:", layerText)
+          summaryField("reviewCoverageLabel", "Coverage:", "Current canvas")
           d:label({ text = "Partial edge cells are included whole." }):newrow()
           if #result.excluded > 0 then
             warningLabel(d, "Native layers are not exported.")
@@ -1536,15 +1735,54 @@ function M.new(deps)
                 .. "Portable remap uses the Textmode mask."
             )
           end
-          d:button({
-            text = "Save JSON",
-            focus = true,
-            onclick = deps.guard(function()
-              check()
-              U.write(path, result.text)
-              d:close()
-            end),
-          }):show({ wait = false, autoscrollbars = true })
+          d
+            :button({
+              text = "Save",
+              focus = true,
+              onclick = deps.guard(function()
+                check()
+                local savePath, saveProblem = FileFormat.normalize(finalPath, format, {
+                  isDirectory = isExistingDirectory,
+                })
+                U.check(savePath, saveProblem or "Choose a Textmode Document filename")
+                U.check(not isExistingDirectory(savePath), "Cannot save to an existing folder.")
+                if fileExists(savePath) then
+                  local choice = app.alert({
+                    title = "Replace Textmode Document",
+                    text = {
+                      "A file already exists:",
+                      displayText(savePath),
+                      "Replace it?",
+                    },
+                    buttons = { "Replace", "Cancel" },
+                  })
+                  if choice ~= 1 then
+                    return
+                  end
+                end
+                check()
+                local written, writeError = pcall(U.write, savePath, result.text)
+                if not written then
+                  local reason = U.cleanError(tostring(writeError)):lower()
+                  local friendly = (
+                    reason:find("read-only", 1, true)
+                    or reason:find("permission", 1, true)
+                    or reason:find("access", 1, true)
+                    or reason:find("denied", 1, true)
+                  )
+                      and "The selected folder is not writable."
+                    or "The file could not be written."
+                  app.alert({
+                    title = "Cannot save Textmode Document",
+                    text = { friendly, "Cancel, choose a writable folder, and try again." },
+                    buttons = { "OK" },
+                  })
+                  return
+                end
+                d:close()
+              end),
+            })
+            :show({ wait = false, autoscrollbars = true })
           handedOff = true
         end,
         nil,

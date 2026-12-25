@@ -11,7 +11,7 @@ Open these documents manually in Aseprite to inspect the import dialogs and resu
 
 ## Manual Testing
 
-1. Open **Asemode > Import Textmode JSON..** in Aseprite.
+1. Open **Asemode > Import Textmode Document..** in Aseprite.
 2. Select a file from `tests/test-documents/` and click **Read document**.
 3. If the document is accepted, choose **New sprite** and **ATASCII** in **Import Textmode Layers**, unless the case below specifies otherwise. The import uses the document cell size when it is supported and consistent across the selected layers. If a source font is unavailable, choose the default font or a font override. An invalid font ID requires an explicit override for each affected source layer.
 4. Open **Frame and layer overrides** to choose a frame and layer by number. Inclusion and font overrides are saved for each snapshot as you navigate.
@@ -25,6 +25,8 @@ The dialog updates warnings when import choices change. Warning codes below iden
 | :--- | :--- |
 | [`many-frames-and-layers.textmode.json`](many-frames-and-layers.textmode.json) | Exercises an import with 24 frames and 12 layers per frame. Choose a new sprite with 8 × 8 cells. The dialog should show 24 frames, 12 layers, and an 8 × 4 grid; the resulting canvas is 64 × 32 pixels. Each 100 ms frame changes the visible letters, and each layer contributes one colored character. |
 | [`many-frames-and-layers-missing-fonts-tilesets.textmode.json`](many-frames-and-layers-missing-fonts-tilesets.textmode.json) | Exercises an import with 32 frames and 25 layers per frame. Each layer uses a 4 × 2 grid with 8 × 8 cells, giving a 32 × 16 px canvas. The layers mix bundled and optional fonts, fabricated unknown font and tileset identities, the UrsaFont tileset identity in remap and native modes, and one layer with no descriptor. Every layer has missing characters, including U+10FFFF. The import dialog should show 32 frames, 25 layers, and an 8 × 8 cell size. Choose ATASCII as the default font for unavailable fonts and tilesets. Each 100 ms frame changes visible characters and colors. |
+| [`blend-modes.textmode.json`](blend-modes.textmode.json) | Contains one layer for each of the 19 portable blend modes in frame 1. Frame 2 reuses the `hslHue` layer with the `divide` blend mode, so import splits it into two native layers. Import as a new sprite with 8 × 8 cells, then export. The exported document must contain the same blend-mode names in both frames. |
+| [`font-variants.textmode.json`](font-variants.textmode.json) | Contains one `base` layer with Normal blending in both frames, set in ATASCII in frame 1 and Bescii-Mono in frame 2. Import reports `LAYER_VARIANTS` and splits the layer into two native layers, each with a cel only in its matching frame. Import as a new sprite with 8 × 8 cells; both bundled fonts match by identity. |
 
 ## Warning and Recovery Cases
 

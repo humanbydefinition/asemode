@@ -37,7 +37,7 @@ The Asemode panel edits the active textmode layer. Each textmode layer is a nati
 | **02** | [Layers & Composition](02-layers-and-composition.md) | Mixing textmode and pixel art layers, per-layer fonts, cell clipboard actions, and search-and-replace. |
 | **03** | [Fonts & Typography](03-fonts-and-typography.md) | Installed bundled retro fonts, importing custom TrueType/OpenType (.ttf/.otf) fonts, metrics previews, and library management. |
 | **04** | [Canvas, Grids & Regridding](04-canvas-and-grids.md) | Character cell dimensions vs. canvas pixels, regridding without content loss, and canvas size safety. |
-| **05** | [Portable Interchange](05-portable-interchange.md) | Exporting and importing `.textmode.json` v4 documents with `create.textmode.art`, `export.textmode.art`, and `textmode.js`. |
+| **05** | [Portable Interchange](05-portable-interchange.md) | Importing `.textmode`, `.textmode.json`, and `.json` documents, exporting compact `.textmode` by default or formatted `.textmode.json`, and exchanging v4.0.0, v4.1.0, and v4.2.0 documents with `create.textmode.art`, `export.textmode.art`, and `textmode.js`. |
 | **06** | [Native Operation Guards](06-native-guards-and-safety.md) | How Asemode protects character-cell data from destructive raster operations, with safe alternative workflows. |
 | **07** | [Settings & Customization](07-settings-and-shortcuts.md) | Global sprite defaults, glyph picker cell sizing, and an ergonomic keyboard shortcut mapping layout. |
 | **08** | [Quick Reference & FAQ](08-quick-reference.md) | Master command and hotkey dictionary, bundled font specifications, Unicode blocks, and troubleshooting answers. |

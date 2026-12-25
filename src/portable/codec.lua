@@ -1,5 +1,5 @@
 local JSON = require("src.portable.json")
-local M = { format = "textmode.document", version = "4.1.0", maxBytes = 64 * 1024 * 1024 }
+local M = { format = "textmode.document", version = "4.2.0", maxBytes = 64 * 1024 * 1024 }
 local SAFE = 9007199254740991
 local defaults = {
   maxCells = 4000000,
@@ -290,24 +290,39 @@ local function canonical(root, budget, checkpoint, recoverFont)
   record(root, "$")
   need(type(root.format) == "string", "Expected a string", "$.format")
   if root.format ~= M.format then
+    if root.format == "create.textmode.art.project" then
+      fail(
+        "UNSUPPORTED_FORMAT",
+        "This is a Create project. Open it in Create and export it as a Textmode Document.",
+        "$.format"
+      )
+    end
     fail("UNSUPPORTED_FORMAT", "Expected textmode.document artwork (not an atlas)", "$.format")
   end
   need(type(root.formatVersion) == "string", "Expected a string", "$.formatVersion")
   local isV40 = root.formatVersion == "4.0.0"
-  if not isV40 and root.formatVersion ~= M.version then
+  local isV41 = root.formatVersion == "4.1.0"
+  local isV42 = root.formatVersion == "4.2.0"
+  if not isV40 and not isV41 and not isV42 then
     fail(
       "UNSUPPORTED_VERSION",
-      "Expected document version 4.0.0 or " .. M.version,
+      "Expected document version 4.0.0, 4.1.0, or " .. M.version,
       "$.formatVersion"
     )
   end
   local includeTileset = not isV40
+  local includeName = isV42
   local warnings = {}
-  if isV40 then
+  if isV40 or isV41 then
+    local sourceVersion = isV40 and "4.0.0" or "4.1.0"
     warnings[1] = {
       code = "DOCUMENT_VERSION_MIGRATED",
       label = "Migration:",
-      message = "textmode.document 4.0.0 will be migrated to " .. M.version .. ".",
+      message = "textmode.document "
+        .. sourceVersion
+        .. " will be migrated to "
+        .. M.version
+        .. ".",
     }
   end
   for _, key in ipairs({ "layers", "target", "layer", "grid", "canvas" }) do
@@ -426,6 +441,9 @@ local function canonical(root, budget, checkpoint, recoverFont)
           )
         end
         return n
+      end
+      if includeName and value.name ~= nil then
+        layer.name = checkWellFormedDisplayName(value.name, path .. ".name")
       end
       if value.font ~= nil then
         local sourceFont = record(value.font, path .. ".font")

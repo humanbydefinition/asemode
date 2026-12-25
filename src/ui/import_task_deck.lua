@@ -25,6 +25,7 @@ local NOTICE_CATEGORIES = {
   LAYER_PRESENTATION_DISCARDED = { tag = "LAYER", summary = "layer transforms", accent = false },
   OPACITY_QUANTIZED = { tag = "LAYER", summary = "opacity", accent = false },
   LAYER_LABEL_CHANGED = { tag = "LAYER", summary = "layer names", accent = false },
+  LAYER_NAMES_COLLAPSED = { tag = "LAYER", summary = "layer names", accent = false },
   LAYER_VARIANTS = { tag = "LAYER", summary = "layer splits", accent = false },
   HIDDEN_IMPORTED_CELLS = { tag = "CELL", summary = "hidden cells", accent = false },
   CELL_ROTATION_ROUNDED = { tag = "CELL", summary = "cell rotations", accent = false },

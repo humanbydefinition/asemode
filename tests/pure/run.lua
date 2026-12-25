@@ -839,10 +839,13 @@ test("settings panel suppresses range errors and auto-corrects minimums and on c
   end
 end)
 
+require("tests.pure.blend")(test)
 require("tests.pure.domain-helpers")(test)
 require("tests.pure.tileset")(test)
 require("tests.pure.font-browser")(test)
 require("tests.pure.import-panels")(test)
 require("tests.pure.clipped-fonts")(test)
+require("tests.pure.portable-files")(test)
+require("tests.pure.import-layer-names")(test)
 
 print("ASEMODE_PURE_OK " .. count)

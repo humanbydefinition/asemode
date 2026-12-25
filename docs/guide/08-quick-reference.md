@@ -17,12 +17,12 @@ All commands listed below can be triggered from the Aseprite menu, mapped to key
 | Menu Path | Title | Command ID | Enabled Condition | Description |
 | :--- | :--- | :--- | :--- | :--- |
 | `Sprite > Asemode` | **New Textmode Sprite..** | `AsemodeNew` | Always | Opens new textmode sprite wizard. |
-| `Sprite > Asemode` | **Import Textmode JSON..** | `AsemodeImport` | Always | Imports `.textmode.json` document. |
+| `Sprite > Asemode` | **Import Textmode Document..** | `AsemodeImport` | Always | Imports `.textmode`, `.textmode.json`, or plain `.json` Textmode Documents. |
 | `Sprite > Asemode` | **Open/Close Asemode Panel** | `AsemodePanel` | Always | Toggles dockable drawing panel. |
 | `Sprite > Asemode` | **Add Textmode Layer..** | `AsemodeLayer` | RGB Sprite active | Adds a new textmode tilemap layer. |
 | `Sprite > Asemode` | **Fonts & Tilesets..** | `AsemodeFont` | Always | Opens the Fonts & Tilesets manager and library import entry points. |
 | `Sprite > Asemode` | **Grid..** | `AsemodeRegrid` | Textmode sprite | Opens cell & grid dimension editor. |
-| `Sprite > Asemode` | **Export..** | `AsemodeExport` | Textmode layer | Exports layer(s) to `.textmode.json`. |
+| `Sprite > Asemode` | **Export..** | `AsemodeExport` | Textmode layer | Exports layer(s) to compact `.textmode` by default or formatted `.textmode.json`. |
 | `Sprite > Asemode` | **Settings..** | `AsemodeSettings` | Always | Opens preferences & sprite defaults. |
 | `Sprite > Asemode` | **Keyboard Shortcuts...** | `AsemodeKeyboardShortcuts`| UI available | Opens Aseprite shortcut manager. |
 | `Sprite > Asemode` | **About..** | `AsemodeCredits` | Always | Displays credits, specimens & licenses.|
@@ -111,7 +111,7 @@ Asemode's glyph browser lazy-loads character names across Unicode planes and ind
 **A:** Yes! When drawing, set Aseprite's **Background Color** alpha to `0` so cells are transparent. When you export via **File > Export As...**, only the glyph strokes will be rendered.
 
 ### Q: How do I round-trip between Aseprite and `create.textmode.art`?
-**A:** Export your Aseprite artwork using **Sprite > Asemode > Export..** as `.textmode.json`. Open `create.textmode.art`, drag the JSON file in, edit in the browser, export again, and use **Sprite > Asemode > Import Textmode JSON..** to bring it back into Aseprite.
+**A:** Export your Aseprite artwork using **Sprite > Asemode > Export..**. Keep the default `.textmode` for compact files compatible with Create, or choose `.textmode.json` for formatted JSON. Open `create.textmode.art`, drag the file in, edit in the browser, export either format, and use **Sprite > Asemode > Import Textmode Document..** to bring it back into Aseprite.
 
 ---
 

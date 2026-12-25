@@ -57,6 +57,9 @@ return function(test)
     end
     local document = { frames = { { layers = layers } } }
     local import = {
+      rawLayerLabel = function(layer)
+        return layer.name or layer.id
+      end,
       read = function()
         return {
           ok = true,

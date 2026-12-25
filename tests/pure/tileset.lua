@@ -362,75 +362,94 @@ return function(test)
     end
   end)
 
-  test(
-    "codec v4.1.0 validates tileset references, colorMode defaults, mutual exclusion, and recovery",
-    function()
-      local tsId = "tileset-v1-sha256:" .. string.rep("c", 64)
-      local fontId = "sfnt-v1-sha256:" .. string.rep("a", 64)
-      local function makeDoc(extra)
-        local layer = {
-          id = "base",
-          visible = true,
-          opacity = 1,
-          blendMode = "normal",
-          offsetX = 0,
-          offsetY = 0,
-          rotationZ = 0,
-          grid = { cols = 1, rows = 1, cellWidth = 8, cellHeight = 8 },
-          cells = {
-            encoding = "object-rows-v1",
-            rows = JSON.array({
-              JSON.array({
-                {
-                  x = 0,
-                  y = 0,
-                  character = "A",
-                  foreground = "#ffffffff",
-                  background = "#00000000",
-                  transform = { invert = false, flipX = false, flipY = false, rotation = 0 },
-                },
-              }),
+  test("codec migrates v4.1 tilesets and validates v4.2 layer names", function()
+    local tsId = "tileset-v1-sha256:" .. string.rep("c", 64)
+    local fontId = "sfnt-v1-sha256:" .. string.rep("a", 64)
+    local function makeDoc(extra, version)
+      local layer = {
+        id = "base",
+        visible = true,
+        opacity = 1,
+        blendMode = "normal",
+        offsetX = 0,
+        offsetY = 0,
+        rotationZ = 0,
+        grid = { cols = 1, rows = 1, cellWidth = 8, cellHeight = 8 },
+        cells = {
+          encoding = "object-rows-v1",
+          rows = JSON.array({
+            JSON.array({
+              {
+                x = 0,
+                y = 0,
+                character = "A",
+                foreground = "#ffffffff",
+                background = "#00000000",
+                transform = { invert = false, flipX = false, flipY = false, rotation = 0 },
+              },
             }),
-          },
-        }
-        for k, v in pairs(extra or {}) do
-          layer[k] = v
-        end
-        return JSON.stringify({
-          format = "textmode.document",
-          formatVersion = "4.1.0",
-          frames = JSON.array({ { durationMs = 100, layers = JSON.array({ layer }) } }),
-        })
+          }),
+        },
+      }
+      for k, v in pairs(extra or {}) do
+        layer[k] = v
       end
-
-      local decoded = Codec.decode(makeDoc({ tileset = { id = tsId, name = "UrsaFont" } }))
-      assert(decoded.ok and decoded.document.formatVersion == "4.1.0")
-      assert(decoded.document.frames[1].layers[1].tileset.id == tsId)
-      assert(decoded.document.frames[1].layers[1].tileset.colorMode == "remap")
-
-      local native = Codec.decode(makeDoc({ tileset = { id = tsId, colorMode = "native" } }))
-      assert(native.ok and native.document.frames[1].layers[1].tileset.colorMode == "native")
-
-      local both = Codec.decode(makeDoc({ font = { id = fontId }, tileset = { id = tsId } }))
-      assert(
-        not both.ok
-          and both.error.code == "INVALID_DOCUMENT"
-          and both.error.path == "$.frames[0].layers[0].tileset"
-      )
-
-      local badMode = Codec.decode(makeDoc({ tileset = { id = tsId, colorMode = "tint" } }))
-      assert(not badMode.ok and badMode.error.code == "INVALID_DOCUMENT")
-
-      local recoveredKind
-      local recovered = Codec.decodeWithFontRecovery(
-        makeDoc({ tileset = { id = "invalid-tileset", name = "Custom" } }),
-        nil,
-        function(id, idx, name, kind)
-          assert(id == "invalid-tileset" and idx == 1 and name == "Custom")
-          recoveredKind = kind
-        end
-      )
-      assert(recovered.ok and recoveredKind == "tileset")
+      return JSON.stringify({
+        format = "textmode.document",
+        formatVersion = version or "4.1.0",
+        frames = JSON.array({ { durationMs = 100, layers = JSON.array({ layer }) } }),
+      })
     end
-  )
+
+    local decoded = Codec.decode(
+      makeDoc({ name = "Ignored old extension", tileset = { id = tsId, name = "UrsaFont" } })
+    )
+    assert(decoded.ok and decoded.document.formatVersion == "4.2.0")
+    assert(decoded.warnings[1].message:find("4.1.0 will be migrated to 4.2.0", 1, true))
+    assert(decoded.document.frames[1].layers[1].name == nil)
+    assert(decoded.document.frames[1].layers[1].tileset.id == tsId)
+    assert(decoded.document.frames[1].layers[1].tileset.colorMode == "remap")
+
+    local native = Codec.decode(makeDoc({ tileset = { id = tsId, colorMode = "native" } }))
+    assert(native.ok and native.document.frames[1].layers[1].tileset.colorMode == "native")
+
+    local both = Codec.decode(makeDoc({ font = { id = fontId }, tileset = { id = tsId } }))
+    assert(
+      not both.ok
+        and both.error.code == "INVALID_DOCUMENT"
+        and both.error.path == "$.frames[0].layers[0].tileset"
+    )
+
+    local badMode = Codec.decode(makeDoc({ tileset = { id = tsId, colorMode = "tint" } }))
+    assert(not badMode.ok and badMode.error.code == "INVALID_DOCUMENT")
+
+    local recoveredKind
+    local recovered = Codec.decodeWithFontRecovery(
+      makeDoc({ tileset = { id = "invalid-tileset", name = "Custom" } }),
+      nil,
+      function(id, idx, name, kind)
+        assert(id == "invalid-tileset" and idx == 1 and name == "Custom")
+        recoveredKind = kind
+      end
+    )
+    assert(recovered.ok and recoveredKind == "tileset")
+
+    local named = Codec.decode(makeDoc({ name = "Credits" }, "4.2.0"))
+    assert(named.ok and named.document.frames[1].layers[1].name == "Credits")
+    for _, invalid in ipairs({ "", string.rep("a", 4097) }) do
+      local badName = Codec.decode(makeDoc({ name = invalid }, "4.2.0"))
+      assert(not badName.ok and badName.error.path == "$.frames[0].layers[0].name")
+    end
+    local unpairedSurrogate =
+      makeDoc({ name = "placeholder" }, "4.2.0"):gsub('"placeholder"', '"\\ud800"', 1)
+    local badSurrogate = Codec.decode(unpairedSurrogate)
+    assert(not badSurrogate.ok and badSurrogate.error.path == "$.frames[0].layers[0].name")
+    local atLimit = Codec.decode(makeDoc({ name = string.rep("a", 4094) .. "😀" }, "4.2.0"))
+    assert(atLimit.ok and atLimit.document.frames[1].layers[1].name:sub(-4) == "😀")
+    local overLimit = Codec.decode(makeDoc({ name = string.rep("a", 4095) .. "😀" }, "4.2.0"))
+    assert(
+      not overLimit.ok and overLimit.error.path == "$.frames[0].layers[0].name",
+      "layer names must use the shared UTF-16 unit limit"
+    )
+  end)
 end

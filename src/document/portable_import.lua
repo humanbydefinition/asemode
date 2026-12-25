@@ -23,6 +23,13 @@ local function safeLabel(value)
   return table.concat(result)
 end
 
+---Resolve the raw display label for a portable layer snapshot.
+---@param layer table Portable document layer.
+---@return string label Explicit layer name or an untitled fallback.
+function M.rawLayerLabel(layer)
+  return layer.name or "Untitled"
+end
+
 ---Capture the destination state used to detect changes during an import.
 ---@param sprite Sprite? Destination sprite, or nil for a new document.
 ---@param anchor Layer? Destination layer or group.
@@ -303,6 +310,16 @@ end
 ---@param options table? Decoder limits and optional checkpoint.
 ---@return table result Decoded document or structured error.
 function M.read(bytes, options)
+  if type(bytes) == "string" and bytes:sub(1, 4) == "TMP2" then
+    return {
+      ok = false,
+      error = {
+        code = "UNSUPPORTED_FORMAT",
+        path = "$",
+        message = "This is a Create project. Open it in Create and export it as a Textmode Document.",
+      },
+    }
+  end
   local invalidFonts = {}
   local result = Codec.decodeWithFontRecovery(bytes, options, function(id, sourceIndex, name, kind)
     invalidFonts[sourceIndex] = { id = id, name = name, kind = kind or "font" }
@@ -478,7 +495,7 @@ function M.prepareImport(document, options, target)
         .. ", layer "
         .. layerIndexFor[i]
         .. " ("
-        .. safeLabel(layer.id)
+        .. safeLabel(M.rawLayerLabel(layer))
         .. ")"
       local grid, job =
         layer.grid,
@@ -577,10 +594,11 @@ function M.prepareImport(document, options, target)
         font = font,
         opacity = opacity,
         blendMode = mode,
-        name = safeLabel(layer.id),
+        rawName = M.rawLayerLabel(layer),
+        name = safeLabel(M.rawLayerLabel(layer)),
         values = {},
       }
-      if entry.name ~= layer.id then
+      if entry.name ~= entry.rawName then
         presentationWarnings.layerName = true
       end
       local nativeColor = (Profile.isNativeColor and Profile.isNativeColor(job.profile))
@@ -673,7 +691,11 @@ function M.prepareImport(document, options, target)
     diagnostic(plan, "OPACITY_QUANTIZED", "Some opacity values will be rounded to 1/255.")
   end
   if presentationWarnings.layerName then
-    diagnostic(plan, "LAYER_LABEL_CHANGED", "Invalid layer name characters replaced with '?'.")
+    diagnostic(
+      plan,
+      "LAYER_LABEL_CHANGED",
+      "Unsupported layer name characters were replaced with '?'."
+    )
   end
   if hiddenCells then
     diagnostic(plan, "HIDDEN_IMPORTED_CELLS", "Cells outside the canvas will not be visible.")
@@ -707,7 +729,11 @@ local function createImportLayers(plan, sprite, ids, parent, insertion)
   local imported, nativeVariants = {}, {}
   for _, group in ipairs(plan.layerVariants) do
     local entry = group.first
-    local layer = Model.addLayer(sprite, ids[group.font], group.blank and "Textmode" or entry.name)
+    local layer = Model.addLayer(
+      sprite,
+      ids[group.font],
+      group.blank and "Textmode" or safeLabel(group.name or entry.name)
+    )
     layer.parent = parent
     layer.stackIndex = insertion
     insertion = insertion + 1
@@ -811,7 +837,7 @@ function M.commitImport(plan, consent)
     if target.anchor then
       app.layer = target.anchor
     end
-    app.transaction("Import Textmode JSON", function()
+    app.transaction("Import Textmode Document", function()
       if created then
         sprite.width, sprite.height =
           plan.maxCols * plan.geometry.cellWidth, plan.maxRows * plan.geometry.cellHeight

@@ -61,11 +61,23 @@ return function(test)
         return extent
       end,
     }
+    local encodeCalls, encodeFailure = {}, nil
     package.loaded["src.portable.codec"] = {
       format = "textmode.document",
       version = "4.0.0",
-      encode = function()
+      encode = function(_, options)
+        encodeCalls[#encodeCalls + 1] = options
+        if encodeFailure then
+          return encodeFailure
+        end
         return { ok = true, text = "{}" }
+      end,
+      message = function(result)
+        local err = result.error or result
+        return (err.code or "EXPORT_ERROR")
+          .. (err.path and " at " .. err.path or "")
+          .. ": "
+          .. err.message
       end,
     }
     package.loaded["src.document.profile"] = {
@@ -116,6 +128,12 @@ return function(test)
       assert(
         none.review.minLayers == 0 and none.review.maxLayers == 0 and not none.review.layerName
       )
+      assert(all.document.frames[1].layers[1].name == "First")
+      assert(all.document.frames[2].layers[1].name == "Second")
+      first.name = ""
+      local unnamed = export(sprite, first, 1, { target = "selected", frames = "selected" })
+      assert(unnamed.document.frames[1].layers[1].name == nil)
+      first.name = "First"
       -- A group occupies a stacking position even though it is not exported.
       local group =
         { name = "Group", isGroup = true, isVisible = true, parent = sprite, layers = { second } }
@@ -124,6 +142,31 @@ return function(test)
       local grouped = export(sprite, first, 3, { target = "all" })
       local layers = grouped.document.frames[1].layers
       assert(layers[1].id == "a" and layers[2].id == "b")
+      assert(encodeCalls[#encodeCalls].pretty == true, "direct exporters default to formatted JSON")
+      local compact = export(sprite, first, 1, { target = "all", frames = "all", pretty = false })
+      assert(compact.text == "{}" and encodeCalls[#encodeCalls].pretty == false)
+      encodeFailure = {
+        ok = false,
+        error = {
+          code = "LIMIT_EXCEEDED",
+          message = "Serialized JSON exceeds the byte budget",
+          path = "$",
+        },
+      }
+      local prettyOk, prettyErr =
+        pcall(export, sprite, first, 1, { target = "all", frames = "all" })
+      assert(
+        not prettyOk
+          and tostring(prettyErr):find("compact JSON", 1, true)
+          and tostring(prettyErr):find("narrow", 1, true)
+      )
+      local compactOk, compactErr =
+        pcall(export, sprite, first, 1, { target = "all", frames = "all", pretty = false })
+      assert(
+        not compactOk
+          and tostring(compactErr):find("Narrow", 1, true)
+          and not tostring(compactErr):find("compact JSON", 1, true)
+      )
     end, debug.traceback)
     for _, name in ipairs(names) do
       package.loaded[name] = saved[name]

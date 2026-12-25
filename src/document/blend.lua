@@ -15,12 +15,18 @@ local blendNames = {
   colorBurn = "COLOR_BURN",
   difference = "DIFFERENCE",
   exclusion = "EXCLUSION",
+  hslHue = "HSL_HUE",
+  hslSaturation = "HSL_SATURATION",
+  hslColor = "HSL_COLOR",
+  hslLuminosity = "HSL_LUMINOSITY",
+  divide = "DIVIDE",
 }
 ---Convert a portable blend mode name to a native Aseprite mode.
 ---@param name string Portable blend mode name.
 ---@return integer mode Native blend mode.
 function M.blend(name)
-  local mode = blendNames[name] and BlendMode[blendNames[name]]
+  local native = blendNames[name]
+  local mode = native and BlendMode and BlendMode[native]
   U.check(mode ~= nil, "UNSUPPORTED_BLEND_MODE: " .. tostring(name))
   return mode
 end
@@ -29,8 +35,10 @@ end
 ---@param mode integer Native blend mode.
 ---@return string name Portable blend mode name.
 function M.blendName(mode)
-  for name in pairs(blendNames) do
-    if M.blend(name) == mode then
+  for name, native in pairs(blendNames) do
+    -- Skip constants the host build does not expose instead of failing on
+    -- an unrelated mode. A mode with no exposed constant stays unmappable.
+    if BlendMode and BlendMode[native] ~= nil and BlendMode[native] == mode then
       return name
     end
   end
