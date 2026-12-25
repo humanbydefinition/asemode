@@ -105,7 +105,7 @@ Before submitting user interface changes, test the extension inside Aseprite:
 2. **Keep changes focused**: Solve one problem or add one feature per pull request.
 3. **Add automated tests**: Include pure Lua unit tests in `tests/pure/` for any new or modified behavior.
 4. **Follow Conventional Commits**: Use conventional prefixes (such as `feat:`, `fix:`, `docs:`, or `refactor:`). Commit hooks validate commit messages automatically.
-5. **Include visual proof**: Attach before-and-after screenshots or recordings to pull requests that modify the user interface.
+5. **Include visual proof**: Attach before-and-after screenshots or recordings to pull requests that modify the user interface. When UI dialogs change, regenerate the documentation gallery as described in the [screenshots guide](scripts/screenshots/README.md).
 6. **Verify locally**: Confirm that `mise exec -- npm test` passes before opening a pull request.
 
 ## Community and Security

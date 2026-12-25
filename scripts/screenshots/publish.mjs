@@ -159,13 +159,15 @@ export function gallery(runtimeTitles = {}) {
 	const lines = [
 		'# Asemode screenshots',
 		'',
-		'Screenshots of Asemode panels, dialogs, transient loading states, warning variants, and modal alerts in the default Aseprite light and dark themes.',
+		`All ${screenshotEntries.length} screenshots of Asemode panels, dialogs, transient loading states, warning variants, and modal alerts in the default Aseprite light and dark themes.`,
 		'',
 		'## Contents',
 		'',
 	];
 	for (const category of categories) {
-		lines.push(`- [${category.title}](#${slugifyHeading(category.title)})`);
+		const count = screenshotEntries.filter((entry) => entry.category === category.id).length;
+		if (count === 0) continue;
+		lines.push(`- [${category.title}](#${slugifyHeading(category.title)}) (${count})`);
 	}
 	lines.push('');
 

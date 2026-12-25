@@ -1,19 +1,19 @@
 # Asemode screenshots
 
-Screenshots of Asemode panels, dialogs, transient loading states, warning variants, and modal alerts in the default Aseprite light and dark themes.
+All 96 screenshots of Asemode panels, dialogs, transient loading states, warning variants, and modal alerts in the default Aseprite light and dark themes.
 
 ## Contents
 
-- [Asemode Panel & Status Warnings](#asemode-panel-status-warnings)
-- [About, Settings & New Sprite](#about-settings-new-sprite)
-- [Document, Grid & Export Workflows](#document-grid-export-workflows)
-- [Fonts & Tilesets Library, Importers & Previews](#fonts-tilesets-library-importers-previews)
-- [Portable JSON Import & Export](#portable-json-import-export)
-- [Modal Alerts & Native Operation Guards](#modal-alerts-native-operation-guards)
+- [Asemode Panel & Status Warnings](#asemode-panel-status-warnings) (15)
+- [About, Settings & New Sprite](#about-settings-new-sprite) (6)
+- [Selection & Grid Workflows](#selection-grid-workflows) (10)
+- [Fonts & Tilesets](#fonts-tilesets) (22)
+- [Portable Documents (Import & Export)](#portable-documents-import-export) (24)
+- [Modal Alerts & Native Operation Guards](#modal-alerts-native-operation-guards) (19)
 
 ## Asemode Panel & Status Warnings
 
-Main dockable and floating panel states, including Recently used, Most used, native RGBA tilesets, search filtering, tool rail overflow, and contextual warnings.
+Main dockable and floating panel states, including per-cel fonts, native RGBA tilesets, Recently used, Most used, search filtering, stamp transforms, tool rail overflow, and contextual warnings.
 
 ### Asemode
 
@@ -27,6 +27,12 @@ Main dockable and floating panel states, including Recently used, Most used, nat
 | --- | --- |
 | ![Asemode: Per-cel font, light theme](images/screenshots/light/asemode-panel-cel-font.png) | ![Asemode: Per-cel font, dark theme](images/screenshots/dark/asemode-panel-cel-font.png) |
 
+### Asemode: Native RGBA tileset
+
+| Light | Dark |
+| --- | --- |
+| ![Asemode: Native RGBA tileset, light theme](images/screenshots/light/asemode-panel-tileset.png) | ![Asemode: Native RGBA tileset, dark theme](images/screenshots/dark/asemode-panel-tileset.png) |
+
 ### Asemode: Recently used
 
 | Light | Dark |
@@ -39,17 +45,17 @@ Main dockable and floating panel states, including Recently used, Most used, nat
 | --- | --- |
 | ![Asemode: Used glyphs, light theme](images/screenshots/light/asemode-panel-used.png) | ![Asemode: Used glyphs, dark theme](images/screenshots/dark/asemode-panel-used.png) |
 
-### Asemode: Native RGBA tileset
-
-| Light | Dark |
-| --- | --- |
-| ![Asemode: Native RGBA tileset, light theme](images/screenshots/light/asemode-panel-tileset.png) | ![Asemode: Native RGBA tileset, dark theme](images/screenshots/dark/asemode-panel-tileset.png) |
-
 ### Asemode: Search filter
 
 | Light | Dark |
 | --- | --- |
 | ![Asemode: Search filter, light theme](images/screenshots/light/asemode-panel-search.png) | ![Asemode: Search filter, dark theme](images/screenshots/dark/asemode-panel-search.png) |
+
+### Asemode: Both target and rotated stamp
+
+| Light | Dark |
+| --- | --- |
+| ![Asemode: Both target and rotated stamp, light theme](images/screenshots/light/asemode-panel-both-target-oriented.png) | ![Asemode: Both target and rotated stamp, dark theme](images/screenshots/dark/asemode-panel-both-target-oriented.png) |
 
 ### Asemode: Tool rail overflow
 
@@ -99,12 +105,6 @@ Main dockable and floating panel states, including Recently used, Most used, nat
 | --- | --- |
 | ![Asemode: Missing primary stamp, light theme](images/screenshots/light/asemode-panel-missing-stamps.png) | ![Asemode: Missing primary stamp, dark theme](images/screenshots/dark/asemode-panel-missing-stamps.png) |
 
-### Asemode: Both target and rotated stamp
-
-| Light | Dark |
-| --- | --- |
-| ![Asemode: Both target and rotated stamp, light theme](images/screenshots/light/asemode-panel-both-target-oriented.png) | ![Asemode: Both target and rotated stamp, dark theme](images/screenshots/dark/asemode-panel-both-target-oriented.png) |
-
 ## About, Settings & New Sprite
 
 Extension metadata, bundled font specimens, preferences and validation, clear history confirmation, and new textmode document creation.
@@ -145,15 +145,21 @@ Extension metadata, bundled font specimens, preferences and validation, clear hi
 | --- | --- |
 | ![New Textmode Sprite: Canvas limits exceeded, light theme](images/screenshots/light/new-sprite-limits.png) | ![New Textmode Sprite: Canvas limits exceeded, dark theme](images/screenshots/dark/new-sprite-limits.png) |
 
-## Document, Grid & Export Workflows
+## Selection & Grid Workflows
 
-Selection replacement states, document export, cell and grid resizing, and content impact confirmations.
+Selection replacement states, cell and grid resizing tabs, and content impact confirmations.
 
 ### Replace selection
 
 | Light | Dark |
 | --- | --- |
 | ![Replace selection, light theme](images/screenshots/light/replace-selection.png) | ![Replace selection, dark theme](images/screenshots/dark/replace-selection.png) |
+
+### Replace selection: Colors only
+
+| Light | Dark |
+| --- | --- |
+| ![Replace selection: Colors only, light theme](images/screenshots/light/replace-selection-colors-only.png) | ![Replace selection: Colors only, dark theme](images/screenshots/dark/replace-selection-colors-only.png) |
 
 ### Replace selection: Empty selection
 
@@ -167,41 +173,17 @@ Selection replacement states, document export, cell and grid resizing, and conte
 | --- | --- |
 | ![Replace selection: No visible selection, light theme](images/screenshots/light/replace-selection-suspended.png) | ![Replace selection: No visible selection, dark theme](images/screenshots/dark/replace-selection-suspended.png) |
 
-### Replace selection: Colors only
-
-| Light | Dark |
-| --- | --- |
-| ![Replace selection: Colors only, light theme](images/screenshots/light/replace-selection-colors-only.png) | ![Replace selection: Colors only, dark theme](images/screenshots/dark/replace-selection-colors-only.png) |
-
-### Export Textmode Document
-
-| Light | Dark |
-| --- | --- |
-| ![Export Textmode Document, light theme](images/screenshots/light/export.png) | ![Export Textmode Document, dark theme](images/screenshots/dark/export.png) |
-
-### Grid: Cell Size tab
-
-| Light | Dark |
-| --- | --- |
-| ![Grid: Cell Size tab, light theme](images/screenshots/light/grid.png) | ![Grid: Cell Size tab, dark theme](images/screenshots/dark/grid.png) |
-
 ### Grid: Grid Size tab
 
 | Light | Dark |
 | --- | --- |
 | ![Grid: Grid Size tab, light theme](images/screenshots/light/grid-size.png) | ![Grid: Grid Size tab, dark theme](images/screenshots/dark/grid-size.png) |
 
-### Confirm regrid
+### Grid: Cell Size tab
 
 | Light | Dark |
 | --- | --- |
-| ![Confirm regrid, light theme](images/screenshots/light/confirm-regrid.png) | ![Confirm regrid, dark theme](images/screenshots/dark/confirm-regrid.png) |
-
-### Confirm regrid: Content impact warnings
-
-| Light | Dark |
-| --- | --- |
-| ![Confirm regrid: Content impact warnings, light theme](images/screenshots/light/confirm-regrid-warnings.png) | ![Confirm regrid: Content impact warnings, dark theme](images/screenshots/dark/confirm-regrid-warnings.png) |
+| ![Grid: Cell Size tab, light theme](images/screenshots/light/grid.png) | ![Grid: Cell Size tab, dark theme](images/screenshots/dark/grid.png) |
 
 ### Confirm canvas size
 
@@ -215,15 +197,39 @@ Selection replacement states, document export, cell and grid resizing, and conte
 | --- | --- |
 | ![Confirm canvas size: Content impact warnings, light theme](images/screenshots/light/confirm-canvas-size-warnings.png) | ![Confirm canvas size: Content impact warnings, dark theme](images/screenshots/dark/confirm-canvas-size-warnings.png) |
 
-## Fonts & Tilesets Library, Importers & Previews
+### Confirm regrid
 
-Unified Fonts & Tilesets browser contexts, Import Font and Import Tileset preview decks, Manage User Library, glyph mask loading, and Font Metrics Preview.
+| Light | Dark |
+| --- | --- |
+| ![Confirm regrid, light theme](images/screenshots/light/confirm-regrid.png) | ![Confirm regrid, dark theme](images/screenshots/dark/confirm-regrid.png) |
+
+### Confirm regrid: Content impact warnings
+
+| Light | Dark |
+| --- | --- |
+| ![Confirm regrid: Content impact warnings, light theme](images/screenshots/light/confirm-regrid-warnings.png) | ![Confirm regrid: Content impact warnings, dark theme](images/screenshots/dark/confirm-regrid-warnings.png) |
+
+## Fonts & Tilesets
+
+Reactive Fonts & Tilesets browser contexts (single-frame, multi-frame, multi-cel, and tilesets), Import Font and Import Tileset preview decks, Manage User Library, glyph mask loading, and Font Metrics Preview.
 
 ### Fonts & Tilesets
 
 | Light | Dark |
 | --- | --- |
 | ![Fonts & Tilesets, light theme](images/screenshots/light/font.png) | ![Fonts & Tilesets, dark theme](images/screenshots/dark/font.png) |
+
+### Fonts & Tilesets: Multi-frame layer
+
+| Light | Dark |
+| --- | --- |
+| ![Fonts & Tilesets: Multi-frame layer, light theme](images/screenshots/light/font-multiframe-layer.png) | ![Fonts & Tilesets: Multi-frame layer, dark theme](images/screenshots/dark/font-multiframe-layer.png) |
+
+### Fonts & Tilesets: Multi-cel selection
+
+| Light | Dark |
+| --- | --- |
+| ![Fonts & Tilesets: Multi-cel selection, light theme](images/screenshots/light/font-cel-selection.png) | ![Fonts & Tilesets: Multi-cel selection, dark theme](images/screenshots/dark/font-cel-selection.png) |
 
 ### Fonts & Tilesets: Tileset selected
 
@@ -321,6 +327,12 @@ Unified Fonts & Tilesets browser contexts, Import Font and Import Tileset previe
 | --- | --- |
 | ![Font Metrics Preview, light theme](images/screenshots/light/font-metrics-preview.png) | ![Font Metrics Preview, dark theme](images/screenshots/dark/font-metrics-preview.png) |
 
+### Font Metrics Preview: Per-cel replacement scope
+
+| Light | Dark |
+| --- | --- |
+| ![Font Metrics Preview: Per-cel replacement scope, light theme](images/screenshots/light/font-metrics-preview-scope.png) | ![Font Metrics Preview: Per-cel replacement scope, dark theme](images/screenshots/dark/font-metrics-preview-scope.png) |
+
 ### Font Metrics Preview: Clipping and missing glyphs
 
 | Light | Dark |
@@ -333,9 +345,9 @@ Unified Fonts & Tilesets browser contexts, Import Font and Import Tileset previe
 | --- | --- |
 | ![Font Metrics Preview: Tileset, light theme](images/screenshots/light/font-metrics-preview-tileset.png) | ![Font Metrics Preview: Tileset, dark theme](images/screenshots/dark/font-metrics-preview-tileset.png) |
 
-## Portable JSON Import & Export
+## Portable Documents (Import & Export)
 
-Cross-project textmode JSON serialization, cooperative loading tasks, live import review, scrollable warning details, clipped font previews, tileset recovery, and export reviews.
+Cross-project Textmode Document (.textmode, .textmode.json, .json) import and export workflows, cooperative loading tasks, live import review, clipped font previews, tileset recovery, and export confirmation.
 
 ### Import Textmode Document
 
@@ -451,6 +463,12 @@ Cross-project textmode JSON serialization, cooperative loading tasks, live impor
 | --- | --- |
 | ![Import needs changes: File read error, light theme](images/screenshots/light/import-needs-changes-access.png) | ![Import needs changes: File read error, dark theme](images/screenshots/dark/import-needs-changes-access.png) |
 
+### Export Textmode Document
+
+| Light | Dark |
+| --- | --- |
+| ![Export Textmode Document, light theme](images/screenshots/light/export.png) | ![Export Textmode Document, dark theme](images/screenshots/dark/export.png) |
+
 ### Loading: Prepare Textmode Export
 
 | Light | Dark |
@@ -477,7 +495,7 @@ Cross-project textmode JSON serialization, cooperative loading tasks, live impor
 
 ## Modal Alerts & Native Operation Guards
 
-Confirmation dialogs, duplicate library notices, native Aseprite command protection, canvas transform errors, runtime error preservation, and host version checks.
+Workflow and library confirmations, native Aseprite command protection (including mismatched cel linking), canvas transform errors, runtime error preservation, and host version checks.
 
 ### Alert: Paste cells with missing characters
 
@@ -509,12 +527,6 @@ Confirmation dialogs, duplicate library notices, native Aseprite command protect
 | --- | --- |
 | ![Alert: Duplicate user tileset, light theme](images/screenshots/light/alert-duplicate-user-tileset.png) | ![Alert: Duplicate user tileset, dark theme](images/screenshots/dark/alert-duplicate-user-tileset.png) |
 
-### Alert: Runtime error (artwork preserved)
-
-| Light | Dark |
-| --- | --- |
-| ![Alert: Runtime error (artwork preserved), light theme](images/screenshots/light/alert-error-preserved.png) | ![Alert: Runtime error (artwork preserved), dark theme](images/screenshots/dark/alert-error-preserved.png) |
-
 ### Alert: Native filter blocked
 
 | Light | Dark |
@@ -538,6 +550,12 @@ Confirmation dialogs, duplicate library notices, native Aseprite command protect
 | Light | Dark |
 | --- | --- |
 | ![Alert: Convert layer blocked, light theme](images/screenshots/light/alert-native-convert-layer.png) | ![Alert: Convert layer blocked, dark theme](images/screenshots/dark/alert-native-convert-layer.png) |
+
+### Alert: Link cels blocked
+
+| Light | Dark |
+| --- | --- |
+| ![Alert: Link cels blocked, light theme](images/screenshots/light/alert-native-link-cels.png) | ![Alert: Link cels blocked, dark theme](images/screenshots/dark/alert-native-link-cels.png) |
 
 ### Alert: Native paste blocked
 
@@ -580,6 +598,12 @@ Confirmation dialogs, duplicate library notices, native Aseprite command protect
 | Light | Dark |
 | --- | --- |
 | ![Alert: Preserve stamp state busy, light theme](images/screenshots/light/alert-stamp-state-busy.png) | ![Alert: Preserve stamp state busy, dark theme](images/screenshots/dark/alert-stamp-state-busy.png) |
+
+### Alert: Runtime error (artwork preserved)
+
+| Light | Dark |
+| --- | --- |
+| ![Alert: Runtime error (artwork preserved), light theme](images/screenshots/light/alert-error-preserved.png) | ![Alert: Runtime error (artwork preserved), dark theme](images/screenshots/dark/alert-error-preserved.png) |
 
 ### Alert: Version requirement
 

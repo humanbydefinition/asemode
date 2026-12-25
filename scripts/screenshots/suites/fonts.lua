@@ -14,6 +14,22 @@ return function(ctx)
   fontLib:set("filter", "All")
   fontLib:close()
 
+  -- Reactive Fonts & Tilesets on a multi-frame sprite (whole-layer and multi-cel timeline scopes).
+  app.command.NewFrame({ content = "cellinked" })
+  app.command.NewFrame({ content = "cellinked" })
+  app.range.layers = { fixtures.layer }
+  local fontMultiFrame = harness:open(function()
+    controller.font:importFont()
+  end)
+  fontMultiFrame:capture("font-multiframe-layer")
+  app.range.frames = { 1, 2 }
+  harness:wait(4)
+  fontMultiFrame:capture("font-cel-selection"):close()
+  app.range:clear()
+  fixtures.sprite:deleteFrame(3)
+  fixtures.sprite:deleteFrame(2)
+  app.frame = fixtures.sprite.frames[1]
+
   -- Fonts & Tilesets on an unmanaged RGB sprite (shows Cell dimensions inputs).
   local unmanagedSprite = Sprite(64, 64, ColorMode.RGB)
   app.sprite = unmanagedSprite
@@ -95,6 +111,17 @@ return function(ctx)
     controller.font:preview(fitJob, function() end, fixtures.sprite)
   end)
   previewClean:capture("font-metrics-preview"):close()
+
+  local previewScope = harness:open(function()
+    controller.font:preview(
+      fitJob,
+      function() end,
+      fixtures.sprite,
+      nil,
+      { label = "Text 1 · Frame 2", linked = true }
+    )
+  end)
+  previewScope:capture("font-metrics-preview-scope"):close()
 
   local clippingCandidate = Loader.inspect(fixtures.sampleFontPath)
   local clippingJob = Loader.candidate(clippingCandidate, "Custom ATASCII", {

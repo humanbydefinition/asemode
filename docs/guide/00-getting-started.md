@@ -1,74 +1,63 @@
-# Getting Started with Asemode
+# 00 · Getting Started
 
-[User Guide Home](README.md) • [Next: The Asemode Panel & Drawing Workflow →](01-panel-and-drawing.md)
-
----
-
-Welcome to **Asemode**, the extension that brings native character-cell and textmode art to [Aseprite](https://www.aseprite.org/). This guide walks you through system requirements, installation, and creating your very first textmode artwork from scratch.
+[User Guide Home](README.md) • [Next: Panel & Drawing →](01-panel-and-drawing.md)
 
 ---
 
-## 1. System Requirements
+Install Asemode, create your first textmode sprite, and learn how to add textmode layers to existing pixel art.
 
-Before installing Asemode, ensure your environment meets these specifications:
+## Requirements
 
-- **Aseprite Version:** Standard release of **Aseprite 1.3.18.6 or later**. Verify your version under **Help > About**.
-- **Color Mode:** Asemode operates strictly on **RGB color mode** documents. Indexed and Grayscale modes are not supported due to per-cell RGBA color indexing.
-- **Tile Management Conflicts:** Projects assigned to other tile-management extensions cannot be converted to Asemode layers.
+- **Aseprite 1.3.18.6 or later** (standard build).
+- **RGB Color Mode** for any sprite that contains Asemode layers. If you want to add textmode layers to an Indexed or Grayscale sprite, convert it first via **Sprite > Color Mode > RGB Color**.
+- Sprites already managed by another tile-management extension are not supported.
 
-> [!IMPORTANT]
-> On unsupported Aseprite versions, Asemode displays a version alert and disables extension commands to protect your files:
->
-> <picture>
->   <source media="(prefers-color-scheme: dark)" srcset="../images/screenshots/dark/alert-version-requirement.png">
->   <source media="(prefers-color-scheme: light)" srcset="../images/screenshots/light/alert-version-requirement.png">
->   <img alt="Aseprite alert modal dialog warning that Asemode requires Aseprite version 1.3.18.6 or higher to run." src="../images/screenshots/dark/alert-version-requirement.png" width="460">
-> </picture>
-
----
-
-## 2. Installation & Permissions
+## Installation
 
 1. Download the `.aseprite-extension` package from [GitHub Releases](https://github.com/humanbydefinition/Asemode/releases) or [itch.io](https://humanbydefinition.itch.io/asemode).
-2. Open **Edit > Preferences... > Extensions**.
-3. Click **Add Extension**, select the downloaded file, and ensure **Asemode** is enabled.
-4. Click **Apply** to confirm.
+2. In Aseprite, open **Edit > Preferences... > Extensions > Add Extension**.
+3. Select the downloaded file and confirm that **Asemode** is enabled.
+4. Check **Sprite > Asemode** in the menu bar.
 
 > [!NOTE]
-> Aseprite may request file access when loading a custom font or writing a portable JSON export. Grant access to that specific file; full script trust is not required.
+> When you import a custom font, tileset, or portable document, or when you export a file, Aseprite prompts for file permission. Grant access to that file; Asemode does not require full script trust.
 
----
+## Create Your First Textmode Sprite
 
-## 3. Creating Your First Textmode Sprite
-
-1. Choose **Sprite > Asemode > New Textmode Sprite..** (or run command `AsemodeNew`).
+1. Open **Sprite > Asemode > New Textmode Sprite..**.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../images/screenshots/dark/new-sprite.png">
   <source media="(prefers-color-scheme: light)" srcset="../images/screenshots/light/new-sprite.png">
-  <img alt="New Textmode Sprite dialog showing input fields for Columns, Rows, Cell Size, Bundled Font selector, and Background Color swatch." src="../images/screenshots/dark/new-sprite.png" width="500">
+  <img alt="New Textmode Sprite dialog showing Columns, Rows, Font, Font size, Background color, and live Cell and Canvas dimensions." src="../images/screenshots/dark/new-sprite.png" width="380">
 </picture>
 
-2. Configure canvas dimensions and typography:
-   - **Columns / Rows:** Character cell count (defaults to `40 × 25`).
-   - **Font:** Choose from the installed bundled retro fonts (e.g., `ATASCII`, `CPC464`, `UNSCII-8`). Official release builds include all 18 fonts; source builds include 11.
-   - **Font size:** Font rendering size in pixels (defaults to `8`). Cell dimensions are calculated from the font.
-   - **Background:** Canvas fill color (defaults to transparent `#ffffff00`).
-   - **Cell / Canvas:** Review the calculated cell and canvas dimensions in pixels.
-3. Click **Create**. Asemode automatically initializes an aligned tilemap layer and opens the drawing panel.
+2. Configure your canvas:
+   - **Columns & Rows:** Grid size in character cells (default `40 × 25`; valid range `1` to `1024` per side).
+   - **Font:** Any bundled font or saved item from your Library (default `ATASCII`).
+   - **Font size:** Pixel height for vector fonts (`8` to `128` px).
+   - **Background:** Initial canvas background color (defaults to transparent; pick an opaque color if you want a solid backdrop).
+   - **Cell & Canvas:** Live pixel dimensions calculated from your font and grid size. If the pixel size exceeds Aseprite's `65,535 × 65,535 px` limit, reduce the grid or font size.
+3. Click **Create**.
 
-> [!TIP]
-> A grid of 40 columns by 25 rows with an 8×8 font creates a 320×200 pixel canvas - matching the classic display resolution of Commodore 64, Atari 8-bit, and CGA composite displays.
+Asemode opens a new RGB sprite, adds your first textmode layer (`Text 1`), and opens the **Asemode** panel so you can start drawing immediately.
+
+## Add Textmode to an Existing Sprite
+
+You can combine textmode and regular pixel art in the same RGB sprite:
+
+1. Open any RGB sprite in Aseprite.
+2. Choose **Sprite > Asemode > Add Textmode Layer..**.
+3. Pick a font or tileset from the browser. If the sprite does not have a textmode grid yet, choose **Automatic** (matches the font or tileset) or **Custom** under **Cell dimensions**.
+4. Click **Add layer..** and confirm the **Font Metrics Preview**.
+
+All textmode layers in a sprite share the same cell grid, while each layer—and each animation cel—can use its own font or tileset.
+
+## Open and Close the Panel
+
+- Toggle the panel anytime from **Sprite > Asemode > Open/Close Asemode Panel**.
+- When you open or switch to a sprite that contains Asemode layers, the panel opens automatically if it is not already open.
 
 ---
 
-## 4. The Textmode Workspace
-
-![Aseprite workspace showing the Asemode panel, glyph browser, and a textmode artwork on the canvas](../images/readme-header.png)
-
-- **The Canvas Grid:** Every cell snaps directly to character boundaries. Draw using standard Aseprite tools (Pencil, Line, Shapes, Bucket).
-- **The Asemode Panel:** Controls your **Primary Stamp** (left-click), **Secondary Stamp** (right-click), stamp transforms, and the **Glyph Browser**. Ink and cell colors come from Aseprite's native foreground and background colors.
-
----
-
-[User Guide Home](README.md) • [Next: The Asemode Panel & Drawing Workflow →](01-panel-and-drawing.md)
+[User Guide Home](README.md) • [Next: Panel & Drawing →](01-panel-and-drawing.md)

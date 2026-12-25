@@ -4,7 +4,7 @@
 		{
 			"id": "panel",
 			"title": "Asemode Panel & Status Warnings",
-			"description": "Main dockable and floating panel states, including Recently used, Most used, native RGBA tilesets, search filtering, tool rail overflow, and contextual warnings."
+			"description": "Main dockable and floating panel states, including per-cel fonts, native RGBA tilesets, Recently used, Most used, search filtering, stamp transforms, tool rail overflow, and contextual warnings."
 		},
 		{
 			"id": "about-settings",
@@ -13,23 +13,23 @@
 		},
 		{
 			"id": "document-grid",
-			"title": "Document, Grid & Export Workflows",
-			"description": "Selection replacement states, document export, cell and grid resizing, and content impact confirmations."
+			"title": "Selection & Grid Workflows",
+			"description": "Selection replacement states, cell and grid resizing tabs, and content impact confirmations."
 		},
 		{
 			"id": "fonts",
-			"title": "Fonts & Tilesets Library, Importers & Previews",
-			"description": "Unified Fonts & Tilesets browser contexts, Import Font and Import Tileset preview decks, Manage User Library, glyph mask loading, and Font Metrics Preview."
+			"title": "Fonts & Tilesets",
+			"description": "Reactive Fonts & Tilesets browser contexts (single-frame, multi-frame, multi-cel, and tilesets), Import Font and Import Tileset preview decks, Manage User Library, glyph mask loading, and Font Metrics Preview."
 		},
 		{
 			"id": "portable",
-			"title": "Portable JSON Import & Export",
-			"description": "Cross-project textmode JSON serialization, cooperative loading tasks, live import review, scrollable warning details, clipped font previews, tileset recovery, and export reviews."
+			"title": "Portable Documents (Import & Export)",
+			"description": "Cross-project Textmode Document (.textmode, .textmode.json, .json) import and export workflows, cooperative loading tasks, live import review, clipped font previews, tileset recovery, and export confirmation."
 		},
 		{
 			"id": "alerts",
 			"title": "Modal Alerts & Native Operation Guards",
-			"description": "Confirmation dialogs, duplicate library notices, native Aseprite command protection, canvas transform errors, runtime error preservation, and host version checks."
+			"description": "Workflow and library confirmations, native Aseprite command protection (including mismatched cel linking), canvas transform errors, runtime error preservation, and host version checks."
 		}
 	],
 	"screenshots": [
@@ -47,6 +47,13 @@
 			"variant": "Per-cel font"
 		},
 		{
+			"id": "asemode-panel-tileset",
+			"category": "panel",
+			"suite": "panel",
+			"kind": "dialog",
+			"variant": "Native RGBA tileset"
+		},
+		{
 			"id": "asemode-panel-recent",
 			"category": "panel",
 			"suite": "panel",
@@ -61,18 +68,18 @@
 			"variant": "Used glyphs"
 		},
 		{
-			"id": "asemode-panel-tileset",
-			"category": "panel",
-			"suite": "panel",
-			"kind": "dialog",
-			"variant": "Native RGBA tileset"
-		},
-		{
 			"id": "asemode-panel-search",
 			"category": "panel",
 			"suite": "panel",
 			"kind": "dialog",
 			"variant": "Search filter"
+		},
+		{
+			"id": "asemode-panel-both-target-oriented",
+			"category": "panel",
+			"suite": "panel",
+			"kind": "dialog",
+			"variant": "Both target and rotated stamp"
 		},
 		{
 			"id": "asemode-panel-overflow",
@@ -131,13 +138,6 @@
 			"variant": "Missing primary stamp"
 		},
 		{
-			"id": "asemode-panel-both-target-oriented",
-			"category": "panel",
-			"suite": "panel",
-			"kind": "dialog",
-			"variant": "Both target and rotated stamp"
-		},
-		{
 			"id": "about",
 			"category": "about-settings",
 			"suite": "about-settings",
@@ -181,6 +181,13 @@
 			"kind": "dialog"
 		},
 		{
+			"id": "replace-selection-colors-only",
+			"category": "document-grid",
+			"suite": "document-grid",
+			"kind": "dialog",
+			"variant": "Colors only"
+		},
+		{
 			"id": "replace-selection-empty",
 			"category": "document-grid",
 			"suite": "document-grid",
@@ -195,14 +202,7 @@
 			"variant": "No visible selection"
 		},
 		{
-			"id": "replace-selection-colors-only",
-			"category": "document-grid",
-			"suite": "document-grid",
-			"kind": "dialog",
-			"variant": "Colors only"
-		},
-		{
-			"id": "export",
+			"id": "grid-size",
 			"category": "document-grid",
 			"suite": "document-grid",
 			"kind": "dialog"
@@ -212,25 +212,6 @@
 			"category": "document-grid",
 			"suite": "document-grid",
 			"kind": "dialog"
-		},
-		{
-			"id": "grid-size",
-			"category": "document-grid",
-			"suite": "document-grid",
-			"kind": "dialog"
-		},
-		{
-			"id": "confirm-regrid",
-			"category": "document-grid",
-			"suite": "document-grid",
-			"kind": "dialog"
-		},
-		{
-			"id": "confirm-regrid-warnings",
-			"category": "document-grid",
-			"suite": "document-grid",
-			"kind": "dialog",
-			"variant": "Content impact warnings"
 		},
 		{
 			"id": "confirm-canvas-size",
@@ -246,10 +227,37 @@
 			"variant": "Content impact warnings"
 		},
 		{
+			"id": "confirm-regrid",
+			"category": "document-grid",
+			"suite": "document-grid",
+			"kind": "dialog"
+		},
+		{
+			"id": "confirm-regrid-warnings",
+			"category": "document-grid",
+			"suite": "document-grid",
+			"kind": "dialog",
+			"variant": "Content impact warnings"
+		},
+		{
 			"id": "font",
 			"category": "fonts",
 			"suite": "fonts",
 			"kind": "dialog"
+		},
+		{
+			"id": "font-multiframe-layer",
+			"category": "fonts",
+			"suite": "fonts",
+			"kind": "dialog",
+			"variant": "Multi-frame layer"
+		},
+		{
+			"id": "font-cel-selection",
+			"category": "fonts",
+			"suite": "fonts",
+			"kind": "dialog",
+			"variant": "Multi-cel selection"
 		},
 		{
 			"id": "font-tileset",
@@ -357,6 +365,13 @@
 			"category": "fonts",
 			"suite": "fonts",
 			"kind": "dialog"
+		},
+		{
+			"id": "font-metrics-preview-scope",
+			"category": "fonts",
+			"suite": "fonts",
+			"kind": "dialog",
+			"variant": "Per-cel replacement scope"
 		},
 		{
 			"id": "font-metrics-preview-clipping",
@@ -499,6 +514,12 @@
 			"variant": "File read error"
 		},
 		{
+			"id": "export",
+			"category": "portable",
+			"suite": "portable",
+			"kind": "dialog"
+		},
+		{
 			"id": "loading-prepare-export",
 			"category": "portable",
 			"suite": "portable",
@@ -558,13 +579,6 @@
 			"variant": "Duplicate user tileset"
 		},
 		{
-			"id": "alert-error-preserved",
-			"category": "alerts",
-			"suite": "alerts",
-			"kind": "alert",
-			"variant": "Runtime error (artwork preserved)"
-		},
-		{
 			"id": "alert-native-filter",
 			"category": "alerts",
 			"suite": "alerts",
@@ -597,6 +611,13 @@
 			"variant": "Convert layer blocked",
 			"command": "ConvertLayer",
 			"params": { "to": "background" }
+		},
+		{
+			"id": "alert-native-link-cels",
+			"category": "alerts",
+			"suite": "alerts",
+			"kind": "alert",
+			"variant": "Link cels blocked"
 		},
 		{
 			"id": "alert-native-paste",
@@ -650,6 +671,13 @@
 			"suite": "alerts",
 			"kind": "alert",
 			"variant": "Preserve stamp state busy"
+		},
+		{
+			"id": "alert-error-preserved",
+			"category": "alerts",
+			"suite": "alerts",
+			"kind": "alert",
+			"variant": "Runtime error (artwork preserved)"
 		},
 		{
 			"id": "alert-version-requirement",

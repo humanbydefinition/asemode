@@ -19,7 +19,7 @@ Automated screenshot generation requires:
 
 | File / Directory | Purpose |
 | :--- | :--- |
-| `catalog.json` | Single source of truth defining supported themes, gallery categories, Lua suites, and all 87 screenshot targets. Read natively by both Node.js and Lua. |
+| `catalog.json` | Single source of truth defining supported themes, gallery categories, Lua suites, and all 96 screenshot targets. Read natively by both Node.js and Lua. |
 | `titles.json` | Persisted runtime-introspected dialog, tab, loading, and alert titles from `src/ui/`, kept synchronized by both full and subset runs and verified in CI. |
 | `manifest.mjs` | Loads `catalog.json`, exports catalog metadata, and parses/validates CLI filter flags (`--suite`, `--only`, `--theme`). |
 | `generate.mjs` | Main Node.js orchestrator. Sets up isolated Aseprite profiles, pre-authorizes all `.lua` scripts across `scripts/screenshots/` and `src/`, scales capture timeouts dynamically, runs captures, and triggers publication. |
@@ -86,7 +86,7 @@ npm run docs:screenshots -- --suite=fonts
 # Capture only specific screenshot IDs in the dark theme
 npm run docs:screenshots -- --only=font-upload,import-json --theme=dark
 
-# Capture all 18 modal alerts across both themes
+# Capture all 19 modal alerts across both themes
 npm run docs:screenshots -- --suite=alerts
 ```
 

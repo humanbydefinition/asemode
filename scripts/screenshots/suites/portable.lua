@@ -120,7 +120,12 @@ return function(ctx)
   needsChangesAccess:capture("import-needs-changes-access"):close()
   missingJson:close()
 
-  -- Portable export: clean, excluded layers + outside cells, and local tile mask warning.
+  -- Portable export: dialog, clean review, excluded layers + outside cells, and local tile mask warning.
+  local exportDlg = harness:open(function()
+    controller.document:export()
+  end)
+  exportDlg:capture("export"):close()
+
   local reviewExport = harness:open(function()
     controller.portable:exportDocument(
       fixtures.sprite,

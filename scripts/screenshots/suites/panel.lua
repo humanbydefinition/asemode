@@ -239,9 +239,11 @@ return function(ctx)
   controller:refresh()
   capturePanel("asemode-panel-missing-stamps")
 
+  controller.drawing:setColors(nil, "#ffffffff", "#000000ff")
   controller.drawing:selectGlyph(MouseButton.LEFT, "A")
   controller.drawing:selectGlyph(MouseButton.RIGHT, "B")
   controller.drawing:prepareBoth()
+  controller.drawing:persist()
   controller:setStampClickTarget("both")
   controller.drawing:runAction("rotateClockwise", "primary")
   controller:refresh()
@@ -262,6 +264,11 @@ return function(ctx)
   controller.drawing:selectGlyph(MouseButton.LEFT, "A")
   controller:refresh()
   capturePanel("asemode-panel-cel-font")
+  sprite:deleteFrame(celFrame)
+  app.frame = sprite.frames[1]
+  Profile.invalidate()
+  controller.drawing:restore(sprite, layer)
+  controller:refresh()
 
   local function checkUnicodeGroups(dialog)
     for _, group in ipairs({ "Basic Latin", "Box Drawing" }) do

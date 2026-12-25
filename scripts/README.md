@@ -45,13 +45,13 @@ Configure these environment variables to customize script behavior:
 
 ## Documentation Screenshots
 
-On macOS, you can regenerate the full screenshot gallery in an active graphical desktop session:
+On macOS, you can regenerate the full screenshot gallery in an active, unlocked graphical desktop session:
 
 ```sh
 ASEPRITE_PATH=/path/to/aseprite npm run docs:screenshots
 ```
 
-This command runs Aseprite in an isolated temporary profile, captures every Asemode dialog in light and dark themes, validates the output PNG files, and updates `docs/SCREENSHOTS.md`. See the [Screenshots Guide](screenshots/README.md) for complete details.
+This command runs Aseprite in an isolated temporary profile, captures every Asemode panel, dialog, loading state, warning variant, and alert in light and dark themes, validates the PNG files, and updates `docs/images/screenshots/`, `scripts/screenshots/titles.json`, and `docs/SCREENSHOTS.md`. See the [Screenshots Guide](screenshots/README.md) for prerequisites, filtering flags (`--suite`, `--only`, `--theme`), and adding new captures.
 
 ## Release Deployment
 
