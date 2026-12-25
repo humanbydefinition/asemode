@@ -109,6 +109,120 @@ return function(test)
     app = oldApp
   end)
 
+  test("cel remapping isolates source and target pairs and unlinks only subsets", function()
+    local names = {
+      "src.document.remap",
+      "src.document.model",
+      "src.document.profile",
+    }
+    local saved = {}
+    for _, name in ipairs(names) do
+      saved[name] = package.loaded[name]
+    end
+    local oldApp = app
+    local unlinked, decoded = 0, 0
+    local function pixelIterator(owner, index)
+      return setmetatable({ owner = owner, index = index }, {
+        __call = function(self, value)
+          if value ~= nil then
+            self.owner.values[self.index] = value
+          end
+          return self.owner.values[self.index]
+        end,
+      })
+    end
+    local makeImage
+    makeImage = function(id, values)
+      local result = { id = id, values = values, width = #values, height = 1 }
+      function result:clone()
+        return makeImage(self.id, { table.unpack(self.values) })
+      end
+      function result:pixels()
+        local i = 0
+        return function()
+          i = i + 1
+          if i > #self.values then
+            return nil
+          end
+          return pixelIterator(self, i)
+        end
+      end
+      return result
+    end
+    app = {
+      pixelColor = {},
+      command = {
+        UnlinkCel = function()
+          unlinked = unlinked + 1
+          local frameNumber = app.frame.frameNumber
+          for _, cel in ipairs(app.layer.cels) do
+            if cel.frameNumber == frameNumber then
+              cel.image = makeImage(100 + unlinked, { table.unpack(cel.image.values) })
+            end
+          end
+        end,
+      },
+    }
+    package.loaded["src.document.model"] = {
+      layerManaged = function(candidate)
+        return candidate.isTilemap
+      end,
+    }
+    package.loaded["src.document.profile"] = {
+      decode = function(_, value)
+        decoded = decoded + 1
+        return { glyphKey = "A", foregroundRGBA = "fg", backgroundRGBA = "bg" }, 0
+      end,
+      orientedTile = function(_, targetId, _, _, _, flags)
+        return (targetId == "target-a" and 1000 or 2000) + flags
+      end,
+    }
+    package.loaded["src.document.remap"] = nil
+    local Remap = require("src.document.remap")
+    local layer = { uuid = "layer", isTilemap = true, cels = {} }
+    local shared = makeImage(1, { 3, 0 })
+    for frameNumber = 1, 2 do
+      layer.cels[frameNumber] = {
+        layer = layer,
+        frameNumber = frameNumber,
+        frame = { frameNumber = frameNumber },
+        image = shared,
+      }
+    end
+    local regularLayer = { uuid = "regular", isTilemap = false, cels = {} }
+    local crossLayerImage = makeImage(2, { 3, 0 })
+    layer.cels[3] = {
+      layer = layer,
+      frameNumber = 3,
+      frame = { frameNumber = 3 },
+      image = crossLayerImage,
+    }
+    regularLayer.cels[1] = {
+      layer = regularLayer,
+      frameNumber = 4,
+      frame = { frameNumber = 4 },
+      image = crossLayerImage,
+    }
+    local sprite = { layers = { layer, regularLayer } }
+    Remap.cels(sprite, {
+      { layer = layer, cel = layer.cels[1], sourceId = "source", targetId = "target-a" },
+      { layer = layer, cel = layer.cels[2], sourceId = "source", targetId = "target-b" },
+    })
+    assert(unlinked == 2, "different target profiles must unlink both selected linked cels")
+    assert(layer.cels[1].image.values[1] == 1000)
+    assert(layer.cels[2].image.values[1] == 2000, "source-target caches must stay isolated")
+    assert(decoded == 2, "each source-target pair must decode its tile independently")
+    Remap.cels(sprite, {
+      { layer = layer, cel = layer.cels[3], sourceId = "source", targetId = "target-a" },
+    })
+    assert(unlinked == 3, "a linked regular-layer peer must force the Asemode cel to unlink")
+    assert(regularLayer.cels[1].image == crossLayerImage, "remap must preserve the regular peer")
+    for _, name in ipairs(names) do
+      package.loaded[name] = saved[name]
+    end
+    app = oldApp
+  end)
+
   test("portable import reports native limits during read and direct preparation", function()
     local names = {
       "src.document.portable_import",
@@ -256,6 +370,7 @@ return function(test)
       "AsemodeCopyCells",
       "AsemodePasteCells",
       "AsemodeFont",
+      "AsemodeResetCelFont",
       "AsemodeRegrid",
       "AsemodeExport",
       "AsemodeSettings",
@@ -376,10 +491,14 @@ return function(test)
     end
 
     local sprite = {
+      isValid = true,
       tilesets = {
         masksTileset,
         paintTileset,
       },
+      properties = function()
+        return { schemaVersion = 1 }
+      end,
       newTile = function(_, ts)
         table.insert(ts, true)
         local t = withProps({ index = #ts.tiles + 1 })
@@ -396,6 +515,26 @@ return function(test)
     local createdMeta = Base.meta(createdTile)
     assert(createdMeta and createdMeta.schemaVersion == 2, "tile must have schemaVersion 2")
     assert(createdMeta.orientation == flags, "tile must have orientation recorded in metadata")
+
+    local otherTile = withProps({ image = Image(8, 8, 1) }, {
+      schemaVersion = 1,
+      fontProfileId = "p2",
+      glyphKey = "E",
+      foregroundRGBA = "#ffffffff",
+      backgroundRGBA = "#00000000",
+      orientation = 0,
+      imageHash = U.hash(string.rep("\0", 8 * 8 * 4)),
+    })
+    paintTileset.tiles[2] = otherTile
+    Profile.invalidate()
+    local p1Variants = Profile.paintVariants(Profile.index(sprite, "p1"))
+    local p2Variants = Profile.paintVariants({ sprite = sprite, id = "p2", paint = paintTileset })
+    local variantKey = U.key("E", "#ffffffff", "#000000ff", flags)
+    assert(p1Variants[variantKey] == 1, "profile p1 variant must remain indexed")
+    assert(
+      p2Variants[U.key("E", "#ffffffff", "#00000000", 0)] == 2,
+      "shared paint variants must be partitioned by profile"
+    )
 
     local layer = { tileset = paintTileset }
     local decodedMeta, decodedFlags = Profile.decode(layer, tileVal)

@@ -106,6 +106,36 @@ for _, name in ipairs({
   print("PASS blocked filter " .. name)
 end
 sprite:close()
+
+local linkSprite, linkLayer = Model.create(job, 2, 1, true, "transparent")
+app.sprite, app.layer = linkSprite, linkLayer
+Edit.insert(linkSprite, linkLayer, 1, "A", 0, 0, "#ffffffff", "#00000000")
+app.command.NewFrame({ content = "cellinked" })
+local otherJob = controller.library
+  :job({ kind = "bundled", id = "bescii" }, {
+    pixelSize = 8,
+    cellWidth = 8,
+    cellHeight = 8,
+    characters = "AB",
+  })
+  :finish()
+local otherId = Profile.install(linkSprite, otherJob, true)
+Edit.replaceCelFont(linkSprite, linkLayer, 2, otherId)
+local linkPolicy = require("src.session.native_operations")
+local differentFonts = linkPolicy.classify("LinkCels", nil, {
+  sprite = linkSprite,
+  range = { cels = { linkLayer:cel(1), linkLayer:cel(2) } },
+})
+assert(differentFonts.action == "block", "LinkCels must block different cel profiles")
+Edit.resetCelFont(linkSprite, linkLayer, 2)
+local sameFont = linkPolicy.classify("LinkCels", nil, {
+  sprite = linkSprite,
+  range = { cels = { linkLayer:cel(1), linkLayer:cel(2) } },
+})
+assert(sameFont.action == "allow", "LinkCels should allow matching cel profiles")
+assert(#Validate.run(linkSprite) == 0)
+linkSprite:close()
+
 local plain = Sprite(8, 8, ColorMode.RGB)
 local image = plain.cels[1].image
 local pixel = app.pixelColor.rgba(40, 60, 80, 255)

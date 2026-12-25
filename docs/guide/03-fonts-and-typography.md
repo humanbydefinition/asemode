@@ -56,9 +56,11 @@ Open the font manager via **Sprite > Asemode > Fonts & Tilesets..** (Command: `A
   <img alt="Fonts &amp; Tilesets dialog showing the asset list, live specimen preview, sizing controls, and action buttons." src="../images/screenshots/dark/font.png" width="540">
 </picture>
 
-The manager lists installed bundled and user fonts and tilesets. Select a font to see its author and available source links, then add a layer or replace the active layer's font.
+The manager lists installed bundled and user fonts and tilesets. Select an item to see its author and available source links. **Add layer..** adds a text layer. On a multi-frame sprite, **Set cel font..** applies the selected item to the active cel, or to the selected cels on that layer. **Replace layer..** applies it across the layer and clears cel overrides. On a single-frame sprite, **Replace font..** updates the layer and its cel together.
 
-When you add a layer to an Asemode document or replace a layer's font, the document's cell dimensions stay the same. **Fit to cells** selects a font size for those dimensions without stretching the font. It starts with the current layer's font size when replacing a font, or the cell height when adding a layer. It reduces the size only if the layer's characters would extend outside their cells. For a new or empty layer, it checks common characters instead.
+**Reset cel** returns the active cel to the layer's default font. You can assign a profile to an empty frame; Asemode creates a 1×1 cel that expands when you draw. If a target cel is linked to a cel outside the selected scope, the preview shows that Asemode will unlink it before changing the profile.
+
+When you add a layer to an Asemode document or replace a font, the document's cell dimensions stay the same. **Fit to cells** selects a font size for those dimensions without stretching the font. It starts with the active cel's size for a cel assignment, the layer default size for a layer replacement, or the cell height when adding a layer. A cel assignment checks characters in its target frames. A layer replacement checks characters across the layer. It reduces the size only if those characters would extend outside their cells. For a new or empty target, it checks common characters instead.
 
 Select **Custom** to choose the font size yourself. The preview reports the selected size, missing characters, and any outlines that may be clipped, including characters outside the fit check. If the font needs larger or differently shaped cells, open **Sprite > Asemode > Grid..** and select **Cell Size**. Changing cell size affects the document's textmode layers and requires a separate preview and confirmation.
 
@@ -82,7 +84,7 @@ Asemode turns static TrueType (`.ttf`) and OpenType (`.otf`) fonts into glyphs f
 5. Optionally adjust **Font size** (default `8`) to inspect glyph metrics and natural cell dimensions in the preview. Cell width and height are derived from the font at that size; this setting applies to the preview only and is not stored with the font.
 6. Click **Save to Library**. The font is added to your user font catalog. If the same font is already in the Library, Asemode keeps its existing name and shows a notice.
 
-The Import Font dialog only installs fonts into the Library. To apply a library font to artwork, select it in **Fonts & Tilesets..** and click **Add layer..** or **Replace layer font..**.
+The Import Font dialog only installs fonts into the Library. To apply a library font to artwork, select it in **Fonts & Tilesets..** and choose the action for the active cel, selected cels, or layer.
 
 The **+ Tileset..** button opens the matching library-only **Import Tileset** dialog. Choose a sheet, configure slicing and the optional `.char` map, set a display name, and click **Save to Library**.
 

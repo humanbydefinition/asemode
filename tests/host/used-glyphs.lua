@@ -26,6 +26,18 @@ image:drawPixel(1, 0, flipped)
 layer:cel(1).image = image
 app.command.NewFrame({ content = "cellinked" })
 assert(layer:cel(1).image.id == layer:cel(2).image.id)
+local alternateJob = controller.library
+  :job({ kind = "bundled", id = "bescii" }, {
+    pixelSize = 8,
+    cellWidth = 8,
+    cellHeight = 8,
+    characters = "AB",
+  })
+  :finish()
+local alternateId = Profile.install(sprite, alternateJob, true)
+Edit.replaceCelFont(sprite, layer, 2, alternateId)
+assert(Model.celProfileId(sprite, layer, 1) == id)
+assert(Model.celProfileId(sprite, layer, 2) == alternateId)
 local before = #layer.tileset
 local result = Used.new(sprite, layer):finish()
 assert(result.invalid == 0 and #result.entries == 3)
@@ -39,6 +51,31 @@ assert(
 )
 assert(result.entries[3].glyph == "B" and result.entries[3].count == 2)
 assert(#layer.tileset == before)
+
+-- Canonical mask validation must stay isolated when profiles share a glyph key.
+local sharedGlyphSprite, sharedGlyphLayer = Model.create(job, 2, 1, true, "transparent")
+app.sprite, app.layer = sharedGlyphSprite, sharedGlyphLayer
+Edit.insert(sharedGlyphSprite, sharedGlyphLayer, 1, "A", 0, 0, "#ffffffff", "#00000000")
+app.command.NewFrame({ content = "empty" })
+local sharedGlyphProfile = Profile.install(sharedGlyphSprite, alternateJob, true)
+Edit.replaceCelFont(sharedGlyphSprite, sharedGlyphLayer, 2, sharedGlyphProfile)
+Edit.insert(sharedGlyphSprite, sharedGlyphLayer, 2, "A", 0, 0, "#ffffffff", "#00000000")
+local sharedGlyphMask = Profile.index(sharedGlyphSprite, sharedGlyphProfile).glyphs.A.tile
+local corruptMask = sharedGlyphMask.image:clone()
+corruptMask:drawPixel(0, 0, pc.rgba(1, 2, 3, 255))
+sharedGlyphMask.image = corruptMask
+local sharedGlyphScan = Used.new(sharedGlyphSprite, sharedGlyphLayer):finish()
+local damagedProfileScan = Used.new(sharedGlyphSprite, sharedGlyphLayer, 2):finish()
+assert(
+  sharedGlyphScan.invalid == 1 and damagedProfileScan.invalid == 1,
+  "all-frame mask validation must detect damage in a second profile with the same glyph"
+)
+sharedGlyphSprite:close()
+Profile.invalidate()
+app.sprite, app.layer, app.frame = sprite, layer, sprite.frames[1]
+
+local secondFrame = Used.new(sprite, layer, 2):finish()
+assert(secondFrame.invalid == 0 and #secondFrame.entries == 3)
 local one = Used.new(sprite, layer, 1):finish()
 assert(#one.entries == 3 and one.entries[1].count == 1)
 layer:cel(2).position = Point(-8, 0)
@@ -48,6 +85,7 @@ assert(
     and shifted.entries[1].flags == pc.TILE_XFLIP
     and shifted.entries[1].count == 2
 )
+layer:cel(1).position = Point(-8, 0)
 sprite.width = 9
 layer.isVisible, layer.isEditable = false, false
 local cropped = Used.new(sprite, layer, 1):finish()
@@ -118,7 +156,7 @@ controller:closeUsed()
 controller.panel = nil
 sprite:close()
 controller:close()
-print("PASS used glyph counts and linked frames")
+print("PASS used glyph counts and multi-font frames")
 
 -- Rectangular cells keep baked diagonal orientations distinct, aggregate colors,
 -- and report corrupt references without preparing tiles.

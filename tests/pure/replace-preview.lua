@@ -932,6 +932,42 @@ return function(test)
     end
   )
 
+  test("replace preview renders native tiles with the active profile and orientation", function()
+    local oldProfile, oldPreview =
+      package.loaded["src.document.profile"], package.loaded["src.ui.replace_preview"]
+    local calls = {}
+    package.loaded["src.document.profile"] = {
+      renderVariantImage = function(profile, mask, fg, bg, flags)
+        calls[#calls + 1] = { profile = profile, mask = mask, fg = fg, bg = bg, flags = flags }
+        return { rendered = true }
+      end,
+    }
+    package.loaded["src.ui.replace_preview"] = nil
+    local preview = require("src.ui.replace_preview")
+    local mask = {}
+    local index = {
+      profile = { kind = "tileset", colorMode = "native", cellWidth = 8, cellHeight = 8 },
+      glyphs = { A = { tile = { image = mask }, meta = {} } },
+    }
+    local renderer = preview.createRenderer(index)
+    local image = renderer({
+      glyphKey = "A",
+      foregroundRGBA = "#ff0000ff",
+      backgroundRGBA = "#00000000",
+      flags = 0x10000000,
+    })
+    assert(image.rendered and #calls == 1)
+    assert(
+      calls[1].profile == index.profile
+        and calls[1].mask == mask
+        and calls[1].fg == "#ff0000ff"
+        and calls[1].bg == "#00000000"
+        and calls[1].flags == 0x10000000
+    )
+    package.loaded["src.document.profile"] = oldProfile
+    package.loaded["src.ui.replace_preview"] = oldPreview
+  end)
+
   for _, name in ipairs(modules) do
     package.loaded[name] = saved[name]
   end

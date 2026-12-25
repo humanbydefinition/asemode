@@ -24,6 +24,7 @@ function M.apply(sprite, orientation)
           y = cel.position.y,
           width = cel.image.width * geometry.cellWidth,
           height = cel.image.height * geometry.cellHeight,
+          profileId = Model.celProfileId(sprite, layer, cel),
         }
       end
       layers[#layers + 1] = item
@@ -40,14 +41,31 @@ function M.apply(sprite, orientation)
     for _, item in ipairs(layers) do
       for _, cel in ipairs(item.layer.cels) do
         local before = item.cels[cel.frameNumber]
-        cel.position = Point(
-          horizontal and sprite.width - before.x - before.width or before.x,
-          horizontal and before.y or sprite.height - before.y - before.height
-        )
+        if before then
+          cel.position = Point(
+            horizontal and sprite.width - before.x - before.width or before.x,
+            horizontal and before.y or sprite.height - before.y - before.height
+          )
+          Profile.bindCel(cel, before.profileId, item.id)
+        end
+      end
+    end
+    local remaps = {}
+    for _, item in ipairs(layers) do
+      for _, cel in ipairs(item.layer.cels) do
+        local before = item.cels[cel.frameNumber]
+        if before then
+          remaps[#remaps + 1] = {
+            layer = item.layer,
+            cel = cel,
+            sourceId = before.profileId,
+            targetId = before.profileId,
+          }
+        end
       end
     end
     local flag = horizontal and app.pixelColor.TILE_XFLIP or app.pixelColor.TILE_YFLIP
-    Edit.remapLayers(sprite, layers, function(flags)
+    Edit.remapCels(sprite, remaps, function(flags)
       return flags ~ flag
     end)
     Profile.invalidate()

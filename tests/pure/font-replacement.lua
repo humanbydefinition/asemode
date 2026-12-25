@@ -109,9 +109,9 @@ return function(test)
     paintVariants = function(index)
       return index.variants
     end,
-    index = function()
+    index = function(_, id)
       return {
-        id = "old",
+        id = id or "old",
         profile = { pixelSize = 8, cellWidth = 8, cellHeight = 8 },
         glyphs = { ["0"] = { meta = {} }, ["1"] = { meta = {} } },
         variants = {
@@ -130,7 +130,7 @@ return function(test)
       end
       return ti | (flags or 0)
     end,
-    decode = function(_, tile)
+    decode = function(targetLayer, tile)
       local ti = tile & 0xffff
       local flags = tile & 0x70000000
       if ti == 0 then
@@ -139,7 +139,7 @@ return function(test)
       assert(ti == 10 or ti == 11, "old tile is outside the new tileset")
       local colors = tileColors[ti] or { fg = "#ffffffff", bg = "#000000ff" }
       return {
-        fontProfileId = "old",
+        fontProfileId = targetLayer.meta.fontProfileId,
         glyphKey = ti == 10 and "0" or "1",
         imageHash = "12345678",
         foregroundRGBA = colors.fg,
@@ -228,6 +228,9 @@ return function(test)
           end
           if name == "button" then
             buttons[arg.text] = arg.onclick
+            if arg.id then
+              self.controls[arg.id] = arg
+            end
           end
           if name == "label" then
             self.labels[#self.labels + 1] = arg
@@ -312,6 +315,8 @@ return function(test)
   test("font sizing defaults to fit and preserves the custom value", function()
     workflow:importFont(false)
     local d = libraryDialog
+    assert(d.controls.replaceCelFont.visible == false and d.controls.resetCelFont.visible == false)
+    assert(d.controls.replaceLayerFont.text == "Replace font..")
     d.data.size = "13"
     d.data.fontSizing = "Custom"
     d.controls.fontSizing.onchange()
@@ -319,16 +324,56 @@ return function(test)
     d.data.fontSizing = "Fit to cells"
     d.controls.fontSizing.onchange()
     assert(not d.modified.size.enabled and d.data.size == "13")
-    buttons["Replace layer font.."]()
+    buttons["Replace font.."]()
     assert(lastOptions.fit and lastOptions.pixelSize == 8)
     assert(lastOptions.cellWidth == 8 and lastOptions.cellHeight == 8)
   end)
+  test("multi-frame font workflow scopes selected cels and refreshes on frame changes", function()
+    local oldRangeType, oldRange, oldFrame, oldFrames, oldCelProfileId =
+      RangeType, app.range, app.frame, sprite.frames, model.celProfileId
+    RangeType = { CELS = 3 }
+    sprite.frames = {
+      { frameNumber = 1 },
+      { frameNumber = 2 },
+      { frameNumber = 3 },
+    }
+    app.frame = sprite.frames[1]
+    app.range = {
+      type = RangeType.CELS,
+      cels = {
+        { layer = layer, frame = sprite.frames[1] },
+        { layer = layer, frame = sprite.frames[2] },
+      },
+    }
+    model.celProfileId = function(_, _, frame)
+      local number = type(frame) == "number" and frame or frame.frameNumber
+      return number == 1 and "cel-profile" or "old", number == 1
+    end
+
+    workflow:importFont(false)
+    local firstDialog = libraryDialog
+    assert(firstDialog.controls.replaceCelFont.visible)
+    assert(firstDialog.controls.replaceCelFont.text == "Set 2 cels..")
+    assert(firstDialog.controls.replaceLayerFont.text == "Replace layer..")
+    assert(firstDialog.controls.resetCelFont.enabled)
+
+    app.frame = sprite.frames[3]
+    workflow:importFont(false)
+    assert(firstDialog.closed, "opening the manager on another frame must refresh its context")
+    assert(libraryDialog ~= firstDialog)
+
+    libraryDialog:close()
+    sprite.frames = oldFrames
+    app.range, app.frame = oldRange, oldFrame
+    model.celProfileId = oldCelProfileId
+    RangeType = oldRangeType
+  end)
   test("font replacement rejects a stale preview", function()
     workflow:importFont(false)
-    buttons["Replace layer font.."]()
+    buttons["Replace font.."]()
     layerSignature = "changed"
     local ok, err = pcall(buttons["Use font"])
-    assert(not ok and tostring(err):find("layer changed", 1, true))
+    assert(not ok and tostring(err):find("target changed", 1, true))
     layerSignature = "unchanged"
   end)
   test("font workflow rejects a grid changed since the dialog opened", function()
@@ -358,6 +403,19 @@ return function(test)
     for _, spec in ipairs(lastDialog.labels) do
       assert(spec.label == nil, "font preview info rows must not reserve a native label gutter")
     end
+  end)
+  test("font preview shows cel scope and linked-cel unlink notices", function()
+    workflow:preview(job, function() end, nil, nil, {
+      label = "Frame 3 (cel)",
+      linked = true,
+    })
+    local foundScope, foundLinked
+    for _, spec in ipairs(lastDialog.labels) do
+      foundScope = foundScope or spec.text == "Frame 3 (cel)"
+      foundLinked = foundLinked or spec.text == "Selected cel will be unlinked"
+    end
+    assert(foundScope and foundLinked)
+    lastDialog:close()
   end)
   test("informational font previews can label the action button Close", function()
     buttons["Use font"] = nil
@@ -428,7 +486,7 @@ return function(test)
 
   test("replacing a font selects readable stamps from the new tileset", function()
     workflow:importFont(false)
-    buttons["Replace layer font.."]()
+    buttons["Replace font.."]()
     buttons["Use font"]()
     drawing:tick(true)
     assert(app.fgTile == 10 and app.bgTile == 11, "font replacement retained old stamp indices")
@@ -450,6 +508,130 @@ return function(test)
       assert(app.fgTile == 10 and app.bgTile == 11)
     end
   )
+
+  test("saving flushes pending stamp colors for the active target", function()
+    local oldEvents, oldFrame, oldCelProfileId = app.events, app.frame, model.celProfileId
+    local oldSprite, oldLayer = app.sprite, app.layer
+    local oldFgColor, oldBgColor, oldFgTile, oldBgTile =
+      app.fgColor, app.bgColor, app.fgTile, app.bgTile
+    local oldStampState = layer.meta.stampStateJson
+    local oldSpriteEventsOff = sprite.events.off
+    local listeners = {}
+    app.events = {
+      on = function(_, name, fn)
+        listeners[name] = fn
+        return name
+      end,
+      off = function(_, name)
+        listeners[name] = nil
+      end,
+    }
+    sprite.events.off = function() end
+    app.sprite, app.layer, app.frame = sprite, layer, { frameNumber = 1 }
+    layer.meta.stampStateJson = nil
+    model.celProfileId = function()
+      return "old"
+    end
+
+    local session = require("src.session.drawing").new({
+      changed = function() end,
+      guard = function(fn)
+        return fn
+      end,
+      blocksDrawing = function()
+        return false
+      end,
+      remember = function() end,
+    })
+    session:start()
+    session:ensureActive()
+    session:setColors("dialog", "#aa11eeff", "#112233ff")
+    assert(session:snapshot().pendingColors, "color change should wait for synchronization")
+    listeners.beforecommand({ name = "SaveFile" })
+    listeners.aftercommand({ name = "SaveFile" })
+
+    local saved = require("src.document.stamp_state").read(layer, "old")
+    assert(saved and saved.primary.fg == "#aa11eeff", "save restored stale primary colors")
+    assert(saved and saved.primary.bg == "#112233ff", "save restored stale background colors")
+    session:close()
+
+    sprite.events.off = oldSpriteEventsOff
+    layer.meta.stampStateJson = oldStampState
+    app.events, app.frame, app.sprite, app.layer = oldEvents, oldFrame, oldSprite, oldLayer
+    app.fgColor, app.bgColor, app.fgTile, app.bgTile = oldFgColor, oldBgColor, oldFgTile, oldBgTile
+    model.celProfileId = oldCelProfileId
+  end)
+
+  test("site changes restore stamps for the incoming cel profile immediately", function()
+    local oldEvents, oldFrame, oldCelProfileId = app.events, app.frame, model.celProfileId
+    local oldSprite, oldLayer = app.sprite, app.layer
+    local oldFgTile, oldBgTile = app.fgTile, app.bgTile
+    local oldStampState = layer.meta.stampStateJson
+    local oldSpriteEventsOff = sprite.events.off
+    local oldIndex, oldOrientedTile = profile.index, profile.orientedTile
+    local listeners = {}
+    app.events = {
+      on = function(_, name, fn)
+        listeners[name] = fn
+        return name
+      end,
+      off = function(_, name)
+        listeners[name] = nil
+      end,
+    }
+    sprite.events.off = function() end
+    layer.cel = function()
+      return nil
+    end
+    layer.meta.stampStateJson = nil
+    local firstFrame, secondFrame = { frameNumber = 1 }, { frameNumber = 2 }
+    app.sprite, app.layer, app.frame = sprite, layer, firstFrame
+    model.celProfileId = function(_, _, frame)
+      return frame.frameNumber == 1 and "old" or "new"
+    end
+    profile.index = function(_, id)
+      local first = id ~= "new"
+      return {
+        id = id,
+        profile = { pixelSize = 8, cellWidth = 8, cellHeight = 8 },
+        glyphs = { ["0"] = { meta = {} }, ["1"] = { meta = {} } },
+        variants = {
+          ["0\0#ffffffff#000000ff:0"] = first and 10 or 20,
+          ["1\0#ffffffff#000000ff:0"] = first and 11 or 21,
+        },
+      }
+    end
+    profile.orientedTile = function(_, id, glyph, _, _, flags)
+      local first = id ~= "new"
+      return (first and 10 or 20) + (glyph == "1" and 1 or 0) | (flags or 0)
+    end
+
+    local session = require("src.session.drawing").new({
+      changed = function() end,
+      guard = function(fn)
+        return fn
+      end,
+      blocksDrawing = function()
+        return false
+      end,
+      remember = function() end,
+    })
+    session:start()
+    session:panelOpened(true)
+    assert(app.fgTile == 10 and app.bgTile == 11)
+    app.frame = secondFrame
+    listeners.sitechange()
+    assert(app.fgTile == 20 and app.bgTile == 21, "incoming profile stamps waited for the timer")
+    session:close()
+
+    sprite.events.off = oldSpriteEventsOff
+    layer.cel = nil
+    layer.meta.stampStateJson = oldStampState
+    app.events, app.frame, app.sprite, app.layer = oldEvents, oldFrame, oldSprite, oldLayer
+    app.fgTile, app.bgTile = oldFgTile, oldBgTile
+    model.celProfileId, profile.index, profile.orientedTile =
+      oldCelProfileId, oldIndex, oldOrientedTile
+  end)
 
   test("prepared stamps synchronize native buttons when tile preferences are unchanged", function()
     local stored = { fgTile = 10, bgTile = 11 }
@@ -474,7 +656,7 @@ return function(test)
     assert(native.fgTile == 10 and native.bgTile == 11, "native tile buttons were not updated")
     native.fgTile, native.bgTile = nil, nil
     workflow:importFont(false)
-    buttons["Replace layer font.."]()
+    buttons["Replace font.."]()
     buttons["Use font"]()
     assert(native.fgTile == 10 and native.bgTile == 11, "font replacement buttons were not updated")
     stored.fgTile, stored.bgTile = 0, 0

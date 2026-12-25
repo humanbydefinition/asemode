@@ -73,6 +73,72 @@ function M.new(deps)
   local library = deps.library
   local self = { libraryViews = {}, tasks = deps.tasks, drawing = deps.drawing }
 
+  ---Resolve a frame number in the host or host-free preview tests.
+  ---@param frame Frame|integer? Optional frame.
+  ---@return integer number 1-based frame number.
+  local function frameNumber(frame)
+    return frame and U.frameNumber(frame) or 1
+  end
+
+  ---Return the active frame or selected frames on the active layer.
+  ---@param layer Layer Target layer.
+  ---@return integer[] frames Sorted frame numbers.
+  local function selectedFramesOnLayer(layer)
+    local frames, seen = {}, {}
+    local rangeType = rawget(_G, "RangeType")
+    local range = app.range
+    if range and rangeType and range.type == rangeType.CELS then
+      for _, cel in ipairs(range.cels or {}) do
+        local sameLayer = cel.layer == layer
+        if not sameLayer and cel.layer and layer.uuid then
+          sameLayer = cel.layer.uuid == layer.uuid
+        end
+        if sameLayer then
+          local number = U.frameNumber(cel.frame)
+          if not seen[number] then
+            seen[number] = true
+            frames[#frames + 1] = number
+          end
+        end
+      end
+    end
+    if #frames == 0 then
+      frames[1] = frameNumber(app.frame)
+    end
+    table.sort(frames)
+    return frames
+  end
+
+  ---Check whether the selected cels link to cels outside the target scope.
+  ---@param sprite Sprite Target document.
+  ---@param layer Layer Target layer.
+  ---@param frames integer[] Target frames.
+  ---@return boolean linked True when at least one linked peer is outside scope.
+  local function hasLinkedCelOutsideScope(sprite, layer, frames)
+    local selected, imageIds = {}, {}
+    for _, frame in ipairs(frames) do
+      selected[tostring(layer.uuid) .. "\0" .. tostring(frame)] = true
+      local cel = layer.cel and layer:cel(frame) or nil
+      if cel then
+        imageIds[cel.image.id] = true
+      end
+    end
+    if next(imageIds) == nil then
+      return false
+    end
+    for _, candidateLayer in ipairs(Model.layers(sprite)) do
+      for _, cel in ipairs(candidateLayer.cels or {}) do
+        if imageIds[cel.image.id] then
+          local key = tostring(candidateLayer.uuid) .. "\0" .. tostring(U.frameNumber(cel.frame))
+          if not selected[key] then
+            return true
+          end
+        end
+      end
+    end
+    return false
+  end
+
   ---Choose primary and secondary glyphs from a font repertoire.
   ---@param glyphs table[] Prepared glyphs.
   ---@return string primary Primary glyph key.
@@ -419,7 +485,8 @@ function M.new(deps)
   ---@param complete function Confirmation callback.
   ---@param target Sprite? Destination sprite for canvas preview.
   ---@param buttonLabel? string Optional action button label. Defaults to `"Use font"`.
-  function self:preview(job, complete, target, buttonLabel)
+  ---@param scope? table Optional replacement scope details.
+  function self:preview(job, complete, target, buttonLabel, scope)
     if deps.focusDialog and deps.focusDialog("fontMetrics") then
       return
     end
@@ -447,6 +514,12 @@ function M.new(deps)
           cov.partial and " · partial edges" or ""
         )
       )
+    end
+    if scope and scope.label then
+      addInfo("Scope", scope.label)
+      if scope.linked then
+        addInfo("Linked cel", "Selected cel will be unlinked")
+      end
     end
     local missing = 0
     for _, glyph in ipairs(job.glyphs) do
@@ -525,13 +598,14 @@ function M.new(deps)
     }):show({ wait = false })
   end
 
-  ---Replace font profile and rerender text cells on an existing layer.
+  ---Replace font profile and rerender text cells on a layer or cel scope.
   ---@param sprite Sprite Target document.
   ---@param layer Layer Target text layer.
   ---@param job table Completed font preparation job.
   ---@param allowClipping boolean Whether clipping is accepted.
   ---@param committed? fun() Callback after replacement is committed.
-  local function replaceLayerWithJob(sprite, layer, job, allowClipping, committed)
+  ---@param frames? integer[] Cel frames to replace, or nil for the entire layer.
+  local function replaceLayerWithJob(sprite, layer, job, allowClipping, committed, frames)
     U.check(documentHasLayer(sprite, layer), "The document or layer was closed")
     Validate.requireValid(sprite, layer)
     local captured = job.replacementContext
@@ -539,11 +613,11 @@ function M.new(deps)
       U.check(
         captured.sprite == sprite
           and captured.layer == layer
-          and captured.signature == Edit.layerSignature(sprite, layer),
-        "The layer changed after preparation; choose the replacement font again"
+          and captured.signature == Edit.layerSignature(sprite, layer, captured.frames),
+        "The target changed after preparation; choose the replacement font again"
       )
     else
-      Loader.ensureCharacters(job, Edit.characters(sprite, layer))
+      Loader.ensureCharacters(job, Edit.characters(sprite, layer, frames))
       job:finish()
     end
     app.sprite, app.layer = sprite, layer
@@ -551,7 +625,11 @@ function M.new(deps)
     self.drawing:flush()
     app.transaction("Replace Textmode Font", function()
       local id = Profile.install(sprite, job, allowClipping)
-      Edit.replaceFont(sprite, layer, id)
+      if frames then
+        Edit.replaceCelsFont(sprite, layer, frames, id)
+      else
+        Edit.replaceFont(sprite, layer, id)
+      end
     end)
     self.drawing:invalidateStamps()
     self.drawing:ensureActive()
@@ -601,10 +679,11 @@ function M.new(deps)
   ---@param g table? Captured geometry at dialog open.
   ---@param context table? Captured attachment context.
   ---@param canReplace boolean Whether replace is permitted.
-  ---@param action string `"add"` or `"replace"`.
+  ---@param action string `"add"`, `"replaceCel"`, or `"replaceLayer"`.
   ---@param job table Prepared job.
   ---@param staged? table Staged library item.
   ---@param dialogsToClose Dialog[] Dialogs to close after commit.
+  ---@param selectedFrames? integer[] Captured cel selection on the target layer.
   local function runAndCommitJob(
     target,
     layer,
@@ -614,17 +693,21 @@ function M.new(deps)
     action,
     job,
     staged,
-    dialogsToClose
+    dialogsToClose,
+    selectedFrames
   )
-    if action == "replace" then
+    local replacing = action ~= "add"
+    local replacementFrames = action == "replaceCel" and selectedFrames or nil
+    if replacing then
       U.check(canReplace and documentHasLayer(target, layer), "Select an Asemode layer to replace")
-      local required = Edit.characters(target, layer)
-      local replacementSignature = Edit.layerSignature(target, layer)
+      local required = Edit.characters(target, layer, replacementFrames)
+      local replacementSignature = Edit.layerSignature(target, layer, replacementFrames)
       Loader.ensureCharacters(job, required)
       job.replacementContext = {
         sprite = target,
         layer = layer,
         signature = replacementSignature,
+        frames = replacementFrames,
       }
     end
     self:runJobs({ job }, function()
@@ -638,8 +721,8 @@ function M.new(deps)
             refreshLibraries({ id = staged.id, kind = "user" })
           end
         end
-        if action == "replace" then
-          replaceLayerWithJob(target, layer, job, allowClipping, committed)
+        if replacing then
+          replaceLayerWithJob(target, layer, job, allowClipping, committed, replacementFrames)
         else
           addFontLayer(target, job, allowClipping, context, committed)
         end
@@ -648,7 +731,20 @@ function M.new(deps)
             pcall(dlg.close, dlg)
           end
         end
-      end, target)
+      end, target, nil, replacing and {
+        label = replacementFrames
+            and (#replacementFrames == 1 and ("Frame " .. replacementFrames[1] .. " (cel)") or (tostring(
+              #replacementFrames
+            ) .. " selected cels"))
+          or ("Entire layer (" .. tostring(target.frames and #target.frames or 1) .. " frames)"),
+        linked = hasLinkedCelOutsideScope(target, layer, replacementFrames or (function()
+          local all = {}
+          for _, cel in ipairs(layer.cels or {}) do
+            all[#all + 1] = U.frameNumber(cel.frame)
+          end
+          return all
+        end)()),
+      } or nil)
     end)
   end
 
@@ -844,6 +940,19 @@ function M.new(deps)
     local g = target and Model.managed(target) and U.copy(Model.geometry(target)) or nil
     local sprite, layer = target, target and app.layer or nil
     local canReplace = target and Model.textLayer(target, layer) or false
+    local frameNumber = canReplace and frameNumber(app.frame) or nil
+    local activeCelProfileId, activeCelOverride
+    local selectedFrames = {}
+    if canReplace then
+      if Model.celProfileId then
+        activeCelProfileId, activeCelOverride = Model.celProfileId(sprite, layer, frameNumber)
+      else
+        activeCelProfileId = Model.meta(layer).fontProfileId
+        activeCelOverride = false
+      end
+      selectedFrames = selectedFramesOnLayer(layer)
+    end
+    local selectedFramesKey = table.concat(selectedFrames, ",")
     if activeLibrary and deps.isDialogOpen and not deps.isDialogOpen(activeLibrary.dialog) then
       activeLibrary = nil
     end
@@ -852,6 +961,9 @@ function M.new(deps)
         activeLibrary.target == target
         and activeLibrary.layer == layer
         and activeLibrary.canReplace == canReplace
+        and activeLibrary.frameNumber == frameNumber
+        and activeLibrary.activeCelProfileId == activeCelProfileId
+        and activeLibrary.selectedFramesKey == selectedFramesKey
         and sameGrid(activeLibrary.g, g)
       then
         if deps.focusDialog then
@@ -866,9 +978,7 @@ function M.new(deps)
       return
     end
     local context = target and { geometry = g, unmanaged = not g, anchor = layer } or nil
-    local currentProfile = canReplace
-        and Profile.index(sprite, Model.meta(layer).fontProfileId).profile
-      or nil
+    local currentProfile = canReplace and Profile.index(sprite, activeCelProfileId).profile or nil
     local d = deps.dialog("Fonts & Tilesets", { singleton = libraryKey })
     local state = {
       target = target,
@@ -877,6 +987,10 @@ function M.new(deps)
       canReplace = canReplace,
       context = context,
       currentProfile = currentProfile,
+      frameNumber = frameNumber,
+      activeCelProfileId = activeCelProfileId,
+      activeCelOverride = activeCelOverride,
+      selectedFrames = selectedFrames,
     }
 
     local browser
@@ -979,7 +1093,14 @@ function M.new(deps)
       end
 
       modifyIfChanged("addLayer", nil, target ~= nil and entry ~= nil)
-      modifyIfChanged("replaceLayerFont", nil, canReplace and entry ~= nil)
+      local multiFrame = target ~= nil and target.frames ~= nil and #target.frames > 1
+      modifyIfChanged("replaceCelFont", multiFrame, canReplace and entry ~= nil, {
+        text = #selectedFrames > 1 and ("Set " .. #selectedFrames .. " cels..") or "Set cel font..",
+      })
+      modifyIfChanged("replaceLayerFont", true, canReplace and entry ~= nil, {
+        text = multiFrame and "Replace layer.." or "Replace font..",
+      })
+      modifyIfChanged("resetCelFont", multiFrame, canReplace and activeCelOverride == true)
       local hasLibError = library.error ~= nil
       layoutChanged = modifyIfChanged("libraryErrorIcon", hasLibError) or layoutChanged
       layoutChanged = modifyIfChanged("libraryError", hasLibError) or layoutChanged
@@ -1014,15 +1135,17 @@ function M.new(deps)
     local startImport = deps.guard(function(action)
       local data = d.data
       validateTargetGrid(target, g)
-      if action == "replace" then
+      local replacing = action ~= "add"
+      if replacing then
         U.check(
           canReplace and documentHasLayer(sprite, layer),
           "Select an Asemode layer to replace"
         )
       end
       local selected = U.check(selectedLibraryEntry(), "Choose a library font or tileset")
-      local geometry = action == "replace" and Model.geometry(sprite) or g
-      local required = action == "replace" and Edit.characters(sprite, layer) or nil
+      local geometry = replacing and Model.geometry(sprite) or g
+      local replacementFrames = action == "replaceCel" and selectedFrames or nil
+      local required = replacing and Edit.characters(sprite, layer, replacementFrames) or nil
       local options = {
         cellWidth = geometry and geometry.cellWidth or nil,
         cellHeight = geometry and geometry.cellHeight or nil,
@@ -1035,8 +1158,11 @@ function M.new(deps)
           options.pixelSize = nil
         end
       elseif geometry and data.fontSizing == "Fit to cells" then
-        options.pixelSize = action == "replace"
-            and Profile.index(sprite, Model.meta(layer).fontProfileId).profile.pixelSize
+        options.pixelSize = replacing
+            and (action == "replaceCel" and currentProfile.pixelSize or Profile.index(
+              sprite,
+              Model.meta(layer).fontProfileId
+            ).profile.pixelSize)
           or geometry.cellHeight
         options.fit = { characters = required or {} }
       end
@@ -1045,7 +1171,18 @@ function M.new(deps)
         options.cellHeight = U.integer(data.cellHeight, "Cell height", 1, 128)
       end
       local job = library:job(selected, options)
-      runAndCommitJob(sprite, layer, g, context, canReplace, action, job, nil, { d })
+      runAndCommitJob(
+        sprite,
+        layer,
+        g,
+        context,
+        canReplace,
+        action,
+        job,
+        nil,
+        { d },
+        selectedFrames
+      )
     end)
 
     browser = FontBrowser.new({
@@ -1270,12 +1407,32 @@ function M.new(deps)
       end,
     })
     d:samerow():button({
+      id = "replaceCelFont",
+      text = #selectedFrames > 1 and ("Set " .. #selectedFrames .. " cels..") or "Set cel font..",
+      enabled = canReplace,
+      visible = target ~= nil and target.frames ~= nil and #target.frames > 1,
+      onclick = function()
+        startImport("replaceCel")
+      end,
+    })
+    d:samerow():button({
       id = "replaceLayerFont",
-      text = "Replace layer font..",
+      text = target ~= nil and target.frames ~= nil and #target.frames > 1 and "Replace layer.."
+        or "Replace font..",
       enabled = canReplace,
       onclick = function()
-        startImport("replace")
+        startImport("replaceLayer")
       end,
+    })
+    d:samerow():button({
+      id = "resetCelFont",
+      text = "Reset cel",
+      enabled = canReplace and activeCelOverride == true,
+      visible = target ~= nil and target.frames ~= nil and #target.frames > 1,
+      onclick = deps.guard(function()
+        self:resetCelFont()
+        d:close()
+      end),
     })
     d:newrow()
     WarningIcon.add(d, "libraryErrorIcon", nil, library.error ~= nil):samerow():label({
@@ -1292,6 +1449,9 @@ function M.new(deps)
       layer = layer,
       g = g,
       canReplace = canReplace,
+      frameNumber = frameNumber,
+      activeCelProfileId = activeCelProfileId,
+      selectedFramesKey = selectedFramesKey,
     }
     dialogShown = true
     d:repaint()
@@ -1305,6 +1465,21 @@ function M.new(deps)
   ---Open the font and tileset library workspace to add a text layer.
   function self:addLayer()
     openLibrary({ requireTarget = true })
+  end
+
+  ---Reset the active cel font to the layer default.
+  function self:resetCelFont()
+    local sprite, layer = app.sprite, app.layer
+    U.check(Model.textLayer(sprite, layer), "Select an Asemode layer")
+    local frame = U.frameNumber(app.frame)
+    local _, isOverride = Model.celProfileId(sprite, layer, frame)
+    U.check(isOverride, "The active cel uses the layer font")
+    self.drawing:flush()
+    Edit.resetCelFont(sprite, layer, frame)
+    self.drawing:invalidateStamps()
+    self.drawing:ensureActive()
+    self.drawing:prepareBoth()
+    deps.invalidate()
   end
 
   return self

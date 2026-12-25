@@ -113,7 +113,10 @@ function M.read(id, busy, target)
   U.check(not busy, "Finish the current Asemode operation first")
   local sprite, layer = app.sprite, app.layer
   U.check(Model.textLayer(sprite, layer), "Select an Asemode layer first")
-  local profileId = Model.editable(sprite, layer)
+  local frame = app.frame and U.frameNumber(app.frame) or 1
+  local profileId = Model.editable(sprite, layer, frame)
+    or (Model.celProfileId and Model.celProfileId(sprite, layer, frame))
+    or Model.meta(layer).fontProfileId
   local fgTile, bgTile = app.fgTile, app.bgTile
   local index = Profile.index(sprite, profileId)
   local secondaryOnly = target == "secondary" or (MouseButton and target == MouseButton.RIGHT)
@@ -121,6 +124,7 @@ function M.read(id, busy, target)
     action = action,
     sprite = sprite,
     layer = layer,
+    frame = frame,
     profileId = profileId,
     fgTile = fgTile,
     bgTile = bgTile,
@@ -180,6 +184,8 @@ function M.apply(state, colors, targetButton)
   U.check(
     live.sprite == state.sprite
       and live.layer == state.layer
+      and live.frame == state.frame
+      and live.profileId == state.profileId
       and live.fgTile == state.fgTile
       and live.bgTile == state.bgTile,
     "The selected stamps changed; run the action again"

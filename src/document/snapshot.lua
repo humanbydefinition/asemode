@@ -28,7 +28,13 @@ function M.capture(sprite, layers, frame, options)
     cells = cells + extent.columns * extent.rows
     U.check(cells <= 4000000, "Snapshot exceeds the cumulative cell budget")
     local cel = layer:cel(number)
-    local entry = { layer = layer, cel = cel, rows = {}, outside = 0 }
+    local entry = {
+      layer = layer,
+      cel = cel,
+      profileId = cel and Model.celProfileId(sprite, layer, cel) or Model.meta(layer).fontProfileId,
+      rows = {},
+      outside = 0,
+    }
     local baseX, baseY = 0, 0
     if cel then
       baseX, baseY = Model.celOrigin(cel, geometry)

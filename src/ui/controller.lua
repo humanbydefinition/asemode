@@ -509,7 +509,11 @@ function M.new(plugin, options)
     self.replaceSelectionEnabled = replaceEnabled
     self.copySelectionEnabled = self.document:canCopyCells()
     self.pasteSelectionEnabled = replaceEnabled and self.document:canPasteCells() or false
-    local index = sprite and Profile.index(sprite, Model.meta(layer).fontProfileId) or nil
+    local profileId, isCelOverride
+    if sprite then
+      profileId, isCelOverride = Model.celProfileId(sprite, layer, app.frame)
+    end
+    local index = sprite and Profile.index(sprite, profileId) or nil
     self.browser:setProfile(index)
     local selected = self.panel.data.group or "All characters"
     local options = { "All characters", RECENTLY_USED, USED_ALL_FRAMES, USED_CURRENT_FRAME }
@@ -586,8 +590,9 @@ function M.new(plugin, options)
     if sprite then
       local geometry = Model.geometry(sprite)
       self.documentFontName = string.format(
-        "%s · %d×%d cells",
+        "%s%s · %d×%d cells",
         self.browser:profileName(),
+        isCelOverride and " (cel)" or "",
         geometry.cellWidth,
         geometry.cellHeight
       )
@@ -661,20 +666,30 @@ function M.new(plugin, options)
       end,
     })
     self.panel = d
+    self.lastPanelSprite, self.lastPanelLayer = app.sprite, app.layer
+    self.lastPanelFrame = app.frame and app.frame.frameNumber or nil
     self.groupOptionsKey = nil
     self.usedSiteListener = app.events:on("sitechange", function()
       local used = self.used
-      if not used then
-        return
-      end
       local currentFrame = app.frame and app.frame.frameNumber or nil
       if
-        app.sprite ~= used.sprite
-        or app.layer ~= used.layer
-        or (used.frame and used.frame ~= currentFrame)
+        app.sprite ~= self.lastPanelSprite
+        or app.layer ~= self.lastPanelLayer
+        or currentFrame ~= self.lastPanelFrame
+      then
+        self.dirty = true
+        self.lastPanelSprite, self.lastPanelLayer = app.sprite, app.layer
+        self.lastPanelFrame = currentFrame
+      end
+      if
+        used
+        and (
+          app.sprite ~= used.sprite
+          or app.layer ~= used.layer
+          or (used.frame and used.frame ~= currentFrame)
+        )
       then
         self:closeUsed()
-        self.dirty = true
       end
     end)
     self.lastGroup = "All characters"

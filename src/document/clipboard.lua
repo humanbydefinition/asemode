@@ -171,7 +171,7 @@ end
 ---@return table prepared Staged write operations, additions, and missing counts.
 function M.prepare(sprite, layer, frame, selection, clipboard, resolve)
   U.check(clipboard and type(clipboard.cells) == "table", "Copy Asemode cells first")
-  local id = Model.editable(sprite, layer)
+  local id = Model.editable(sprite, layer, frame)
   Validate.requireValid(sprite, layer)
   local g, extent = Model.geometry(sprite), Model.coverage(sprite)
   local col, row = clipboard.col, clipboard.row
@@ -293,7 +293,7 @@ function M.apply(prepared)
     app.sprite == sprite and app.layer == layer and app.frame.frameNumber == prepared.frame,
     "The destination changed; paste again"
   )
-  Model.editable(sprite, layer)
+  Model.editable(sprite, layer, prepared.frame)
   Validate.requireValid(sprite, layer)
   local current = Model.geometry(sprite)
   U.check(
@@ -304,7 +304,7 @@ function M.apply(prepared)
     "The destination grid changed; paste again"
   )
   U.check(
-    Model.meta(layer).fontProfileId == prepared.id,
+    Model.celProfileId(sprite, layer, prepared.frame) == prepared.id,
     "The destination font changed; paste again"
   )
   if #prepared.writes == 0 then

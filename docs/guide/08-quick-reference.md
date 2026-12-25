@@ -21,6 +21,7 @@ All commands listed below can be triggered from the Aseprite menu, mapped to key
 | `Sprite > Asemode` | **Open/Close Asemode Panel** | `AsemodePanel` | Always | Toggles dockable drawing panel. |
 | `Sprite > Asemode` | **Add Textmode Layer..** | `AsemodeLayer` | RGB Sprite active | Adds a new textmode tilemap layer. |
 | `Sprite > Asemode` | **Fonts & Tilesets..** | `AsemodeFont` | Always | Opens the Fonts & Tilesets manager and library import entry points. |
+| `Sprite > Asemode` | **Reset Cel Font to Layer** | `AsemodeResetCelFont` | Active cel has a font override | Returns the active cel to its layer's default font or tileset. |
 | `Sprite > Asemode` | **Grid..** | `AsemodeRegrid` | Textmode sprite | Opens cell & grid dimension editor. |
 | `Sprite > Asemode` | **Export..** | `AsemodeExport` | Textmode layer | Exports layer(s) to compact `.textmode` by default or formatted `.textmode.json`. |
 | `Sprite > Asemode` | **Settings..** | `AsemodeSettings` | Always | Opens preferences & sprite defaults. |

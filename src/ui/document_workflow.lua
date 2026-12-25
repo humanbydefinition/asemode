@@ -274,14 +274,24 @@ function M.new(deps)
 
   ---Open the replacement dialog for the active text selection.
   function self:replaceSelection()
-    local sprite, layer = self.drawing:target()
-    local index = Profile.index(sprite, Model.meta(layer).fontProfileId)
+    local sprite, layer, activeFrame, activeProfileId = self.drawing:target()
+    local function profileForFrame(frame)
+      if Model.celProfileId then
+        return Model.celProfileId(sprite, layer, frame)
+      end
+      return Model.meta(layer).fontProfileId
+    end
+    local initialFrame = activeFrame or app.frame
+    local initialFrameNumber = initialFrame and U.frameNumber(initialFrame) or 1
+    activeProfileId = activeProfileId or profileForFrame(initialFrameNumber)
+    local index = Profile.index(sprite, activeProfileId)
     local selection = { cells = {}, count = 0, columns = 0, rows = 0 }
     local renderer = ReplacePreview.createRenderer(index)
     local snapshot = self.drawing:snapshot()
     local timer, listeners, closed, closeDialog = nil, {}, false, nil
     local spriteListeners, task, maskSnapshot, maskBounds = {}, nil, nil, nil
-    local dirty, ready, suspended, scanning, frameNumber = true, false, false, false, nil
+    local dirty, ready, suspended, scanning = true, false, false, false
+    local frameNumber = initialFrameNumber
     local failure, validated = nil, false
 
     ---Tear down background tasks, preview timers, and event listeners.
@@ -464,6 +474,8 @@ function M.new(deps)
         local currentFrame = U.frameNumber(app.frame)
         if currentFrame ~= frameNumber then
           frameNumber = currentFrame
+          index = Profile.index(sprite, profileForFrame(currentFrame))
+          renderer = ReplacePreview.createRenderer(index)
           invalidate()
         end
         local live, changedMask
@@ -491,6 +503,7 @@ function M.new(deps)
         snapshot = stamp
         if dirty and not task then
           local selected, frame = maskSnapshot, currentFrame
+          local scanIndex = Profile.index(sprite, profileForFrame(frame))
           local validationWasReady = validated
           task = Task.new(function(checkpoint)
             local options = {
@@ -501,7 +514,7 @@ function M.new(deps)
             local result = Edit.selectedCells(sprite, layer, frame, options)
             return {
               selection = result,
-              index = Profile.index(sprite, Model.meta(layer).fontProfileId),
+              index = scanIndex,
               validated = options.validated or options.validationComplete,
             }
           end)

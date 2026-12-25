@@ -41,10 +41,19 @@ The table below lists all guarded native commands, their rationale, and the reco
 | **Native Insert Text** | **Edit > Insert Text** | Inserts anti-aliased or off-grid bitmap text rather than font-cell tiles. | Paint characters using stamps from the **Asemode Panel**. |
 | **Native Sprite Size** | **Sprite > Sprite Size** | Bilinear or nearest-neighbor pixel resampling distorts 1-bit font glyphs. | Use **Sprite > Asemode > Grid..** to scale cell sizes or change column/row counts cleanly. |
 | **Native Canvas Size** | **Sprite > Canvas Size** | Arbitrary pixel offsets shift character cells out of grid alignment. | Asemode intercepts canvas resizing and guides you through grid-aligned dimension adjustments. |
+| **Link cels with different profiles** | Timeline **Link Cels** | Linked cels share one tilemap image, so different font profiles would decode the same tile indices differently. | Set the selected cels to the same font or tileset first. Linking cels with the same profile stays available. |
 
 ---
 
-## 3. Concurrency & Error Protection
+## 3. Per-Cel Font Safety
+
+The Asemode panel switches its glyph browser and stamps when you change frames. A cel that uses a different profile shows **`(cel)`** after the profile name in the panel header.
+
+Native Aseprite's ColorBar contains tiles from every profile on the layer. If you select a tile that belongs to another profile, Asemode restores the last valid tile for the active cel (or clears the selection) and shows a short status tip. Use the Asemode panel to select glyphs for the active cel.
+
+If you change only part of a linked group to another profile, Asemode unlinks those cels before it remaps their tiles. The **Font Metrics Preview** reports this before you apply the change.
+
+## 4. Concurrency & Error Protection
 
 ### Stamp State Concurrency
 If you initiate a command while a background font-rasterization or export staging task is running, Asemode displays a temporary busy notice. Wait a moment for the background task to complete before triggering the next action.

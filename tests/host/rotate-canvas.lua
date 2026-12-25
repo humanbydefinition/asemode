@@ -43,6 +43,19 @@ for _, dimensions in ipairs({ { 8, 8 }, { 8, 16 } }) do
     )
     layer.cels[1].image = image
     sprite:newFrame()
+    local alternateJob = controller.library
+      :job({ kind = "bundled", id = "bescii" }, {
+        pixelSize = 8,
+        cellWidth = dimensions[1],
+        cellHeight = dimensions[2],
+        characters = "AB",
+      })
+      :finish()
+    local alternateId = Profile.install(sprite, alternateJob, true)
+    Edit.replaceCelFont(sprite, layer, 2, alternateId)
+    Edit.insert(sprite, layer, 2, "B", 1, 0, "#ffffffff", "#00000000")
+    assert(Model.celProfileId(sprite, layer, 1) == id)
+    assert(Model.celProfileId(sprite, layer, 2) == alternateId)
     sprite.width, sprite.height = sprite.width + 1, sprite.height + 3
     local original = layer.cels[1].image.bytes
     local originalWidth, originalHeight = sprite.width, sprite.height
@@ -71,6 +84,8 @@ for _, dimensions in ipairs({ { 8, 8 }, { 8, 16 } }) do
       select(2, Profile.decode(layer, layer:cel(2).image:getPixel(x, y))) == expected,
       "second-frame cell orientation was not rotated"
     )
+    assert(Model.celProfileId(sprite, layer, 1) == id)
+    assert(Model.celProfileId(sprite, layer, 2) == alternateId)
     assert(#Validate.run(sprite) == 0, "rotated document is invalid")
     Snapshot.capture(sprite, { layer }, 1)
     Snapshot.capture(sprite, { layer }, 2)
@@ -86,6 +101,7 @@ for _, dimensions in ipairs({ { 8, 8 }, { 8, 16 } }) do
       rotatedCoverage.rows == (angle == 180 and originalCoverage.rows or originalCoverage.columns)
     )
     assert(Model.meta(layer).fontProfileId == id, "rotation changed font profile")
+    assert(Profile.index(sprite, alternateId).profile.name == "BESCII")
     assert(
       Profile.index(sprite, id).masks:tile(1).image.bytes == maskBytes,
       "rotation changed glyph masks"
@@ -101,6 +117,7 @@ for _, dimensions in ipairs({ { 8, 8 }, { 8, 16 } }) do
     assert(sprite.width == originalWidth and sprite.height == originalHeight)
     assert(layer.cels[1].image.bytes == original, "one undo did not restore the cells")
     assert(Model.meta(layer).fontProfileId == id and #Validate.run(sprite) == 0)
+    assert(Model.celProfileId(sprite, layer, 2) == alternateId)
     app.redo()
     assert(select(2, Profile.decode(layer, layer.cels[1].image:getPixel(x, y))) == expected)
     assert(

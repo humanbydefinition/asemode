@@ -9,10 +9,10 @@ local Validate = require("src.document.validate")
 local Snapshot = require("src.document.snapshot")
 local controller = Controller.new({ preferences = {} })
 controller:start()
-local function job(chars, w, h, font)
+local function job(chars, w, h, font, pixelSize)
   return controller.library
     :job({ kind = "bundled", id = font or "atascii" }, {
-      pixelSize = 8,
+      pixelSize = pixelSize or 8,
       cellWidth = w,
       cellHeight = h,
       characters = chars,
@@ -150,6 +150,33 @@ for _, size in ipairs({ { 8, 8 }, { 8, 16 } }) do
   end)
   assert(app.pixelColor.tileI(targetLayer:cel(1).image:getPixel(0, 2)) == 0)
   assert(app.pixelColor.tileI(targetLayer:cel(1).image:getPixel(1, 2)) == 0)
+  assert(#Validate.run(target) == 0)
+  app.frame = target.frames[1]
+  app.command.NewFrame({ content = "cellinked" })
+  local secondFrameId = Profile.install(target, job("A", size[1], size[2], "bescii", 9), true)
+  Edit.replaceCelFont(target, targetLayer, 2, secondFrameId)
+  app.frame = target.frames[2]
+  assert(Model.celProfileId(target, targetLayer, 1) ~= secondFrameId)
+  assert(Model.celProfileId(target, targetLayer, 2) == secondFrameId)
+  local secondFramePaste = Clipboard.prepare(
+    target,
+    targetLayer,
+    2,
+    Selection(Rectangle(size[1], size[2], size[1], size[2])),
+    copied
+  )
+  assert(secondFramePaste.id == secondFrameId and secondFramePaste.missing == 1)
+  controller.drawing:withSuppression(function()
+    Clipboard.apply(secondFramePaste)
+  end)
+  assert(Profile.decode(targetLayer, targetLayer:cel(2).image:getPixel(1, 1)).glyphKey == "A")
+  assert(Profile.decode(targetLayer, targetLayer:cel(2).image:getPixel(2, 1)).glyphKey == " ")
+  local missingFramePaste = Clipboard.prepare(target, targetLayer, 2, nil, missingCopy)
+  assert(missingFramePaste.id == secondFrameId and missingFramePaste.missing == 1)
+  controller.drawing:withSuppression(function()
+    Clipboard.apply(missingFramePaste)
+  end)
+  assert(Profile.decode(targetLayer, targetLayer:cel(2).image:getPixel(0, 0)).glyphKey == " ")
   assert(#Validate.run(target) == 0)
   target:close()
 end

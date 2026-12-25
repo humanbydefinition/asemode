@@ -27,10 +27,15 @@ for _, target in ipairs({ { 16, 16 }, { 16, 8 }, { 8, 16 }, { 4, 4 } }) do
   local smallId = Profile.install(sprite, font(8, "cpc464"), true)
   local second = Model.addLayer(sprite, smallId, "Second font")
   Edit.insert(sprite, second, 1, "A", 1, 1, "#ffffffff", "#000000ff")
+  app.layer, app.frame = layer, sprite.frames[2]
+  app.command.NewFrame({ content = "empty" })
+  local celOnlyId = Profile.install(sprite, font(10, "bescii"), true)
+  Edit.replaceCelFont(sprite, layer, 3, celOnlyId)
+  Edit.insert(sprite, layer, 3, "B", 2, 1, "#ffffffff", "#000000ff")
   local unused = Profile.install(sprite, font(32), true)
   local beforeBytes = layer:cel(1).image.bytes
   local preview = Edit.prepareRegrid(sprite, target[1], target[2])
-  assert(#preview == 2, "unused font must not be measured")
+  assert(#preview == 3, "only layer and cel profiles in use must be measured")
   local found = {}
   for _, item in ipairs(preview) do
     assert(item.oldId ~= unused)
@@ -39,6 +44,7 @@ for _, target in ipairs({ { 16, 16 }, { 16, 8 }, { 8, 16 }, { 4, 4 } }) do
   end
   local largeId = Model.meta(layer).fontProfileId
   assert(found[largeId].pixelSize == 16 and found[smallId].pixelSize == 8)
+  assert(found[celOnlyId].pixelSize == 10, "cel-only profile must be prepared for regrid")
   if target[1] == 16 and target[2] == 16 then
     assert(found[largeId].clippedGlyphs == 0, "larger cells should reveal the glyphs")
     local expected = controller.library
@@ -63,6 +69,8 @@ for _, target in ipairs({ { 16, 16 }, { 16, 8 }, { 8, 16 }, { 4, 4 } }) do
   Edit.regrid(sprite, preview, target[1], target[2], true, true)
   assert(Profile.index(sprite, Model.meta(layer).fontProfileId).profile.pixelSize == 16)
   assert(Profile.index(sprite, Model.meta(second).fontProfileId).profile.pixelSize == 8)
+  local regriddedCelId = Model.celProfileId(sprite, layer, 3)
+  assert(Profile.index(sprite, regriddedCelId).profile.pixelSize == 10)
   assert(sprite.width == 4 * target[1] and sprite.height == 3 * target[2])
   assert(layer:cel(1).image.id == layer:cel(2).image.id, "linked cels must remain linked")
   assert(#Validate.run(sprite) == 0)

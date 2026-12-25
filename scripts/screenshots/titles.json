@@ -21,6 +21,7 @@
 	"alert-version-requirement": "Alert: Version requirement",
 	"asemode": "Asemode",
 	"asemode-panel-both-target-oriented": "Asemode: Both target and rotated stamp",
+	"asemode-panel-cel-font": "Asemode: Per-cel font",
 	"asemode-panel-locked": "Asemode: Locked layer warning",
 	"asemode-panel-missing-stamps": "Asemode: Missing primary stamp",
 	"asemode-panel-no-layer": "Asemode: No active Asemode layer",

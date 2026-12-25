@@ -31,12 +31,14 @@ function M.apply(sprite, angle)
     if Model.layerManaged(layer) then
       local id = Model.meta(layer).fontProfileId
       local item = { layer = layer, id = id, targetId = id, cels = {} }
-      if rectangular then
-        for _, cel in ipairs(layer.cels) do
+      for _, cel in ipairs(layer.cels) do
+        local position = { profileId = Model.celProfileId(sprite, layer, cel) }
+        if rectangular then
           local col, row = Model.celOrigin(cel, old)
-          item.cels[cel.frameNumber] =
-            { col = col, row = row, width = cel.image.width, height = cel.image.height }
+          position.col, position.row, position.width, position.height =
+            col, row, cel.image.width, cel.image.height
         end
+        item.cels[cel.frameNumber] = position
       end
       layers[#layers + 1] = item
     end
@@ -63,13 +65,15 @@ function M.apply(sprite, angle)
       for _, item in ipairs(layers) do
         for _, cel in ipairs(item.layer.cels) do
           local before = item.cels[cel.frameNumber]
-          local col, row = before.col - coverage.firstCol, before.row - coverage.firstRow
-          if angle == 90 then
-            cel.position =
-              Point((coverage.rows - row - before.height) * old.cellWidth, col * old.cellHeight)
-          else
-            cel.position =
-              Point(row * old.cellWidth, (coverage.columns - col - before.width) * old.cellHeight)
+          if before then
+            local col, row = before.col - coverage.firstCol, before.row - coverage.firstRow
+            if angle == 90 then
+              cel.position =
+                Point((coverage.rows - row - before.height) * old.cellWidth, col * old.cellHeight)
+            else
+              cel.position =
+                Point(row * old.cellWidth, (coverage.columns - col - before.width) * old.cellHeight)
+            end
           end
         end
       end
@@ -77,7 +81,29 @@ function M.apply(sprite, angle)
     geometry.originX = geometry.originX % geometry.cellWidth
     geometry.originY = geometry.originY % geometry.cellHeight
     Model.setMeta(sprite, geometry)
-    Edit.remapLayers(sprite, layers, function(flags)
+    for _, item in ipairs(layers) do
+      for _, cel in ipairs(item.layer.cels) do
+        local before = item.cels[cel.frameNumber]
+        if before then
+          Profile.bindCel(cel, before.profileId, item.id)
+        end
+      end
+    end
+    local remaps = {}
+    for _, item in ipairs(layers) do
+      for _, cel in ipairs(item.layer.cels) do
+        local before = item.cels[cel.frameNumber]
+        if before then
+          remaps[#remaps + 1] = {
+            layer = item.layer,
+            cel = cel,
+            sourceId = before.profileId,
+            targetId = before.profileId,
+          }
+        end
+      end
+    end
+    Edit.remapCels(sprite, remaps, function(flags)
       return rotateFlags(flags, angle)
     end)
     Profile.invalidate()

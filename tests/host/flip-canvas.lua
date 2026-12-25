@@ -62,6 +62,19 @@ for _, dimensions in ipairs({ { 8, 8 }, { 8, 16 }, { 7, 12 } }) do
     app.layer = layer
     app.command.NewFrame({ content = "cellinked" })
     assert(layer:cel(1).image.id == layer:cel(2).image.id, "frames must be linked")
+    local alternateJob = controller.library
+      :job({ kind = "bundled", id = "bescii" }, {
+        pixelSize = 8,
+        cellWidth = dimensions[1],
+        cellHeight = dimensions[2],
+        characters = "AB",
+      })
+      :finish()
+    local alternateId = Profile.install(sprite, alternateJob, true)
+    Edit.replaceCelFont(sprite, layer, 2, alternateId)
+    assert(Model.celProfileId(sprite, layer, 1) == id)
+    assert(Model.celProfileId(sprite, layer, 2) == alternateId)
+    assert(layer:cel(1).image.id ~= layer:cel(2).image.id, "profile override must unlink one cel")
     local geometry = Model.geometry(sprite)
     geometry.originX, geometry.originY = 2, 3
     Model.setMeta(sprite, geometry)
@@ -84,14 +97,17 @@ for _, dimensions in ipairs({ { 8, 8 }, { 8, 16 }, { 7, 12 } }) do
     local width, height = sprite.width, sprite.height
     sprite.selection = Selection(Rectangle(1, 2, 3, 4))
     local before = render(sprite, 1)
+    local beforeSecond = render(sprite, 2)
     local expected = mirror(before, orientation)
-    local expectedSecond = mirror(render(sprite, 2), orientation)
+    local expectedSecond = mirror(beforeSecond, orientation)
     local bytes = layer:cel(1).image.bytes
     local masks = Profile.index(sprite, id).masks:tile(1).image.bytes
     app.command.Flip({ target = "canvas", orientation = orientation })
     assert(render(sprite, 1).bytes == expected, "canvas pixels were not mirrored: " .. orientation)
     assert(render(sprite, 2).bytes == expectedSecond, "second frame was not mirrored")
-    assert(layer:cel(1).image.id == layer:cel(2).image.id, "flip broke linked cels")
+    assert(layer:cel(1).image.id ~= layer:cel(2).image.id, "flip merged different font cels")
+    assert(Model.celProfileId(sprite, layer, 1) == id)
+    assert(Model.celProfileId(sprite, layer, 2) == alternateId)
     for x = 0, 7 do
       local targetX = orientation == "horizontal" and 7 - x or x
       local targetY = orientation == "vertical" and image.height - 1 or 0
@@ -112,16 +128,21 @@ for _, dimensions in ipairs({ { 8, 8 }, { 8, 16 }, { 7, 12 } }) do
       Model.meta(layer).fontProfileId == id
         and Profile.index(sprite, id).masks:tile(1).image.bytes == masks
     )
+    assert(Profile.index(sprite, alternateId).profile.name == "BESCII")
     assert(#Validate.run(sprite) == 0, "flipped document is invalid")
     app.undo()
     assert(
       layer:cel(1).image.bytes == bytes and render(sprite, 1).bytes == before.bytes,
       "undo failed"
     )
+    assert(Model.celProfileId(sprite, layer, 2) == alternateId)
+    assert(render(sprite, 2).bytes == beforeSecond.bytes)
     app.redo()
     assert(render(sprite, 1).bytes == expected, "redo failed")
+    assert(render(sprite, 2).bytes == expectedSecond, "redo changed the second frame")
     app.command.Flip({ target = "canvas", orientation = orientation })
     assert(render(sprite, 1).bytes == before.bytes, "double flip failed")
+    assert(render(sprite, 2).bytes == beforeSecond.bytes, "double flip changed the second frame")
     assert(#Validate.run(sprite) == 0)
     if orientation == "horizontal" then
       app.command.Flip({ target = "canvas", orientation = "horizontal" })
@@ -158,16 +179,16 @@ Edit.insert(invalid, invalidLayer, 1, "A", 0, 0, "#ffffffff", "#000000ff")
 local initialBytes = invalidLayer:cel(1).image.bytes
 local initialPosition = invalidLayer:cel(1).position
 local initialGeometry = Model.geometry(invalid)
-local originalRemap, originalPrint = Edit.remapLayers, print
+local originalRemap, originalPrint = Edit.remapCels, print
 local warning
-Edit.remapLayers = function()
+Edit.remapCels = function()
   error("forced remap failure")
 end
 print = function(message)
   warning = message
 end
 app.command.Flip({ target = "canvas", orientation = "horizontal" })
-Edit.remapLayers, print = originalRemap, originalPrint
+Edit.remapCels, print = originalRemap, originalPrint
 assert(warning and warning:find("Could not flip", 1, true), "failed flip was not reported")
 assert(
   invalidLayer:cel(1).image.bytes == initialBytes

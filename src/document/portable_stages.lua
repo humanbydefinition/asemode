@@ -50,7 +50,7 @@ function M.new(deps)
     return totalSourceRows
   end
 
-  ---Build native layer groups in first-appearance order, splitting on font or blend changes.
+  ---Build native layer groups in first-appearance order, splitting only on blend changes.
   ---@param plan AsemodeImportPlan Staged import plan to update.
   ---@param target AsemodeImportTarget Import target descriptor.
   function stages:buildSplitLayerGroups(plan, target)
@@ -63,21 +63,25 @@ function M.new(deps)
         source = { fonts = {}, count = 0 }
         groupsById[entry.source.id] = source
       end
-      local byBlend = source.fonts[entry.font]
-      if not byBlend then
-        byBlend = {}
-        source.fonts[entry.font] = byBlend
-      end
-      local group = byBlend[entry.blendMode]
+      local group = source.byBlend and source.byBlend[entry.blendMode]
       if not group then
         if source.count > 0 then
           split = true
         end
         source.count = source.count + 1
-        group = { font = entry.font, first = entry, entries = {}, name = entry.name }
-        byBlend[entry.blendMode] = group
+        group = {
+          font = entry.font,
+          fonts = {},
+          blendMode = entry.blendMode,
+          first = entry,
+          entries = {},
+          name = entry.name,
+        }
+        source.byBlend = source.byBlend or {}
+        source.byBlend[entry.blendMode] = group
         plan.layerVariants[#plan.layerVariants + 1] = group
       end
+      group.fonts[entry.font] = true
       group.entries[#group.entries + 1] = entry
       if entry.source.name ~= nil then
         if not group.hasExplicitName then
@@ -111,7 +115,7 @@ function M.new(deps)
       )
     end
     if plan.layerVariantsSplit then
-      deps.diagnostic(plan, "LAYER_VARIANTS", "Some layers split for font or blend changes.")
+      deps.diagnostic(plan, "LAYER_VARIANTS", "Some layers split for blend mode changes.")
     end
     if target.mode == "new" then
       U.check(
