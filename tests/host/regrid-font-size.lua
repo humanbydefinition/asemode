@@ -1,5 +1,6 @@
 local root = assert(app.params.root)
 package.path = root .. "/?.lua;" .. root .. "/?/init.lua;" .. package.path
+local H = require("tests.host.helpers.bootstrap")
 local Controller = require("src.ui.controller")
 local Model = require("src.document.model")
 local Profile = require("src.document.profile")
@@ -8,14 +9,10 @@ local Validate = require("src.document.validate")
 local controller = Controller.new({ preferences = {} })
 
 local function font(size, id)
-  return controller.library
-    :job({ kind = "bundled", id = id or "atascii" }, {
-      pixelSize = size,
-      cellWidth = 8,
-      cellHeight = 8,
-      characters = "ABgp",
-    })
-    :finish()
+  return H.bundledJob(controller, id or "atascii", {
+    pixelSize = size,
+    characters = "ABgp",
+  })
 end
 
 for _, target in ipairs({ { 16, 16 }, { 16, 8 }, { 8, 16 }, { 4, 4 } }) do
@@ -47,14 +44,12 @@ for _, target in ipairs({ { 16, 16 }, { 16, 8 }, { 8, 16 }, { 4, 4 } }) do
   assert(found[celOnlyId].pixelSize == 10, "cel-only profile must be prepared for regrid")
   if target[1] == 16 and target[2] == 16 then
     assert(found[largeId].clippedGlyphs == 0, "larger cells should reveal the glyphs")
-    local expected = controller.library
-      :job({ kind = "bundled", id = "atascii" }, {
-        pixelSize = 16,
-        cellWidth = 16,
-        cellHeight = 16,
-        characters = "ABgp",
-      })
-      :finish()
+    local expected = H.bundledJob(controller, "atascii", {
+      pixelSize = 16,
+      cellWidth = 16,
+      cellHeight = 16,
+      characters = "ABgp",
+    })
     for _, item in ipairs(preview) do
       if item.oldId == largeId then
         assert(item.job.masks[1].bytes == expected.masks[1].bytes, "glyph mask was not restored")
@@ -116,19 +111,19 @@ assert(Model.geometry(mixed).cellWidth == 8 and pixels:cel(1).image.bytes == pix
 app.redo()
 assert(Model.geometry(mixed).cellWidth == 16 and pixels:cel(1).image.bytes == pixelBytes)
 local hiddenBytes = text:cel(1).image.bytes
-local path = app.fs.joinPath(app.fs.tempPath, "asemode-regrid-" .. tostring(Uuid()) .. ".aseprite")
-mixed:saveAs(path)
-mixed:close()
-local restored = assert(app.open(path))
-local restoredText
-for _, layer in ipairs(Model.layers(restored)) do
-  if Model.layerManaged(layer) then
-    restoredText = layer
+H.withTempFile("asemode-regrid", ".aseprite", function(path)
+  mixed:saveAs(path)
+  mixed:close()
+  local restored = assert(app.open(path))
+  local restoredText
+  for _, layer in ipairs(Model.layers(restored)) do
+    if Model.layerManaged(layer) then
+      restoredText = layer
+    end
   end
-end
-assert(restoredText and restoredText:cel(1).image.bytes == hiddenBytes)
-assert(#Validate.run(restored) == 0, "saved mixed document must remain valid")
-restored:close()
-os.remove(path)
+  assert(restoredText and restoredText:cel(1).image.bytes == hiddenBytes)
+  assert(#Validate.run(restored) == 0, "saved mixed document must remain valid")
+  restored:close()
+end)
 controller:close()
-print("PASS regrid preserves font sizes, linked cels, and mixed artwork")
+H.pass("regrid-font-size")

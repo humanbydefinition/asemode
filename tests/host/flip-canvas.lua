@@ -1,6 +1,7 @@
 -- Run in Aseprite batch mode with --script-param root=<repository>.
 local root = assert(app.params.root, "Pass the repository root as a script parameter")
 package.path = root .. "/?.lua;" .. root .. "/?/init.lua;" .. package.path
+local H = require("tests.host.helpers.bootstrap")
 local Controller = require("src.ui.controller")
 local Model = require("src.document.model")
 local Edit = require("src.document.edit")
@@ -11,12 +12,6 @@ local pc = app.pixelColor
 local controller = Controller.new({ preferences = {} })
 controller:start()
 
-local function render(sprite, frame)
-  local image = Image(sprite.width, sprite.height, ColorMode.RGB)
-  image:drawSprite(sprite, frame)
-  return image
-end
-
 local function mirror(image, orientation)
   local copy = image:clone()
   copy:flip(orientation == "horizontal" and FlipType.HORIZONTAL or FlipType.VERTICAL)
@@ -25,14 +20,12 @@ end
 
 for _, dimensions in ipairs({ { 8, 8 }, { 8, 16 }, { 7, 12 } }) do
   for _, orientation in ipairs({ "horizontal", "vertical" }) do
-    local job = controller.library
-      :job({ kind = "bundled", id = "atascii" }, {
-        pixelSize = 8,
-        cellWidth = dimensions[1],
-        cellHeight = dimensions[2],
-        characters = "AB",
-      })
-      :finish()
+    local job = H.bundledJob(controller, "atascii", {
+      pixelSize = 8,
+      cellWidth = dimensions[1],
+      cellHeight = dimensions[2],
+      characters = "AB",
+    })
     local sprite, layer = Model.create(job, 8, 3, true, "transparent")
     app.sprite, app.layer = sprite, layer
     Edit.insert(sprite, layer, 1, "ABABABAB", 0, 0, "#ffffffff", "#000000ff")
@@ -62,14 +55,12 @@ for _, dimensions in ipairs({ { 8, 8 }, { 8, 16 }, { 7, 12 } }) do
     app.layer = layer
     app.command.NewFrame({ content = "cellinked" })
     assert(layer:cel(1).image.id == layer:cel(2).image.id, "frames must be linked")
-    local alternateJob = controller.library
-      :job({ kind = "bundled", id = "bescii" }, {
-        pixelSize = 8,
-        cellWidth = dimensions[1],
-        cellHeight = dimensions[2],
-        characters = "AB",
-      })
-      :finish()
+    local alternateJob = H.bundledJob(controller, "bescii", {
+      pixelSize = 8,
+      cellWidth = dimensions[1],
+      cellHeight = dimensions[2],
+      characters = "AB",
+    })
     local alternateId = Profile.install(sprite, alternateJob, true)
     Edit.replaceCelFont(sprite, layer, 2, alternateId)
     assert(Model.celProfileId(sprite, layer, 1) == id)
@@ -96,15 +87,18 @@ for _, dimensions in ipairs({ { 8, 8 }, { 8, 16 }, { 7, 12 } }) do
     sprite:newCel(normal, 2, normalImage:clone(), Point(0, 0))
     local width, height = sprite.width, sprite.height
     sprite.selection = Selection(Rectangle(1, 2, 3, 4))
-    local before = render(sprite, 1)
-    local beforeSecond = render(sprite, 2)
+    local before = H.renderFrame(sprite, 1)
+    local beforeSecond = H.renderFrame(sprite, 2)
     local expected = mirror(before, orientation)
     local expectedSecond = mirror(beforeSecond, orientation)
     local bytes = layer:cel(1).image.bytes
     local masks = Profile.index(sprite, id).masks:tile(1).image.bytes
     app.command.Flip({ target = "canvas", orientation = orientation })
-    assert(render(sprite, 1).bytes == expected, "canvas pixels were not mirrored: " .. orientation)
-    assert(render(sprite, 2).bytes == expectedSecond, "second frame was not mirrored")
+    assert(
+      H.renderFrame(sprite, 1).bytes == expected,
+      "canvas pixels were not mirrored: " .. orientation
+    )
+    assert(H.renderFrame(sprite, 2).bytes == expectedSecond, "second frame was not mirrored")
     assert(layer:cel(1).image.id ~= layer:cel(2).image.id, "flip merged different font cels")
     assert(Model.celProfileId(sprite, layer, 1) == id)
     assert(Model.celProfileId(sprite, layer, 2) == alternateId)
@@ -132,26 +126,32 @@ for _, dimensions in ipairs({ { 8, 8 }, { 8, 16 }, { 7, 12 } }) do
     assert(#Validate.run(sprite) == 0, "flipped document is invalid")
     app.undo()
     assert(
-      layer:cel(1).image.bytes == bytes and render(sprite, 1).bytes == before.bytes,
+      layer:cel(1).image.bytes == bytes and H.renderFrame(sprite, 1).bytes == before.bytes,
       "undo failed"
     )
     assert(Model.celProfileId(sprite, layer, 2) == alternateId)
-    assert(render(sprite, 2).bytes == beforeSecond.bytes)
+    assert(H.renderFrame(sprite, 2).bytes == beforeSecond.bytes)
     app.redo()
-    assert(render(sprite, 1).bytes == expected, "redo failed")
-    assert(render(sprite, 2).bytes == expectedSecond, "redo changed the second frame")
+    assert(H.renderFrame(sprite, 1).bytes == expected, "redo failed")
+    assert(H.renderFrame(sprite, 2).bytes == expectedSecond, "redo changed the second frame")
     app.command.Flip({ target = "canvas", orientation = orientation })
-    assert(render(sprite, 1).bytes == before.bytes, "double flip failed")
-    assert(render(sprite, 2).bytes == beforeSecond.bytes, "double flip changed the second frame")
+    assert(H.renderFrame(sprite, 1).bytes == before.bytes, "double flip failed")
+    assert(
+      H.renderFrame(sprite, 2).bytes == beforeSecond.bytes,
+      "double flip changed the second frame"
+    )
     assert(#Validate.run(sprite) == 0)
     if orientation == "horizontal" then
       app.command.Flip({ target = "canvas", orientation = "horizontal" })
       app.command.Flip({ target = "canvas", orientation = "vertical" })
-      local twice = render(sprite, 1).bytes
+      local twice = H.renderFrame(sprite, 1).bytes
       app.undo()
       app.undo()
       app.command.Rotate({ target = "canvas", angle = 180, ui = false })
-      assert(render(sprite, 1).bytes == twice, "two-axis flip differs from 180 degree rotation")
+      assert(
+        H.renderFrame(sprite, 1).bytes == twice,
+        "two-axis flip differs from 180 degree rotation"
+      )
     end
     sprite:close()
     print("PASS canvas flip " .. dimensions[1] .. "x" .. dimensions[2] .. " " .. orientation)
@@ -165,30 +165,26 @@ regular.cels[1].image = regularImage
 app.command.Flip({ target = "canvas", orientation = "horizontal" })
 assert(regular.cels[1].image:getPixel(2, 0) == pc.rgba(200, 50, 30, 255), "ordinary flip changed")
 regular:close()
-local invalidJob = controller.library
-  :job({ kind = "bundled", id = "atascii" }, {
-    pixelSize = 8,
-    cellWidth = 8,
-    cellHeight = 16,
-    characters = "A",
-  })
-  :finish()
+local invalidJob = H.bundledJob(controller, "atascii", {
+  pixelSize = 8,
+  cellWidth = 8,
+  cellHeight = 16,
+  characters = "A",
+})
 local invalid, invalidLayer = Model.create(invalidJob, 2, 2, true, "transparent")
 app.sprite, app.layer = invalid, invalidLayer
 Edit.insert(invalid, invalidLayer, 1, "A", 0, 0, "#ffffffff", "#000000ff")
 local initialBytes = invalidLayer:cel(1).image.bytes
 local initialPosition = invalidLayer:cel(1).position
 local initialGeometry = Model.geometry(invalid)
-local originalRemap, originalPrint = Edit.remapCels, print
-local warning
-Edit.remapCels = function()
-  error("forced remap failure")
-end
-print = function(message)
-  warning = message
-end
-app.command.Flip({ target = "canvas", orientation = "horizontal" })
-Edit.remapCels, print = originalRemap, originalPrint
+local warningLines = H.capturePrint(function()
+  H.withPatch(Edit, "remapCels", function()
+    error("forced remap failure")
+  end, function()
+    app.command.Flip({ target = "canvas", orientation = "horizontal" })
+  end)
+end)
+local warning = warningLines[#warningLines]
 assert(warning and warning:find("Could not flip", 1, true), "failed flip was not reported")
 assert(
   invalidLayer:cel(1).image.bytes == initialBytes
@@ -197,13 +193,12 @@ assert(
 assert(Model.geometry(invalid).originX == initialGeometry.originX and #Validate.run(invalid) == 0)
 invalidLayer:cel(1).position = Point(1, 0)
 local invalidBytes = invalidLayer:cel(1).image.bytes
-warning = nil
-print = function(message)
-  warning = message
-end
-app.command.Flip({ target = "canvas", orientation = "horizontal" })
-print = originalPrint
+local invalidLines = H.capturePrint(function()
+  app.command.Flip({ target = "canvas", orientation = "horizontal" })
+end)
+warning = invalidLines[#invalidLines]
 assert(warning and warning:find("Could not flip", 1, true), "invalid document was not reported")
 assert(invalidLayer:cel(1).position.x == 1 and invalidLayer:cel(1).image.bytes == invalidBytes)
 invalid:close()
 controller:close()
+H.pass("flip-canvas")

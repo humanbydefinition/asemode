@@ -1,6 +1,7 @@
 -- Run in Aseprite batch mode with --script-param root=<repository>.
 local root = assert(app.params.root)
 package.path = root .. "/?.lua;" .. root .. "/?/init.lua;" .. package.path
+local H = require("tests.host.helpers.bootstrap")
 
 local Controller = require("src.ui.controller")
 local Base = require("src.document.base")
@@ -16,14 +17,7 @@ local controller = Controller.new({ preferences = {} })
 local library = controller.library
 
 local function font(id)
-  return library
-    :job({ kind = "bundled", id = id }, {
-      pixelSize = 8,
-      cellWidth = 8,
-      cellHeight = 8,
-      characters = "AB",
-    })
-    :finish()
+  return H.bundledJob(controller, id, { characters = "AB" })
 end
 
 local baseJob = font("atascii")
@@ -174,15 +168,11 @@ for _, cel in ipairs(layer.cels) do
   assert(Model.celProfileId(sprite, layer, cel) == replacementId)
   assert(Model.meta(cel).fontProfileId == nil, "layer replacement must clear cel overrides")
 end
-local replacedMessages = {}
-local savedPrint = print
-print = function(message)
-  replacedMessages[#replacedMessages + 1] = message
-end
-app.sprite, app.layer, app.frame = sprite, layer, sprite.frames[1]
-controller.drawing:invalidateStamps()
-controller.drawing:ensureActive()
-print = savedPrint
+local replacedMessages = H.capturePrint(function()
+  app.sprite, app.layer, app.frame = sprite, layer, sprite.frames[1]
+  controller.drawing:invalidateStamps()
+  controller.drawing:ensureActive()
+end)
 local replacedSnap = controller.drawing:snapshot()
 assert(
   not replacedSnap.missingPrimary and not replacedSnap.missingSecondary,
@@ -215,37 +205,36 @@ StampState.write(sessionProbe, sessionLayer, {
   primary = { glyph = "B", fg = "#ffffffff", bg = "#00000000", flags = 0 },
   secondary = { glyph = "B", fg = "#ffffffff", bg = "#00000000", flags = 0 },
 }, sessionCelId)
-local sessionPath =
-  app.fs.joinPath(app.fs.tempPath, "asemode-cel-session-" .. tostring(Uuid()) .. ".aseprite")
-sessionProbe:saveAs(sessionPath)
-sessionProbe:close()
-sessionProbe = assert(app.open(sessionPath))
-sessionLayer = Model.layers(sessionProbe)[1]
-app.sprite, app.layer, app.frame = sessionProbe, sessionLayer, sessionProbe.frames[1]
-Profile.invalidate()
-controller.drawing:invalidateStamps()
-controller.drawing:ensureActive()
-assert(Profile.decode(sessionLayer, app.fgTile).fontProfileId == sessionDefaultId)
-app.frame = sessionProbe.frames[2]
-controller.drawing:ensureActive()
-assert(Profile.decode(sessionLayer, app.fgTile).fontProfileId == sessionCelId)
-app.frame = sessionProbe.frames[1]
-controller.drawing:ensureActive()
-assert(Profile.decode(sessionLayer, app.fgTile).fontProfileId == sessionDefaultId)
-if sessionProbe.isModified ~= nil then
-  assert(not sessionProbe.isModified, "Frame switching must not create an undoable edit")
-end
-app.fgTile = sessionForeignTile
-controller.drawing:syncNative()
-assert(
-  app.fgTile == sessionDefaultTile,
-  "A foreign ColorBar tile must restore the active font stamp"
-)
-if sessionProbe.isModified ~= nil then
-  assert(not sessionProbe.isModified, "ColorBar recovery must not edit the document")
-end
-sessionProbe:close()
-os.remove(sessionPath)
+H.withTempFile("asemode-cel-session", ".aseprite", function(sessionPath)
+  sessionProbe:saveAs(sessionPath)
+  sessionProbe:close()
+  sessionProbe = assert(app.open(sessionPath))
+  sessionLayer = Model.layers(sessionProbe)[1]
+  app.sprite, app.layer, app.frame = sessionProbe, sessionLayer, sessionProbe.frames[1]
+  Profile.invalidate()
+  controller.drawing:invalidateStamps()
+  controller.drawing:ensureActive()
+  assert(Profile.decode(sessionLayer, app.fgTile).fontProfileId == sessionDefaultId)
+  app.frame = sessionProbe.frames[2]
+  controller.drawing:ensureActive()
+  assert(Profile.decode(sessionLayer, app.fgTile).fontProfileId == sessionCelId)
+  app.frame = sessionProbe.frames[1]
+  controller.drawing:ensureActive()
+  assert(Profile.decode(sessionLayer, app.fgTile).fontProfileId == sessionDefaultId)
+  if sessionProbe.isModified ~= nil then
+    assert(not sessionProbe.isModified, "Frame switching must not create an undoable edit")
+  end
+  app.fgTile = sessionForeignTile
+  controller.drawing:syncNative()
+  assert(
+    app.fgTile == sessionDefaultTile,
+    "A foreign ColorBar tile must restore the active font stamp"
+  )
+  if sessionProbe.isModified ~= nil then
+    assert(not sessionProbe.isModified, "ColorBar recovery must not edit the document")
+  end
+  sessionProbe:close()
+end)
 
 -- A saved schema v1 document stays v1 until a single edit upgrades it.
 local legacy, legacyLayer = Model.create(font("atascii"), 2, 1, true, "transparent")
@@ -267,35 +256,34 @@ Model.setMeta(legacyPaint, paintMeta)
 Profile.invalidate()
 assert(#Validate.run(legacy) == 0)
 
-local legacyPath =
-  app.fs.joinPath(app.fs.tempPath, "asemode-cel-fonts-v1-" .. tostring(Uuid()) .. ".aseprite")
-legacy:saveAs(legacyPath)
-legacy:close()
-legacy = assert(app.open(legacyPath))
-legacyLayer = Model.layers(legacy)[1]
-app.sprite, app.layer = legacy, legacyLayer
-assert(Model.meta(legacy).schemaVersion == 1 and #Validate.run(legacy) == 0)
-if legacy.isModified ~= nil then
-  assert(not legacy.isModified, "opening a v1 document must not mark it modified")
-end
+H.withTempFile("asemode-cel-fonts-v1", ".aseprite", function(legacyPath)
+  legacy:saveAs(legacyPath)
+  legacy:close()
+  legacy = assert(app.open(legacyPath))
+  legacyLayer = Model.layers(legacy)[1]
+  app.sprite, app.layer = legacy, legacyLayer
+  assert(Model.meta(legacy).schemaVersion == 1 and #Validate.run(legacy) == 0)
+  if legacy.isModified ~= nil then
+    assert(not legacy.isModified, "opening a v1 document must not mark it modified")
+  end
 
-local upgradeJob = font("bescii")
-local upgradeId = Profile.install(legacy, upgradeJob, true)
-Edit.replaceCelFont(legacy, legacyLayer, 1, upgradeId)
-assert(Model.meta(legacy).schemaVersion == 2)
-assert(Model.celProfileId(legacy, legacyLayer, 1) == upgradeId)
-assert(#Validate.run(legacy) == 0)
-app.undo()
-Profile.invalidate()
-assert(Model.meta(legacy).schemaVersion == 1, "one Undo must restore schema v1")
-assert(#Validate.run(legacy) == 0)
-app.redo()
-Profile.invalidate()
-assert(Model.meta(legacy).schemaVersion == 2, "one Redo must restore schema v2")
-assert(Model.celProfileId(legacy, legacyLayer, 1) == upgradeId)
-assert(#Validate.run(legacy) == 0)
-legacy:close()
-os.remove(legacyPath)
+  local upgradeJob = font("bescii")
+  local upgradeId = Profile.install(legacy, upgradeJob, true)
+  Edit.replaceCelFont(legacy, legacyLayer, 1, upgradeId)
+  assert(Model.meta(legacy).schemaVersion == 2)
+  assert(Model.celProfileId(legacy, legacyLayer, 1) == upgradeId)
+  assert(#Validate.run(legacy) == 0)
+  app.undo()
+  Profile.invalidate()
+  assert(Model.meta(legacy).schemaVersion == 1, "one Undo must restore schema v1")
+  assert(#Validate.run(legacy) == 0)
+  app.redo()
+  Profile.invalidate()
+  assert(Model.meta(legacy).schemaVersion == 2, "one Redo must restore schema v2")
+  assert(Model.celProfileId(legacy, legacyLayer, 1) == upgradeId)
+  assert(#Validate.run(legacy) == 0)
+  legacy:close()
+end)
 
 -- Replacement signatures include pixel and position changes across fresh Cel wrappers.
 local signatureSprite, signatureLayer = Model.create(font("atascii"), 2, 1, true, "transparent")
@@ -375,14 +363,14 @@ end)
 Profile.invalidate()
 Profile.paintVariants(Profile.index(cacheSprite, cacheProfileId))
 local originalMeta, metadataReads = Base.meta, 0
-rawset(Base, "meta", function(...)
+H.withPatch(Base, "meta", function(...)
   metadataReads = metadataReads + 1
   return originalMeta(...)
+end, function()
+  for i = 17, 24 do
+    Profile.variant(cacheSprite, cacheProfileId, "A", cacheColor(i), "#00000000")
+  end
 end)
-for i = 17, 24 do
-  Profile.variant(cacheSprite, cacheProfileId, "A", cacheColor(i), "#00000000")
-end
-rawset(Base, "meta", originalMeta)
 cacheSprite.events:off(cacheListener)
 assert(
   metadataReads <= 32,
@@ -394,4 +382,4 @@ cacheSprite:close()
 Profile.invalidate()
 
 controller:close()
-print("PASS per-cel fonts, native tilesets, reset, round-trip, and v1 upgrade undo/redo")
+H.pass("cel-fonts")

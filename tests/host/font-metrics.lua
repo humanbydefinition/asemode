@@ -1,6 +1,7 @@
 -- Run in Aseprite batch mode with --script-param root=<repository>.
 local root = assert(app.params.root, "Pass the repository root as a script parameter")
 package.path = root .. "/?.lua;" .. root .. "/?/init.lua;" .. package.path
+local H = require("tests.host.helpers.bootstrap")
 local Loader = require("src.fonts.loader")
 local Render = require("src.fonts.render")
 local Model = require("src.document.model")
@@ -66,4 +67,4 @@ local job = Loader.bundled("atascii", { pixelSize = 12 }):finish()
 local sprite = Model.create(job, 40, 25, false, "transparent")
 assert(sprite.width == 480 and sprite.height == 300 and #Validate.run(sprite) == 0)
 sprite:close()
-print("PASS measured glyphs fit their cells and created canvas")
+H.pass("font-metrics")

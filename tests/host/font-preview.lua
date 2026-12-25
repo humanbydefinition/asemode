@@ -1,5 +1,6 @@
 local root = assert(app.params.root)
 package.path = root .. "/?.lua;" .. root .. "/?/init.lua;" .. package.path
+local H = require("tests.host.helpers.bootstrap")
 
 local Render = require("src.fonts.render")
 local Preview = require("src.ui.font_preview")
@@ -44,4 +45,4 @@ do
     end
   end
 end
-print("PASS font preview overflow rasterization")
+H.pass("font-preview")
