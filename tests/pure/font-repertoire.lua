@@ -1,7 +1,7 @@
 return function(test)
   test("adding zero-advance glyphs preserves their placement", function()
     local Loader = require("src.fonts.loader")
-    local Metrics = require("src.core.metrics")
+    local Metrics = require("src.fonts.metrics")
     local key = utf8.char(0x3099)
     local full = Loader.bundled("bescii", { pixelSize = 8 })
     local partial = Loader.bundled("bescii", { pixelSize = 8, characters = "A" })
@@ -22,7 +22,7 @@ return function(test)
     "requested mapped control characters use real glyphs and missing characters fall back",
     function()
       local Loader = require("src.fonts.loader")
-      local Metrics = require("src.core.metrics")
+      local Metrics = require("src.fonts.metrics")
       local function find(job, key)
         for _, glyph in ipairs(job.glyphs) do
           if glyph.glyphKey == key then
@@ -74,7 +74,7 @@ return function(test)
   test("import warns only when the selected font lacks a requested glyph", function()
     local Loader = require("src.fonts.loader")
     local U = require("src.core.util")
-    local JSON = require("src.portable.json")
+    local JSON = require("src.core.json")
     local names = {
       "src.document.portable_import",
       "src.document.model",

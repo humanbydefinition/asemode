@@ -1039,7 +1039,7 @@ return function(test)
     }
     local ok, err = pcall(function()
       local Transforms = require("src.document.transforms")
-      local RecentHistory = require("src.core.recent_history")
+      local RecentHistory = require("src.session.recent_history")
       for bits = 0, 7 do
         assert(Transforms.toBits(Transforms.fromBits(bits)) == bits)
       end

@@ -1,7 +1,11 @@
 return function(test)
   local previousApp, previousColorMode = app, ColorMode
+  local previousBase = package.loaded["src.document.base"]
   local previousModel = package.loaded["src.document.model"]
   local previousProfile = package.loaded["src.document.profile"]
+  local previousMigrate = package.loaded["src.document.migrate"]
+  local previousRemap = package.loaded["src.document.remap"]
+  local previousStampState = package.loaded["src.document.stamp_state"]
   app = {
     pixelColor = {
       TILE_XFLIP = 0x10000000,
@@ -24,8 +28,23 @@ return function(test)
     end,
   }
   local profile = {}
+  package.loaded["src.document.base"] = model
   package.loaded["src.document.model"] = model
   package.loaded["src.document.profile"] = profile
+  package.loaded["src.document.validate"] = nil
+  package.loaded["src.document.snapshot"] = nil
+  package.loaded["src.document.edit"] = nil
+  package.loaded["src.document.migrate"] = nil
+  package.loaded["src.document.remap"] = nil
+  package.loaded["src.document.stamp_state"] = nil
+  function model.supportedSchema(version)
+    return version == 1 or version == 2
+  end
+
+  function model.schemaVersion(sprite)
+    return sprite.meta and sprite.meta.schemaVersion
+  end
+
   function model.meta(object)
     return object.meta or {}
   end
@@ -346,6 +365,10 @@ return function(test)
   package.loaded["src.document.validate"] = nil
   package.loaded["src.document.snapshot"] = nil
   package.loaded["src.document.edit"] = nil
+  package.loaded["src.document.migrate"] = previousMigrate
+  package.loaded["src.document.remap"] = previousRemap
+  package.loaded["src.document.stamp_state"] = previousStampState
+  package.loaded["src.document.base"] = previousBase
   package.loaded["src.document.model"] = previousModel
   package.loaded["src.document.profile"] = previousProfile
   app, ColorMode = previousApp, previousColorMode

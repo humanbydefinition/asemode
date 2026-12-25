@@ -458,8 +458,6 @@ return function(test)
     local glyph = font:outline(font.mapping[65])
     assert(glyph.pointContours[1][1].x == 100 and glyph.pointContours[1][1].y == 400)
     assert(segmentsOf(glyph):sub(1, 11) == "M(100,400) ", segmentsOf(glyph))
-    local legacy = Truetype.parse(bytes)
-    assert(legacy:outline(legacy.mapping[65]).advance == glyph.advance)
   end)
 
   test("loader inspects and profiles an uploaded OTF font", function()

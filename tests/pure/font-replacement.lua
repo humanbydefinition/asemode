@@ -1,6 +1,7 @@
 return function(test)
   local saved = {}
   local modules = {
+    "src.document.base",
     "src.document.model",
     "src.document.profile",
     "src.fonts.loader",
@@ -11,8 +12,10 @@ return function(test)
     "src.core.task",
     "src.ui.font_workflow",
     "src.session.drawing",
+    "src.session.host_modes",
+    "src.session.stamp_session",
     "src.session.native_operations",
-    "src.actions.stamps",
+    "src.session.stamps",
     "src.document.stamp_state",
   }
   for _, name in ipairs(modules) do
@@ -89,7 +92,6 @@ return function(test)
       value.meta = meta
     end,
     requireEligible = function() end,
-    editable = function() end,
   }
   local tileColors = {}
   local profile = {
@@ -159,7 +161,15 @@ return function(test)
     end
     return false
   end
+  function model.celProfileId(_, targetLayer)
+    return targetLayer and targetLayer.meta and targetLayer.meta.fontProfileId or nil, false
+  end
+  function model.editable(targetSprite, targetLayer, frame)
+    return model.celProfileId(targetSprite, targetLayer, frame)
+  end
+  package.loaded["src.document.base"] = model
   package.loaded["src.document.model"] = model
+  package.loaded["src.document.stamp_state"] = nil
   package.loaded["src.document.profile"] = profile
   package.loaded["src.fonts.loader"] = {
     ensureCharacters = function() end,
@@ -168,6 +178,7 @@ return function(test)
     end,
   }
   local layerSignature = "unchanged"
+  local realEdit = dofile("src/document/edit.lua")
   package.loaded["src.document.edit"] = {
     characters = function()
       return {}
@@ -178,6 +189,9 @@ return function(test)
     replaceFont = function()
       layer.meta.fontProfileId = "new"
     end,
+    hasLayer = realEdit.hasLayer,
+    selectedFrames = realEdit.selectedFrames,
+    hasLinkedCelOutsideScope = realEdit.hasLinkedCelOutsideScope,
   }
   package.loaded["src.document.validate"] = { requireValid = function() end }
   package.loaded["src.core.task"] = {
@@ -186,10 +200,12 @@ return function(test)
     end,
   }
   package.loaded["src.session.drawing"] = nil
+  package.loaded["src.session.host_modes"] = nil
+  package.loaded["src.session.stamp_session"] = nil
   package.loaded["src.session.native_operations"] = nil
   package.loaded["src.document.rotate"] = nil
   package.loaded["src.document.flatten"] = nil
-  package.loaded["src.actions.stamps"] = nil
+  package.loaded["src.session.stamps"] = nil
   package.loaded["src.document.stamp_state"] = nil
   package.loaded["src.ui.font_workflow"] = nil
   local drawing = require("src.session.drawing").new({
@@ -1301,7 +1317,7 @@ return function(test)
   test(
     "stamp action transforms can target the secondary stamp exclusively via right-click",
     function()
-      local Stamps = require("src.actions.stamps")
+      local Stamps = require("src.session.stamps")
       local xflip = app.pixelColor.TILE_XFLIP
 
       drawing:setImportedStamps("0", "1")

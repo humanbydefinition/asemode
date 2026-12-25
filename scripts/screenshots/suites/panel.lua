@@ -5,7 +5,7 @@ local Edit = require("src.document.edit")
 local Model = require("src.document.model")
 local Profile = require("src.document.profile")
 local StampState = require("src.document.stamp_state")
-local RecentHistory = require("src.core.recent_history")
+local RecentHistory = require("src.session.recent_history")
 
 return function(ctx)
   local harness, controller, fixtures = ctx.harness, ctx.controller, ctx.fixtures

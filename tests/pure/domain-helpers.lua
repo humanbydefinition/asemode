@@ -34,6 +34,9 @@ return function(test)
   test("remapping decodes linked images once before replacing them", function()
     local names = {
       "src.document.edit",
+      "src.document.base",
+      "src.document.remap",
+      "src.document.migrate",
       "src.document.model",
       "src.document.profile",
       "src.document.validate",
@@ -47,11 +50,24 @@ return function(test)
     local oldApp = app
     app = { pixelColor = {} }
     local decoded = 0
-    package.loaded["src.document.model"] = {
+    local mockBase = {
       meta = function()
         return { fontProfileId = "source" }
       end,
+      celProfileId = function()
+        return "source", false
+      end,
+      layerManaged = function()
+        return true
+      end,
+      layers = function(s)
+        return s.layers or {}
+      end,
     }
+    package.loaded["src.document.base"] = mockBase
+    package.loaded["src.document.model"] = mockBase
+    package.loaded["src.document.remap"] = nil
+    package.loaded["src.document.migrate"] = {}
     package.loaded["src.document.profile"] = {
       decode = function(_, value)
         if value == 0 then
@@ -112,6 +128,7 @@ return function(test)
   test("cel remapping isolates source and target pairs and unlinks only subsets", function()
     local names = {
       "src.document.remap",
+      "src.document.base",
       "src.document.model",
       "src.document.profile",
     }
@@ -163,11 +180,16 @@ return function(test)
         end,
       },
     }
-    package.loaded["src.document.model"] = {
+    local mockBase = {
       layerManaged = function(candidate)
         return candidate.isTilemap
       end,
+      layers = function(s)
+        return s.layers or {}
+      end,
     }
+    package.loaded["src.document.base"] = mockBase
+    package.loaded["src.document.model"] = mockBase
     package.loaded["src.document.profile"] = {
       decode = function(_, value)
         decoded = decoded + 1
@@ -250,7 +272,7 @@ return function(test)
     }
     package.loaded["src.document.portable_import"] = nil
     local Import = require("src.document.portable_import")
-    local JSON = require("src.portable.json")
+    local JSON = require("src.core.json")
     local file = assert(io.open("tests/fixtures/portable/v4-single-layer.json", "rb"))
     local document = JSON.parse(file:read("*a"))
     file:close()
@@ -319,7 +341,30 @@ return function(test)
         end,
       },
       ["src.document.model"] = {},
-      ["src.actions.stamps"] = {
+      ["src.session.stamps"] = {
+        TARGETS = {
+          {
+            id = "primary",
+            groupId = "asemode_stamps_primary",
+            title = "Primary",
+            target = "primary",
+            commandPrefix = "Asemode",
+          },
+          {
+            id = "secondary",
+            groupId = "asemode_stamps_secondary",
+            title = "Secondary",
+            target = "secondary",
+            commandPrefix = "AsemodeSecondary",
+          },
+          {
+            id = "both",
+            groupId = "asemode_stamps_both",
+            title = "Both",
+            target = "both",
+            commandPrefix = "AsemodeBoth",
+          },
+        },
         definitions = {
           { command = "FirstStamp", title = "First", id = "first" },
           { command = "SecondStamp", title = "Second", id = "second" },
@@ -394,7 +439,7 @@ return function(test)
     local oldApp, oldImage, oldColorMode, oldJson = app, Image, ColorMode, json
     local oldProfile, oldTransforms =
       package.loaded["src.document.profile"], package.loaded["src.document.transforms"]
-    local JSON = require("src.portable.json")
+    local JSON = require("src.core.json")
     json = { encode = JSON.stringify, decode = JSON.parse }
     local U = require("src.core.util")
     local pc = {

@@ -127,16 +127,16 @@ return function(test)
 
   test("portable file formats map suffixes, labels, and pretty output", function()
     assert(FileFormat.DEFAULT == "textmode")
-    local choices = FileFormat.choices()
-    assert(#choices == 2)
-    assert(choices[1].value == "textmode" and choices[1].suffix == ".textmode")
-    assert(choices[1].label == ".textmode (compact JSON)" and choices[1].pretty == false)
-    assert(choices[2].value == "textmode.json" and choices[2].suffix == ".textmode.json")
-    assert(choices[2].label == ".textmode.json (formatted JSON)" and choices[2].pretty == true)
-    assert(FileFormat.label("textmode") == choices[1].label)
-    assert(FileFormat.label("textmode.json") == choices[2].label)
-    assert(FileFormat.fromLabel(choices[1].label) == "textmode")
-    assert(FileFormat.fromLabel(choices[2].label) == "textmode.json")
+    local labels = FileFormat.labels()
+    assert(#labels == 2)
+    assert(labels[1] == ".textmode (compact JSON)")
+    assert(labels[2] == ".textmode.json (formatted JSON)")
+    assert(FileFormat.suffix("textmode") == ".textmode")
+    assert(FileFormat.suffix("textmode.json") == ".textmode.json")
+    assert(FileFormat.label("textmode") == labels[1])
+    assert(FileFormat.label("textmode.json") == labels[2])
+    assert(FileFormat.fromLabel(labels[1]) == "textmode")
+    assert(FileFormat.fromLabel(labels[2]) == "textmode.json")
     assert(FileFormat.fromLabel("unknown") == nil)
     assert(FileFormat.pretty("textmode") == false and FileFormat.pretty("textmode.json") == true)
     assert(not pcall(FileFormat.format, "unknown"))
@@ -483,7 +483,7 @@ return function(test)
       "src.document.clipboard",
       "src.unicode.names",
       "src.fonts.repertoire",
-      "src.core.settings",
+      "src.session.settings",
       "src.ui.replace_preview",
       "src.core.task",
     }

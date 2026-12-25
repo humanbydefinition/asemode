@@ -12,7 +12,7 @@ local Identity = require("src.fonts.identity")
 local Edit = require("src.document.edit")
 local Import = require("src.document.portable_import")
 local Export = require("src.document.portable_export")
-local JSON = require("src.portable.json")
+local JSON = require("src.core.json")
 local Validate = require("src.document.validate")
 local Controller = require("src.ui.controller")
 

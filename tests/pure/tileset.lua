@@ -4,7 +4,7 @@ local Identity = require("src.fonts.identity")
 local Library = require("src.fonts.library")
 local Loader = require("src.fonts.loader")
 local Codec = require("src.portable.codec")
-local JSON = require("src.portable.json")
+local JSON = require("src.core.json")
 local U = require("src.core.util")
 
 return function(test)

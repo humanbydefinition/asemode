@@ -86,7 +86,7 @@ return function(test)
     package.loaded["src.document.blend"] = Blend
     package.loaded["src.document.portable_import"] = nil
     local Import = require("src.document.portable_import")
-    local JSON = require("src.portable.json")
+    local JSON = require("src.core.json")
     local function readFixture(path)
       local file = assert(io.open(path, "rb"))
       local content = file:read("*a")
