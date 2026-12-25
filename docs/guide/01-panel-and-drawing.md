@@ -6,17 +6,17 @@
 
 The **Asemode Panel** is your command center for textmode drawing. It connects Aseprite's native drawing tools with character cells, allowing you to paint glyphs, transform stamps, and browse Unicode characters seamlessly. Ink and cell colors come from Aseprite's native foreground and background colors.
 
+Each timeline cel can use its own font or tileset. The panel follows the active frame. If a cel overrides its layer's font, the header adds **`(cel)`** after the profile name, and the glyph browser shows that cel's glyphs and stamps.
+
 Toggle the panel at any time via **Sprite > Asemode > Open/Close Asemode Panel** (Command: `AsemodePanel`).
 
 ---
 
 ## 1. Anatomy of the Panel
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../images/screenshots/dark/asemode.png">
-  <source media="(prefers-color-scheme: light)" srcset="../images/screenshots/light/asemode.png">
-  <img alt="The Asemode main dockable panel showing active primary and secondary stamps, stamp transform icons, and the glyph grid." src="../images/screenshots/dark/asemode.png" width="560">
-</picture>
+| Layer default font | Cel font override |
+| :---: | :---: |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="../images/screenshots/dark/asemode.png"><source media="(prefers-color-scheme: light)" srcset="../images/screenshots/light/asemode.png"><img alt="The Asemode panel showing the layer's default ATASCII font." src="../images/screenshots/dark/asemode.png" width="260"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="../images/screenshots/dark/asemode-panel-cel-font.png"><source media="(prefers-color-scheme: light)" srcset="../images/screenshots/light/asemode-panel-cel-font.png"><img alt="The Asemode panel showing the BESCII font and its cel override cue." src="../images/screenshots/dark/asemode-panel-cel-font.png" width="260"></picture> |
 
 1. **Document Header & Filters:** Displays the active layer name, font profile, and cell dimensions (or contextual status warnings), followed by stacked character-name search and Unicode block filter controls.
 2. **Interactive Glyph Viewport & Embedded Footer:** Maximized scrollable glyph grid paired with an embedded bottom status bar showing live **Primary** (left-click) and **Secondary** (right-click) stamp swatches, the active or hovered character name with orientation badge, and a clickable tile-size pill (`12px` / `20px` / `28px` / `36px`).
@@ -88,6 +88,8 @@ Manipulate stamps using the panel buttons or menu commands under **Sprite > Asem
 3. **Searching:** Type into the search field (`placeholder: "Character name"`) to filter by character name (e.g., `heart`, `arrow`, `box`) or code point (`U+2588`).
 4. **Recently used:** Select **Recently used** to browse the stamps you most recently drew to the canvas across sessions, filtered to glyphs supported by the active layer's font. Selecting, rotating, or recoloring a stamp in the panel does not add it to **Recently used** until you actually draw it on the canvas (or apply it with **Replace Selection**). By default, **Recently used** lists each character once; enable **Orientation** and/or **Colors** under **Glyph views** in **Asemode Settings** to separate and restore rotated, flipped, or colorized variants.
 5. **Most used glyphs:** Select **Most used: all frames** in the category dropdown to browse cells on the active text layer across the animation ordered by frequency, or **Most used: current frame** to limit the list to the active frame. Hover over a glyph to see its orientation badge (when orientation awareness is enabled) and exact occupied cell count in the footer and status bar. A linked cel contributes once for each frame where it appears. Cells outside the canvas are excluded; partly visible cells are included.
+
+When you switch frames, the panel updates the profile and glyph list for that cel. Stamps stay separate for each font profile on the layer.
 
 On upgrade, **Recently used** drops older entries that stored only a character. Those entries could come from selecting a glyph. Entries with saved colors and orientation carry over.
 

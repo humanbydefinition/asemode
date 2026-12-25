@@ -40,6 +40,13 @@
 			"kind": "dialog"
 		},
 		{
+			"id": "asemode-panel-cel-font",
+			"category": "panel",
+			"suite": "panel",
+			"kind": "dialog",
+			"variant": "Per-cel font"
+		},
+		{
 			"id": "asemode-panel-recent",
 			"category": "panel",
 			"suite": "panel",

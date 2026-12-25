@@ -1,5 +1,7 @@
 -- Suite: Asemode Panel & Status Warnings
 local U = require("src.core.util")
+local Loader = require("src.fonts.loader")
+local Edit = require("src.document.edit")
 local Model = require("src.document.model")
 local Profile = require("src.document.profile")
 local StampState = require("src.document.stamp_state")
@@ -248,6 +250,18 @@ return function(ctx)
   controller:setStampClickTarget("primary")
   controller:refresh()
   controller.timer:start()
+
+  -- Capture an active cel that uses a different font from its layer.
+  app.command.NewFrame({ content = "cellinked" })
+  local celFrame = #sprite.frames
+  app.frame = sprite.frames[celFrame]
+  local celJob = Loader.bundled("bescii"):finish()
+  local celProfileId = Profile.install(sprite, celJob, true)
+  Edit.replaceCelFont(sprite, layer, celFrame, celProfileId)
+  controller.drawing:restore(sprite, layer)
+  controller.drawing:selectGlyph(MouseButton.LEFT, "A")
+  controller:refresh()
+  capturePanel("asemode-panel-cel-font")
 
   local function checkUnicodeGroups(dialog)
     for _, group in ipairs({ "Basic Latin", "Box Drawing" }) do

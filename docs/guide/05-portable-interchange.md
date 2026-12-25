@@ -18,6 +18,7 @@ The [Textmode Document format](https://github.com/humanbydefinition/textmode-doc
 - **Frames and Animation:** Ordered frame array with per-frame display duration (`durationMs`) and layer collections, including blank intervals.
 - **Layer and Grid Architecture:** Unique layer IDs, optional per-frame display names, grid dimensions (`cols`, `rows`), cell pixel size (`cellWidth`, `cellHeight`), opacity, blend modes, visibility, and coordinate offsets. Names can change between frames; IDs identify the logical layer.
 - **Font and Tileset Descriptors:** Version 4.1.0 supports font identity hashes (`sfnt-v1-sha256:<digest>`) and tileset references (`tileset-v1-sha256:<digest>`) with optional names and tileset color modes (`remap` or `native`). Each layer references one font or one tileset.
+- **Per-frame profiles:** Asemode keeps a font or tileset change on the same native layer when only the cel profile changes. Export writes the profile used by each cel. A blend-mode change still requires separate native layers.
 - **Layer names:** Version 4.2.0 stores an optional name on each frame snapshot. Asemode uses the current native layer name when it exports a cel. On import, it uses the first explicit name in selected frame order, or the ID when no name is present. If names differ across snapshots that become one native layer, Asemode keeps the first explicit name and reports `LAYER_NAMES_COLLAPSED`. A later export uses that native name for each cel. Version 4.0.0 and 4.1.0 names are ignored.
 - **Cell Records:** 2D cell matrices with UTF-8 characters, independent 32-bit RGBA `foreground` (ink) and `background` (cell) colors, and per-cell stamp transforms (`flipX`, `flipY`, `rotation`).
 
@@ -72,7 +73,7 @@ Some native Aseprite blend modes have no portable name. For example, the `SRC` m
 - Warns if a tileset uses an Alpha or Luminance mask. Portable remap uses the Textmode mask, so those layers can look different after import.
 5. Click **Save** to write the reviewed file. If the final file exists, Asemode asks for confirmation before replacing it. Closing the review cancels the export without writing.
 
-Layers that were split on import because their font or blend mode changes across frames are exported as separate layers, keeping the split you accepted in Asemode.
+Layers split on import because their blend mode changes across frames remain separate native layers on export. Font and tileset changes alone stay on one native layer.
 
 ---
 

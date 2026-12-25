@@ -21,6 +21,12 @@ Main dockable and floating panel states, including Recently used, Most used, nat
 | --- | --- |
 | ![Asemode, light theme](images/screenshots/light/asemode.png) | ![Asemode, dark theme](images/screenshots/dark/asemode.png) |
 
+### Asemode: Per-cel font
+
+| Light | Dark |
+| --- | --- |
+| ![Asemode: Per-cel font, light theme](images/screenshots/light/asemode-panel-cel-font.png) | ![Asemode: Per-cel font, dark theme](images/screenshots/dark/asemode-panel-cel-font.png) |
+
 ### Asemode: Recently used
 
 | Light | Dark |

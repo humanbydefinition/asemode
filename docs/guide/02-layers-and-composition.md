@@ -48,6 +48,12 @@ Textmode layers are native Aseprite tilemap layers. Raster layers are standard p
 - **Blending Modes:** All 19 portable blend modes work with textmode layers: `normal`, `additive`, `multiply`, `screen`, `subtract`, `darken`, `lighten`, `overlay`, `softLight`, `hardLight`, `colorDodge`, `colorBurn`, `difference`, `exclusion`, `hslHue`, `hslSaturation`, `hslColor`, `hslLuminosity`, and `divide`. These are the same names that Create and textmode.js use. See [Portable Interchange](05-portable-interchange.md) for how Asemode maps each name to an Aseprite blend mode.
 - **Transparent Cells:** With cell background alpha at `0`, only glyph strokes are rendered, allowing underlying raster layers to show through cleanly.
 
+### Per-Cel Fonts and Tilesets
+
+One textmode layer can use different fonts or tilesets on different frames. Assign a profile to one cel or to the selected cels from **Fonts & Tilesets..**. The layer keeps its default profile for cels without an override. Empty frames can also receive a profile; Asemode creates a small cel that expands when you draw into it.
+
+Linked cels keep their link when every linked cel in the group receives the same profile. If you change only part of a linked group, Asemode unlinks the selected cels first. The font preview reports this before you apply the change. To make the whole layer use one profile again, choose **Replace layer..**. Use **Reset cel** to return one cel to the layer default.
+
 ---
 
 ## 3. Cell-Aware Clipboard: Copy & Paste
