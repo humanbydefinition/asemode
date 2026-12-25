@@ -287,6 +287,7 @@ function M.setup(controller, root, output)
     controller.plugin.preferences.newSpriteDefaults = nil
     controller.plugin.preferences.stampClickTarget = nil
     controller.plugin.preferences.glyphGridSize = nil
+    controller.plugin.preferences.lastExportFolder = self.output
     RecentHistory.clear(controller.plugin.preferences)
     Settings.resetGlyphViews(controller.plugin.preferences)
     controller.library:reset()

@@ -24,19 +24,19 @@ edit glyphs directly on the canvas with native tools.
 - **Textmode layers** - Combine textmode, pixel art, and animation in the same RGB sprite, with a different font for each Textmode layer.
 - **Colors and stamps** - Use Aseprite's foreground and background colors for ink and cells, swap colors, and flip or rotate glyph stamps.
 - **Editing and resizing** - Replace selected glyphs or colors and adjust cell and grid dimensions.
-- **Portable artwork** - Exchange editable [Textmode Document](https://github.com/humanbydefinition/textmode-document) JSON with tools across the `textmode.art` ecosystem.
+- **Portable artwork** - Import `.textmode`, `.textmode.json`, and `.json` documents and export compact `.textmode` or formatted `.textmode.json` files for the `textmode.art` ecosystem.
 - **Customizable controls** - Assign keyboard shortcuts and adjust the glyph picker and panel settings.
 
 ### Connect with the `textmode.art` ecosystem
 
-Bring artwork into Asemode as a Textmode Document (`.textmode.json`):
+Open Textmode Documents (`.textmode`, `.textmode.json`, or `.json`) with **Sprite > Asemode > Import Textmode Document..**. Export compact `.textmode` files by default, or choose formatted `.textmode.json` in **Sprite > Asemode > Export..**:
 
-- Import conversions from [export.textmode.art](https://export.textmode.art/).
+- Import compact `.textmode` downloads and conversions from [create.textmode.art](https://create.textmode.art/) and [export.textmode.art](https://export.textmode.art/).
 - Exchange artwork in both directions with [create.textmode.art](https://create.textmode.art/).
 - Import JSON exports from [textmode.js](https://github.com/humanbydefinition/textmode.js) sketches using [textmode.export.js](https://github.com/humanbydefinition/textmode.export.js).
 - Import JSON exports from the [Textmode Overlay browser extension](https://extension.textmode.art/).
 
-Asemode imports `textmode.document` 4.0.0 and 4.1.0, and exports 4.1.0.
+Asemode imports `textmode.document` 4.0.0 and 4.1.0, and exports 4.1.0. Historical Create project files are not converted directly; open them in Create and export them as a Textmode Document.
 
 ## Requirements
 

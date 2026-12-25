@@ -331,17 +331,17 @@ Unified Fonts & Tilesets browser contexts, Import Font and Import Tileset previe
 
 Cross-project textmode JSON serialization, cooperative loading tasks, live import review, scrollable warning details, clipped font previews, tileset recovery, and export reviews.
 
-### Import Textmode JSON
+### Import Textmode Document
 
 | Light | Dark |
 | --- | --- |
-| ![Import Textmode JSON, light theme](images/screenshots/light/import-json.png) | ![Import Textmode JSON, dark theme](images/screenshots/dark/import-json.png) |
+| ![Import Textmode Document, light theme](images/screenshots/light/import-json.png) | ![Import Textmode Document, dark theme](images/screenshots/dark/import-json.png) |
 
-### Loading: Read Textmode JSON
+### Loading: Read Textmode Document
 
 | Light | Dark |
 | --- | --- |
-| ![Loading: Read Textmode JSON, light theme](images/screenshots/light/loading-read-json.png) | ![Loading: Read Textmode JSON, dark theme](images/screenshots/dark/loading-read-json.png) |
+| ![Loading: Read Textmode Document, light theme](images/screenshots/light/loading-read-json.png) | ![Loading: Read Textmode Document, dark theme](images/screenshots/dark/loading-read-json.png) |
 
 ### Loading: Match document fonts
 

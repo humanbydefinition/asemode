@@ -17,7 +17,7 @@ When an Aseprite layer is registered as an Asemode Textmode layer:
 - **Grid Alignment Is Strict:** Tiles must align with character cell boundaries.
 - **RGB Mode Is Required:** 32-bit RGBA color is essential for independent per-cell ink and background palettes.
 
-If a native command bypasses these rules, character glyphs would be flattened into raw pixels, destroying the ability to search, replace, export to `.textmode.json`, or edit text.
+If a native command bypasses these rules, character glyphs would be flattened into raw pixels, destroying the ability to search, replace, export to `.textmode` or `.textmode.json`, or edit text.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../images/screenshots/dark/alert-native-filter.png">
@@ -34,7 +34,7 @@ The table below lists all guarded native commands, their rationale, and the reco
 | Native Operation | Command / Trigger | Why It Is Guarded | Safe Alternative |
 | :--- | :--- | :--- | :--- |
 | **Raster Filters** | **Edit > Adjustments** (Invert, Hue/Sat, Brightness, Blur, Despeckle, Convolution) | Modifying tile pixels corrupts 1-bit font glyph masks and creates orphaned tiles. | To change colors on text cells, use **Sprite > Asemode > Selection > Replace..**. To apply raster filters, use a separate standard pixel art layer. |
-| **Color Mode Conversion** | **Sprite > Color Mode** (Indexed, Grayscale) | Indexed mode limits the sprite to a single 256-color global palette, conflicting with per-cell RGBA pairs. | Keep your master sprite in RGB mode. Export indexed copies via **File > Export As...** or export to `.textmode.json`. |
+| **Color Mode Conversion** | **Sprite > Color Mode** (Indexed, Grayscale) | Indexed mode limits the sprite to a single 256-color global palette, conflicting with per-cell RGBA pairs. | Keep your master sprite in RGB mode. Export indexed copies via **File > Export As...** or export a Textmode Document (`.textmode` or `.textmode.json`). |
 | **Layer Flattening** | **Layer > Flatten** or **Flatten Visible** | Flattening converts tilemap layers into raw bitmaps, permanently erasing character identities. | Keep your working `.aseprite` project multi-layer, and use **File > Export As...** (`Ctrl+Shift+Alt+S`) to output a flat PNG/GIF. |
 | **Layer Conversion** | **Layer > Convert To > Image Layer** | Detaches the layer from the Asemode font tileset. | Duplicate the layer first (**Layer > Duplicate**), then convert only the duplicate if you need a raster snapshot. |
 | **Native Bitmap Paste** | Standard Paste (`Ctrl+V` / `Cmd+V`) | Pasting raw pixel bitmaps introduces off-grid pixel clusters that cannot resolve to font glyphs. | Use Asemode's cell-aware clipboard via **Sprite > Asemode > Selection > Copy** and **Paste**. |

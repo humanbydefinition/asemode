@@ -45,7 +45,7 @@ Layer Stack Hierarchy:
 Textmode layers are native Aseprite tilemap layers. Raster layers are standard pixel layers.
 
 - **Layer Ordering & Opacity:** Drag layers in the timeline to place text above or below pixel art. Adjust layer opacity sliders to create subtle shaded or translucent text effects.
-- **Blending Modes:** Multiply, Screen, Overlay, and Addition blend modes work as expected with textmode layers.
+- **Blending Modes:** All 19 portable blend modes work with textmode layers: `normal`, `additive`, `multiply`, `screen`, `subtract`, `darken`, `lighten`, `overlay`, `softLight`, `hardLight`, `colorDodge`, `colorBurn`, `difference`, `exclusion`, `hslHue`, `hslSaturation`, `hslColor`, `hslLuminosity`, and `divide`. These are the same names that Create and textmode.js use. See [Portable Interchange](05-portable-interchange.md) for how Asemode maps each name to an Aseprite blend mode.
 - **Transparent Cells:** With cell background alpha at `0`, only glyph strokes are rendered, allowing underlying raster layers to show through cleanly.
 
 ---
