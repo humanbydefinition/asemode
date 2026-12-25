@@ -46,6 +46,7 @@ Click **Export** to prepare the export summary.
 
 - Confirms **Frames:**, **Layers:**, and **Coverage:** (**Current canvas**).
 - Highlights any diagnostic notices, such as `Native layers are not exported.` or omitted occupied cells outside the canvas.
+- Warns if a tileset uses an Alpha or Luminance mask. Portable JSON uses the Textmode mask for remap layers, so those layers can look different after import.
 4. Click **Save JSON** to write the `.textmode.json` file.
 
 ---
@@ -61,37 +62,44 @@ Click **Export** to prepare the export summary.
 </picture>
 
 2. Under **Artwork JSON**, select your `.textmode.json` file and click **Read document**. Asemode reads the document and matches fonts asynchronously.
-3. In the **Import Textmode Layers** dialog, configure your target and layer mappings:
+3. In **Import Textmode Layers**, choose **New sprite** or **Add layers to active
+   sprite**. The **Default font** supplies a font for layers without a match.
+   Exact matches are selected automatically.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../images/screenshots/dark/import-layers-paginated-recovery.png">
-  <source media="(prefers-color-scheme: light)" srcset="../images/screenshots/light/import-layers-paginated-recovery.png">
-  <img alt="Import Textmode Layers dialog with font recovery controls for replacing missing document fonts with local substitutes." src="../images/screenshots/dark/import-layers-paginated-recovery.png" width="520">
+  <source media="(prefers-color-scheme: dark)" srcset="../images/screenshots/dark/import-layers.png">
+  <source media="(prefers-color-scheme: light)" srcset="../images/screenshots/light/import-layers.png">
+  <img alt="Import Textmode Layers dialog showing file summary, destination, default font, read-only cell size, and Ready to import status." src="../images/screenshots/dark/import-layers.png" width="460">
 </picture>
 
-- **Destination:** Choose **New sprite** or **Add layers to active sprite**.
-- **Default font:** Assign the fallback typeface for unmapped layers.
-- **Font size**, **Cell width**, **Cell height:** Verify pixel dimensions per character cell.
-- **Font Recovery & Pagination:** For multi-layer documents, navigate pages using **Previous page** / **Next page**. Check or uncheck layers to include, and assign local substitute fonts from the dropdown for missing typefaces.
-Click **Prepare import..**.
-
-4. Confirm layer import in the **Review Textmode Import** dialog:
+4. Check the read-only **Cell size**. A new sprite uses the size stored in
+   the document. An existing Asemode sprite uses its own grid. If the selected
+   layers use different cell sizes or exceed the import limits, choose a shared
+   size in the **W** and **H** fields that appear, or click **Choose smaller
+   cells...** when font masks or staging memory exceed the budget.
+5. Open the **Layers** tab to include or exclude a layer in a particular frame,
+   or to choose another font or tileset for it. Notices update automatically.
+   Open the **Notices** tab (or click **Inspect notices** on the **Import**
+   tab) to inspect and filter them by category. Unavailable characters appear
+   as spaces while keeping their Unicode values. If a font clips, **Fit to
+   cells** tries a size that fits the imported characters, and **Preview
+   clipped...** inspects the affected fonts. When notices are listed, check
+   **Accept the listed import changes** below the divider to confirm them
+   before importing.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../images/screenshots/dark/review-import-warnings.png">
-  <source media="(prefers-color-scheme: light)" srcset="../images/screenshots/light/review-import-warnings.png">
-  <img alt="Review Textmode Import dialog showing diagnostic warning box regarding font substitutions and bounds." src="../images/screenshots/dark/review-import-warnings.png" width="520">
+  <source media="(prefers-color-scheme: dark)" srcset="../images/screenshots/dark/import-layers-warnings.png">
+  <source media="(prefers-color-scheme: light)" srcset="../images/screenshots/light/import-layers-warnings.png">
+  <img alt="Import Textmode Layers dialog on the Notices tab with category filter pills, tagged scrollable diagnostic list, clipping preview and Fit to cells actions, and confirmation checkbox." src="../images/screenshots/dark/import-layers-warnings.png" width="520">
 </picture>
 
-- Summarizes **Target:**, **Frames:**, **Layers:**, **Grid:**, **Cell size:**, and **Fonts:**.
-- Displays diagnostic warning boxes for font substitutions, metrics shifts, or out-of-bounds cells. Click **Preview <Font>...** if glyph clipping warnings appear.
-5. Click **Import** to generate or populate the sprite layers.
+6. Click **Import** when the current choices are ready.
 
 ---
 
 ## 4. Troubleshooting Import Issues
 
-If an imported file predates schema version 4, contains invalid syntax, or lacks filesystem permissions, Asemode displays the **Import needs changes** dialog:
+If an imported file uses an unsupported format version, contains invalid syntax, or lacks filesystem permissions, Asemode displays the **Import needs changes** dialog.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../images/screenshots/dark/import-needs-changes.png">
@@ -100,7 +108,13 @@ If an imported file predates schema version 4, contains invalid syntax, or lacks
 </picture>
 
 - **Diagnostic Details:** Outlines the exact syntax error, missing font reference, or OS sandboxing notice.
-- **Resolution:** Click **Back to options** to return to the configuration modal and adjust your settings. Ensure the document is formatted as Textmode Document v4 or updated via [`create.textmode.art`](https://create.textmode.art).
+- **Resolution:** Click **Back to options** to return to the configuration modal and adjust your settings. Use Textmode Document 4.0.0 or 4.1.0.
+
+Asemode uses one Unicode scalar per editable cell and per tile key. A map with a flag emoji or a letter followed by a combining mark produces an error. For Playscii maps with one complete mapping row per image row, Asemode accepts text and emoji presentation selectors after a base character and uses the base character as the key.
+
+Playscii maps can repeat characters or leave tiles unlabeled. Asemode keeps the first occurrence of each character and assigns the other tiles deterministic private-use keys based on their sheet positions. These keys are part of the portable tileset ID. To match a document that uses them, import the original image and map in Asemode or use a tool that assigns the same keys.
+
+If a document exported by an older Asemode build cannot match its tileset, select the original tileset in the library and re-export the document. Asemode verifies saved tilesets and uses the canonical ID when exporting them.
 
 ---
 

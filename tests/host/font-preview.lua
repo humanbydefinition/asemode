@@ -19,14 +19,13 @@ local glyph = {
     },
   },
 }
-for _, antialias in ipairs({ false, true }) do
+do
   local profile = {
     cellWidth = 8,
     cellHeight = 8,
     originX = 0,
     baseline = 6,
     scale = 1,
-    antialias = antialias,
   }
   local cell = Render.mask(glyph, profile)
   local sample = { { index = 1, clipped = true } }

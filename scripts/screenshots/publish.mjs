@@ -4,7 +4,9 @@ import { resolve, join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { categories, resolveEntryTitle, screenshotEntries, screenshots, themes } from './manifest.mjs';
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+const currentDir = dirname(fileURLToPath(import.meta.url));
+const root = resolve(currentDir, '../..');
+const defaultTitlesPath = join(currentDir, 'titles.json');
 const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
 /**
@@ -17,6 +19,69 @@ function slugifyHeading(title) {
 		.toLowerCase()
 		.replace(/[^\w\s-]/g, '')
 		.replace(/\s+/g, '-');
+}
+
+/**
+ * Resolve the path where cached runtime titles are persisted for a documentation target.
+ * @param {string} docs Documentation directory.
+ * @param {string} [titlesPath] Optional explicit path for cached runtime titles.
+ * @returns {string} Path to the titles JSON file.
+ */
+function resolveTitlesPath(docs, titlesPath) {
+	if (titlesPath) return titlesPath;
+	return resolve(docs) === join(root, 'docs') ? defaultTitlesPath : join(docs, 'titles.json');
+}
+
+/**
+ * Read persisted runtime titles from disk, returning an empty object when missing.
+ * @param {string} titlesPath Path to the saved titles JSON file.
+ * @returns {Promise<Record<string, string>>} Saved title map keyed by screenshot ID.
+ */
+export async function readSavedTitles(titlesPath = defaultTitlesPath) {
+	try {
+		const raw = await readFile(titlesPath, 'utf8');
+		const parsed = JSON.parse(raw);
+		return parsed && typeof parsed === 'object' ? parsed : {};
+	} catch (error) {
+		if (error.code === 'ENOENT') return {};
+		throw error;
+	}
+}
+
+/**
+ * Persist runtime titles in deterministic key order for subset updates and drift checks.
+ * @param {string} titlesPath Destination JSON file path.
+ * @param {Record<string, string>} runtimeTitles Title map keyed by screenshot ID.
+ * @returns {Promise<void>} Resolves when the title cache is written.
+ */
+async function writeSavedTitles(titlesPath, runtimeTitles) {
+	const validIds = new Set(screenshotEntries.map((entry) => entry.id));
+	const ordered = {};
+	for (const id of Object.keys(runtimeTitles).sort()) {
+		if (validIds.has(id) && typeof runtimeTitles[id] === 'string' && runtimeTitles[id] !== '') {
+			ordered[id] = runtimeTitles[id];
+		}
+	}
+	await mkdir(dirname(titlesPath), { recursive: true });
+	await writeFile(titlesPath, JSON.stringify(ordered, null, '\t') + '\n');
+}
+
+/**
+ * Verify that all catalog entries resolve to distinct gallery headings.
+ * @param {Record<string, string>} [runtimeTitles] Live titles introspected from `src/ui/`.
+ * @returns {void}
+ * @throws {Error} If two catalog entries resolve to the same gallery heading.
+ */
+export function validateTitles(runtimeTitles = {}) {
+	const seen = new Map();
+	for (const entry of screenshotEntries) {
+		const title = resolveEntryTitle(entry, runtimeTitles);
+		const duplicate = seen.get(title);
+		if (duplicate) {
+			throw new Error(`Duplicate resolved screenshot title "${title}": ${entry.id} collides with ${duplicate}`);
+		}
+		seen.set(title, entry.id);
+	}
 }
 
 /**
@@ -127,11 +192,14 @@ export function gallery(runtimeTitles = {}) {
  * Publish a validated screenshot set and restore the old set if replacement fails.
  * @param {string} source Directory containing themed PNG captures.
  * @param {string} [docs] Documentation directory. Defaults to the project docs directory.
+ * @param {string} [titlesPath] Optional path to persist resolved runtime titles.
  * @returns {Promise<void>} Resolves when the images and gallery are published.
  */
-export async function publish(source, docs = join(root, 'docs')) {
+export async function publish(source, docs = join(root, 'docs'), titlesPath) {
 	await validateCaptures(source);
 	const runtimeTitles = await readCapturedTitles(source, themes);
+	validateTitles(runtimeTitles);
+	const resolvedTitlesPath = resolveTitlesPath(docs, titlesPath);
 	const images = join(docs, 'images');
 	await mkdir(images, { recursive: true });
 	const staging = await mkdtemp(join(images, '.screenshots-'));
@@ -155,6 +223,7 @@ export async function publish(source, docs = join(root, 'docs')) {
 		try {
 			await rename(next, target);
 			await rename(join(staging, 'gallery.md'), join(docs, 'SCREENSHOTS.md'));
+			await writeSavedTitles(resolvedTitlesPath, runtimeTitles);
 		} catch (error) {
 			await rm(target, { recursive: true, force: true });
 			if (old) await rename(backup, target);
@@ -166,21 +235,33 @@ export async function publish(source, docs = join(root, 'docs')) {
 }
 
 /**
- * Validate and copy a filtered subset of screenshots into the documentation folder.
+ * Validate and copy a filtered subset of screenshots into the documentation folder,
+ * merging newly introspected runtime titles and keeping `SCREENSHOTS.md` in sync.
  * @param {string} source Directory containing themed PNG captures.
  * @param {{ themes: string[], screenshots: Array<[string, string]> }} selection Filtered selection to publish.
  * @param {string} [docs] Documentation directory. Defaults to the project docs directory.
- * @returns {Promise<void>} Resolves when the selected images are updated.
+ * @param {string} [titlesPath] Optional path to persist resolved runtime titles.
+ * @returns {Promise<void>} Resolves when the selected images and titles are updated.
  */
-export async function publishSubset(source, selection, docs = join(root, 'docs')) {
+export async function publishSubset(source, selection, docs = join(root, 'docs'), titlesPath) {
 	await validateCaptures(source, selection);
-	await readCapturedTitles(source, selection.themes);
+	const capturedTitles = await readCapturedTitles(source, selection.themes);
+	const resolvedTitlesPath = resolveTitlesPath(docs, titlesPath);
+	const savedTitles = await readSavedTitles(resolvedTitlesPath);
+	const mergedTitles = { ...savedTitles, ...capturedTitles };
+	if (Object.keys(mergedTitles).length > 0) {
+		validateTitles(mergedTitles);
+	}
 	const target = join(docs, 'images/screenshots');
 	for (const theme of selection.themes) {
 		await mkdir(join(target, theme), { recursive: true });
 		for (const [id] of selection.screenshots) {
 			await cp(join(source, theme, `${id}.png`), join(target, theme, `${id}.png`));
 		}
+	}
+	if (Object.keys(mergedTitles).length > 0) {
+		await writeSavedTitles(resolvedTitlesPath, mergedTitles);
+		await writeFile(join(docs, 'SCREENSHOTS.md'), gallery(mergedTitles));
 	}
 }
 

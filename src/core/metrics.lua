@@ -42,7 +42,7 @@ end
 ---Measure a cell profile and update glyph horizontal offsets.
 ---@param font table Font metrics in font units.
 ---@param glyphs table[] Glyphs to measure and update.
----@param options table? Pixel size, cell dimensions, offsets, and antialiasing.
+---@param options table? Pixel size, cell dimensions, and offsets.
 ---@return table profile Measured cell profile and clipping count.
 function M.measure(font, glyphs, options)
   options = options or {}
@@ -91,7 +91,6 @@ function M.measure(font, glyphs, options)
     cellHeight = options.cellHeight or height,
     baseline = top + (options.offsetY or 0),
     originX = -left + (options.offsetX or 0),
-    antialias = options.antialias == true,
   }
   U.integer(result.cellWidth, "Cell width", 1, 512)
   U.integer(result.cellHeight, "Cell height", 1, 512)

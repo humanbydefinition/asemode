@@ -1,11 +1,18 @@
 local U = require("src.core.util")
 local Codec = require("src.portable.codec")
+local Identity = require("src.fonts.identity")
 local PortableImport = require("src.document.portable_import")
 local PortableExport = require("src.document.portable_export")
 local Model = require("src.document.model")
 local Profile = require("src.document.profile")
 local Task = require("src.core.task")
-local ImportLayerPager = require("src.ui.import_layer_pager")
+local Controls = require("src.ui.controls")
+local ImportCellSize = require("src.ui.import_cell_size")
+local ImportLayerList = require("src.ui.import_layer_list")
+local ImportTaskDeck = require("src.ui.import_task_deck")
+local ImportWarningList = require("src.ui.import_warning_list")
+local ImportClippedFonts = require("src.ui.import_clipped_fonts")
+local WarningIcon = require("src.ui.warning_icon")
 local M = {}
 
 ---Append wrapped message labels to a dialog to prevent wide text overflows.
@@ -26,6 +33,9 @@ local function labels(dialog, message)
   end
 end
 
+-- Keep layer and source names readable in native dialog labels.
+local DISPLAY_NAME_MAX_CHARS = 32
+
 ---Sanitize text for display in native dialog labels and truncate if needed.
 ---@param text string Raw string.
 ---@param maxChars integer Maximum character length.
@@ -36,37 +46,29 @@ local function sanitizeLabel(text, maxChars)
     return nil
   end
   local chars = U.characters(clean)
-  return #chars > maxChars and table.concat(chars, "", 1, maxChars) .. "…" or clean
+  if #chars <= maxChars then
+    return clean
+  end
+  local cut = maxChars
+  if chars[cut] ~= " " and chars[cut + 1] ~= " " then
+    for index = cut - 1, 2, -1 do
+      if chars[index] == " " then
+        cut = index - 1
+        break
+      end
+    end
+  end
+  while cut > 0 and chars[cut] == " " do
+    cut = cut - 1
+  end
+  return table.concat(chars, "", 1, cut) .. "..."
 end
 
 ---Render a warning icon canvas and label row inside a dialog.
 ---@param dialog Dialog Destination dialog.
 ---@param message string Warning message text.
 local function warningLabel(dialog, message)
-  dialog
-    :canvas({
-      width = 12,
-      height = 12,
-      hexpand = false,
-      vexpand = false,
-      autoscaling = true,
-      onpaint = function(ev)
-        local gc = ev.context
-        gc.color = gc.theme.color.window_face
-        gc:fillRect(Rectangle(0, 0, gc.width, gc.height))
-        gc.color = gc.theme.color.text
-        for y = 0, 9 do
-          local half = y // 2
-          gc:fillRect(Rectangle(5 - half, y + 1, 1 + half * 2, 1))
-        end
-        gc.color = gc.theme.color.window_face
-        gc:fillRect(Rectangle(5, 4, 1, 3))
-        gc:fillRect(Rectangle(5, 8, 1, 1))
-      end,
-    })
-    :samerow()
-    :label({ text = message })
-    :newrow()
+  WarningIcon.add(dialog):samerow():label({ text = message }):newrow()
 end
 
 ---Create the portable import and export UI workflow.
@@ -81,12 +83,14 @@ function M.new(deps)
   ---@param onCancel? fun() Cancellation callback.
   ---@param onError? fun(err: any) Error handler callback.
   ---@param cleanup? fun() Final cleanup callback.
+  ---@param showProgress? boolean Whether to show the task's progress dialog.
   ---@return (fun())? cancel Cancellation trigger closure, or nil if UI unavailable.
-  local function runPortableTask(title, run, complete, onCancel, onError, cleanup)
+  local function runPortableTask(title, run, complete, onCancel, onError, cleanup, showProgress)
     self.drawing:flush()
     self.drawing:flushDeferred(app.sprite)
     local handle = self.tasks:start(Task.new(run), {
       title = title,
+      showProgress = showProgress,
       blocksDrawing = true,
       complete = complete,
       cancel = onCancel,
@@ -101,115 +105,44 @@ function M.new(deps)
     end
   end
 
-  ---Show the import review dialog with summary statistics and diagnostic warnings.
-  ---@param plan table Prepared import plan.
-  ---@param warnings table[] List of warning records.
-  local function reviewPortableImport(plan, warnings)
-    local d = deps.dialog("Review Textmode Import")
-    d:label({
-      label = "Target:",
-      text = plan.target.mode == "new" and "New textmode sprite" or "Current sprite",
-    }):newrow()
-    d:label({ label = "Frames:", text = tostring(#plan.frames) }):newrow()
-    d:label({ label = "Layers:", text = tostring(#plan.layerVariants) }):newrow()
-    d:label({ label = "Grid:", text = plan.maxCols .. " × " .. plan.maxRows .. " cells" }):newrow()
-    d:label({
-      label = "Cell size:",
-      text = plan.geometry.cellWidth .. " × " .. plan.geometry.cellHeight .. " px",
-    }):newrow()
-    local fontNames = {}
-    for _, font in ipairs(plan.fonts) do
-      fontNames[#fontNames + 1] = font.job.profile.name
-    end
-    if #fontNames > 0 then
-      d:label({ label = "Fonts:", text = table.concat(fontNames, ", ") }):newrow()
-    end
-    for _, warning in ipairs(warnings or {}) do
-      labels(d, warning.message)
-    end
-    for _, item in ipairs(plan.diagnostics) do
-      if
-        item.code == "FONT_CLIPPING"
-        or item.code == "CELL_ROTATION_ROUNDED"
-        or item.code == "LAYER_VARIANTS"
-        or item.code == "MISSING_GLYPHS_AS_SPACES"
-        or item.code == "CELL_METRICS_CHANGED"
-        or item.code == "LAYER_PRESENTATION_DISCARDED"
-        or item.code == "OPACITY_QUANTIZED"
-        or item.code == "LAYER_LABEL_CHANGED"
-        or item.code == "HIDDEN_IMPORTED_CELLS"
-      then
-        warningLabel(
-          d,
-          item.code == "FONT_CLIPPING"
-              and "Some glyphs may be clipped by the selected cell size. Review the font preview."
-            or item.message
-        )
-      else
-        labels(d, item.message)
-      end
-    end
-    for _, font in ipairs(plan.fonts) do
-      if font.job.profile.clippedGlyphs > 0 then
-        d:button({
-          text = "Preview <" .. font.job.profile.name .. ">...",
-          onclick = function()
-            deps.font:preview(font.job, function() end, plan.target.sprite)
-          end,
-        }):newrow()
-      end
-    end
-    d
-      :button({
-        text = "Import",
-        focus = true,
-        onclick = deps.guard(function()
-          local drawing = self.drawing:snapshot()
-          ---Execute the prepared import plan within an optional suppression context.
-          ---@return table result Committed import result.
-          local function commit()
-            return PortableImport.commitImport(plan, {
-              allowClipping = true,
-              stamps = plan.target.mode == "new" and {
-                foregroundRGBA = drawing.fg,
-                backgroundRGBA = drawing.bg,
-              } or nil,
-            })
-          end
-          local result = plan.target.mode == "new" and self.drawing:withSuppression(commit)
-            or commit()
-          if #result.layers == 0 then
-            d:close()
-            return
-          end
-          local index = Profile.index(result.sprite, Model.meta(app.layer).fontProfileId)
-          local primary, secondary = Profile.defaultStamps(index)
-          if plan.target.mode ~= "new" then
-            secondary = primary
-          end
-          if plan.target.mode ~= "new" then
-            self.drawing:setImportedStamps(primary, secondary, {
-              destination = "existing",
-              paintCount = #index.paint,
-            })
-          end
-          d:close()
-          deps.positionPanel()
-          deps.openPanel()
-          if plan.target.mode == "new" then
-            self.drawing:setColors(nil, drawing.fg, drawing.bg)
-            self.drawing:setImportedStamps(primary, secondary, { destination = "new" })
-            self.drawing:prepareBoth()
-          end
-        end),
+  ---Commit a reviewed import and update the drawing panel for its destination.
+  local function commitPortableImport(plan, d)
+    local drawing = self.drawing:snapshot()
+    ---Execute the prepared import plan within an optional suppression context.
+    ---@return table result Committed import result.
+    local function commit()
+      return PortableImport.commitImport(plan, {
+        allowClipping = true,
+        stamps = {
+          foregroundRGBA = drawing.fg,
+          backgroundRGBA = drawing.bg,
+        },
       })
-      :button({
-        text = "Cancel",
-        onclick = function()
-          d:close()
-        end,
+    end
+    local result = plan.target.mode == "new" and self.drawing:withSuppression(commit) or commit()
+    if #result.layers == 0 then
+      d:close()
+      return
+    end
+    local index = Profile.index(result.sprite, Model.meta(app.layer).fontProfileId)
+    local primary, secondary = Profile.defaultStamps(index)
+    if plan.target.mode ~= "new" then
+      secondary = primary
+    end
+    if plan.target.mode ~= "new" then
+      self.drawing:setImportedStamps(primary, secondary, {
+        destination = "existing",
+        paintCount = #index.paint,
       })
-      :show({ wait = false, autoscrollbars = true })
+    end
+    d:close()
+    deps.positionPanel()
+    deps.openPanel()
+    if plan.target.mode == "new" then
+      self.drawing:setColors(nil, drawing.fg, drawing.bg)
+      self.drawing:setImportedStamps(primary, secondary, { destination = "new" })
+      self.drawing:prepareBoth()
+    end
   end
 
   ---Display an import error or issue modal with an action to return to options.
@@ -232,85 +165,134 @@ function M.new(deps)
   ---@param document table Decoded portable document.
   ---@param warnings table[] Document warning entries.
   ---@param invalidFonts? table<integer, boolean> Map of invalid font indices.
+  ---@param fileName string Display name of the selected document.
   ---@param resolvedCatalog? table[] Pre-resolved font catalog.
-  local function portableImportOptions(document, warnings, invalidFonts, resolvedCatalog)
+  local function portableImportOptions(document, warnings, invalidFonts, fileName, resolvedCatalog)
     if not resolvedCatalog then
       runPortableTask("Match document fonts", function(checkpoint)
-        local catalog = self.library:catalog()
+        local catalog = {}
+        for _, entry in ipairs(self.library:catalog()) do
+          if entry.available ~= false then
+            catalog[#catalog + 1] = entry
+          end
+        end
         local total = math.max(1, #catalog)
         for index, font in ipairs(catalog) do
           local base = (index - 1) / total
           local nextFrac = index / total
           checkpoint("Matching " .. font.name .. "...", (base + nextFrac) * 0.5)
-          local ok, reference = pcall(function()
+          local ok, reference, refKind = pcall(function()
             return self.library:portableReference(font, function(msg, subFrac)
               checkpoint(msg, base + (subFrac or 0.5) / total)
             end)
           end)
-          if ok then
-            font.portableFont = reference
+          if ok and reference then
+            if refKind == "tileset" then
+              font.portableTileset = reference
+            else
+              font.portableFont = reference
+            end
           end
           checkpoint("Matching " .. font.name .. "...", nextFrac)
         end
         return catalog
       end, function(catalog)
-        portableImportOptions(document, warnings, invalidFonts, catalog)
+        portableImportOptions(document, warnings, invalidFonts, fileName, catalog)
       end)
       return
     end
-    local pending, closed
+    local pending, closed, timer, revealed
+    local readyPlan, version, needsConsent = nil, 0, false
+    local clippedRecords, currentKeysByJob, clippedFontsPanel = {}, nil, nil
     local d = deps.dialog("Import Textmode Layers", {
+      singleton = "importLayers",
+      autofit = 0,
       onclose = function()
         closed = true
+        version = version + 1
+        if timer then
+          timer:stop()
+        end
         if pending then
           pending()
         end
+        if clippedFontsPanel then
+          local panel = clippedFontsPanel
+          clippedFontsPanel = nil
+          panel:close()
+        end
       end,
     })
-    local controls = {
-      "destination",
-      "font",
-      "size",
-      "sizeIncrease",
-      "sizeDecrease",
-      "width",
-      "widthIncrease",
-      "widthDecrease",
-      "height",
-      "heightIncrease",
-      "heightDecrease",
-      "prepare",
-    }
-    local controlsReady, updatePrepare, updatePage = false, nil, nil
-    local fixedGeometry, savedWidth, savedHeight, syncing = false, nil, nil, false
-    ---Enable or disable interactive form controls during background operations.
-    ---@param value boolean Enabled state.
-    local function enable(value)
-      if not closed then
-        for _, id in ipairs(controls) do
-          d:modify({ id = id, enabled = value })
-        end
-        if value and updatePage then
-          updatePage()
-        end
-        if value and updatePrepare then
-          updatePrepare()
+    local controlsReady, updateAction, refreshReview, syncVisibility
+    local syncing = false
+    local editedSize, failedSize = false, nil
+    local fitFonts, fitCandidates, mayChangeCellSize = {}, {}, false
+    local activeTab = "import"
+    local chooseSizeVisible, blankGridVisible, sizeNoteText = false, false, nil
+    local hasTarget = true
+    local hasClipping, hasFitted, hasRecoverSize = false, false, false
+    local currentBlocker = nil
+    local currentNoticeCount = 0
+    local currentHasError = false
+    local controlVisible, controlEnabled = {}, {}
+
+    local function modifyIfChanged(id, visible, enabled, extra)
+      local patch = {}
+      local changed = false
+      local layoutChanged = false
+      if visible ~= nil and controlVisible[id] ~= visible then
+        controlVisible[id] = visible
+        patch.visible = visible
+        changed = true
+        layoutChanged = true
+      end
+      if enabled ~= nil and controlEnabled[id] ~= enabled then
+        controlEnabled[id] = enabled
+        patch.enabled = enabled
+        changed = true
+      end
+      if extra then
+        for k, v in pairs(extra) do
+          patch[k] = v
+          changed = true
         end
       end
+      if changed then
+        patch.id = id
+        d:modify(patch)
+      end
+      return layoutChanged
     end
+
+    local function reveal()
+      if not revealed and not closed then
+        revealed = true
+        d:show({ wait = false })
+        d:repaint()
+      end
+    end
+
     local catalog, labelsByFont, fontsByLabel = resolvedCatalog, {}, {}
     for _, font in ipairs(catalog) do
       labelsByFont[#labelsByFont + 1] = font.label
       fontsByLabel[font.label] = font
     end
-    local layers, sourceLabels = {}, {}
+    local layers, sourceLabels, layerNames = {}, {}, {}
+    local maxCols, maxRows, mixedGrid = 1, 1, false
     for frameIndex, frame in ipairs(document.frames) do
       for layerIndex, layer in ipairs(frame.layers) do
+        local grid = layer.grid
+        if #layers > 0 then
+          mixedGrid = mixedGrid
+            or grid.cols ~= layers[1].grid.cols
+            or grid.rows ~= layers[1].grid.rows
+        end
+        maxCols, maxRows = math.max(maxCols, grid.cols), math.max(maxRows, grid.rows)
         layers[#layers + 1] = layer
+        layerNames[layer.id] = true
         sourceLabels[#sourceLabels + 1] = "Frame " .. frameIndex .. ", layer " .. layerIndex
       end
     end
-    local first = layers[1] and layers[1].grid or { cellWidth = 8, cellHeight = 8 }
     local matches = {}
     for i, layer in ipairs(layers) do
       if layer.font then
@@ -320,11 +302,27 @@ function M.new(deps)
             break
           end
         end
+      elseif layer.tileset then
+        for _, font in ipairs(catalog) do
+          if font.portableTileset and font.portableTileset.id == layer.tileset.id then
+            matches[i] = font.label
+            break
+          end
+        end
+        if not matches[i] then
+          local alias = Identity.tilesetFontAlias(layer.tileset.id, layer.tileset.colorMode)
+          if alias then
+            for _, font in ipairs(catalog) do
+              if font.portableFont and font.portableFont.id == alias.sfntId then
+                matches[i] = font.label
+                break
+              end
+            end
+          end
+        end
       end
     end
     invalidFonts = invalidFonts or {}
-    local pageSize = 2
-    local pages = math.max(1, math.ceil(#layers / pageSize))
     local layerState = {}
     for i = 1, #layers do
       layerState[i] = {
@@ -337,29 +335,211 @@ function M.new(deps)
       overrides[#overrides + 1] = label
       recoveryOverrides[#recoveryOverrides + 1] = label
     end
-    updatePrepare = function()
+
+    local setHeader, tabs, setCellSize, preflightCard, layerList, setWarningRows
+
+    local function countSelected()
+      local included = 0
+      for _, state in ipairs(layerState) do
+        if state.selected then
+          included = included + 1
+        end
+      end
+      return included
+    end
+
+    local function updateTabBadges()
+      if not tabs then
+        return
+      end
+      local included = countSelected()
+      local layersBadge, layersTone
+      if #layers == 0 then
+        layersBadge, layersTone = "0", "muted"
+      elseif currentBlocker ~= nil then
+        layersBadge, layersTone = "Fix", "accent"
+      elseif included < #layers then
+        layersBadge, layersTone = string.format("%d/%d", included, #layers), "warn"
+      else
+        layersBadge, layersTone = tostring(#layers), "muted"
+      end
+
+      local noticesBadge, noticesTone
+      if currentHasError then
+        noticesBadge, noticesTone = "!", "accent"
+      elseif currentNoticeCount > 0 then
+        noticesBadge = tostring(currentNoticeCount)
+        noticesTone = hasClipping and "accent" or "warn"
+      else
+        noticesBadge, noticesTone = "0", "muted"
+      end
+
+      tabs:setTabs({
+        layers = { enabled = #layers > 0, badge = layersBadge, tone = layersTone },
+        notices = { enabled = true, badge = noticesBadge, tone = noticesTone },
+      })
+    end
+
+    local function ensureBoundsFit(prevBounds)
+      if not revealed or closed then
+        return
+      end
+      local bounds = prevBounds or d.bounds
+      local hint = d.sizeHint
+      if not bounds or not hint then
+        return
+      end
+      local width = math.max(bounds.width, hint.width)
+      local height = math.max(bounds.height, hint.height)
+      if width ~= bounds.width or height ~= bounds.height then
+        d.bounds = Rectangle(bounds.x, bounds.y, width, height)
+      end
+    end
+
+    syncVisibility = function()
+      local prevBounds = revealed and d.bounds or nil
+      local onImport = activeTab == "import"
+      local onLayers = activeTab == "layers" and #layers > 0
+      local onNotices = activeTab == "notices"
+
+      local showCellRO = onImport and not chooseSizeVisible and hasTarget
+      local showCellEdit = onImport and chooseSizeVisible
+      local showBlank = #layers == 0 and onImport and blankGridVisible
+      local showRemediationTab = onImport or onNotices
+      local showPreview = showRemediationTab and hasClipping
+      local showFit = showRemediationTab and next(fitCandidates) ~= nil
+      local showResetFit = showRemediationTab and hasFitted
+      local showRecover = showRemediationTab and hasRecoverSize
+
+      local function applyImportControls()
+        modifyIfChanged("destinationLabel", onImport)
+        modifyIfChanged("destination", onImport)
+        modifyIfChanged("fontLabel", onImport)
+        modifyIfChanged("font", onImport)
+        modifyIfChanged("cellSizeLabel", showCellRO)
+        modifyIfChanged("cellSize", showCellRO)
+        modifyIfChanged("cellSizeEditLabel", showCellEdit)
+        modifyIfChanged("cellWTag", showCellEdit)
+        modifyIfChanged("cellHTag", showCellEdit)
+        for _, id in ipairs({
+          "width",
+          "widthIncrease",
+          "widthDecrease",
+          "height",
+          "heightIncrease",
+          "heightDecrease",
+        }) do
+          modifyIfChanged(id, showCellEdit)
+        end
+        modifyIfChanged("cellSizeNote", onImport and sizeNoteText ~= nil, nil, {
+          text = sizeNoteText or "",
+        })
+        if #layers == 0 then
+          modifyIfChanged("blankGridLabel", showBlank)
+          modifyIfChanged("blankColsTag", showBlank)
+          modifyIfChanged("blankRowsTag", showBlank)
+          for _, id in ipairs({
+            "blankCols",
+            "blankColsIncrease",
+            "blankColsDecrease",
+            "blankRows",
+            "blankRowsIncrease",
+            "blankRowsDecrease",
+          }) do
+            modifyIfChanged(id, showBlank)
+          end
+        end
+        modifyIfChanged("importPreflight", onImport)
+      end
+
+      -- Hide inactive tabs first so two tab bodies are never visible simultaneously.
+      if not onImport then
+        applyImportControls()
+      end
+      if layerList and not onLayers then
+        layerList:setVisible(false)
+      end
+      if not onNotices then
+        modifyIfChanged("warningList", false)
+      end
+
+      -- Then show the active tab body.
+      if onImport then
+        applyImportControls()
+      end
+      if layerList and onLayers then
+        layerList:setVisible(true)
+      end
+      if onNotices then
+        modifyIfChanged("warningList", true)
+      end
+
+      -- Shared horizontal remediation bar (shown on Import and Notices tabs when active)
+      modifyIfChanged("previewClipping", showPreview)
+      modifyIfChanged("fitToCells", showFit)
+      modifyIfChanged("resetFontFit", showResetFit)
+      modifyIfChanged("recoverCellSize", showRecover)
+
+      ensureBoundsFit(prevBounds)
+      d:repaint()
+    end
+
+    local function resetPortableFit()
+      fitFonts = {}
+      refreshReview()
+    end
+
+    local function fitAllPortableCandidates()
+      if next(fitCandidates) then
+        local selectedFits = U.copy(fitFonts)
+        for key in pairs(fitCandidates) do
+          selectedFits[key] = true
+        end
+        fitFonts = selectedFits
+      end
+      refreshReview()
+    end
+
+    local function togglePortableFit(key)
+      if not key then
+        return
+      end
+      local selectedFits = U.copy(fitFonts)
+      selectedFits[key] = not selectedFits[key] or nil
+      fitFonts = selectedFits
+      refreshReview()
+    end
+
+    local function setTab(nextTab)
+      if nextTab == "layers" and #layers == 0 then
+        return
+      end
+      if activeTab == nextTab then
+        return
+      end
+      activeTab = nextTab
+      if tabs then
+        tabs:setActive(nextTab)
+      end
+      syncVisibility()
+    end
+
+    local function validateChoices()
       if not controlsReady or closed or syncing then
         return false
       end
-      local data, selected, valid, missingFont = d.data, {}, true, false
-      for i, layer in ipairs(layers) do
+      local data, selected, valid, missingFont = d.data, {}, true, nil
+      for i = 1, #layers do
         if layerState[i].selected then
           selected[#selected + 1] = i
           local chosen = layerState[i].font
           local label = chosen == "Use default font" and data.font or chosen
           if not fontsByLabel[label] or (invalidFonts[i] and chosen == "Use default font") then
-            valid, missingFont = false, true
+            valid, missingFont = false, missingFont or i
           end
         end
       end
-      if pages > 1 then
-        d:modify({ id = "fontChoicesNotice", visible = missingFont })
-      end
       if #selected == 0 and #layers > 0 then
-        valid = false
-      end
-      local size = data.size
-      if type(size) ~= "number" or size ~= size or size <= 0 or size > 128 or size == math.huge then
         valid = false
       end
       local target
@@ -375,139 +555,248 @@ function M.new(deps)
       else
         valid = false
       end
-      local geometry = target and target.geometry
-      syncing = true
-      if geometry and not fixedGeometry then
-        savedWidth, savedHeight = data.width, data.height
-      elseif not geometry and fixedGeometry then
-        d:modify({ id = "width", text = tostring(savedWidth) })
-        d:modify({ id = "height", text = tostring(savedHeight) })
-      end
-      if geometry then
-        d:modify({ id = "width", text = tostring(geometry.cellWidth) })
-        d:modify({ id = "height", text = tostring(geometry.cellHeight) })
-      end
-      fixedGeometry = geometry ~= nil
-      deps.controls:setNumericEnabled(d, { "width", "height" }, not fixedGeometry)
-      syncing = false
-      data = d.data
-      local width = target and target.geometry and target.geometry.cellWidth or data.width
-      local height = target and target.geometry and target.geometry.cellHeight or data.height
-      ---Check whether a given value is a valid positive integer within dimension limits.
-      ---@param value any Value to check.
-      ---@return boolean isValid True if value is an integer between 1 and 128.
-      local function integer(value)
+      local blank = #layers == 0
+      local blankCols, blankRows = data.blankCols, data.blankRows
+      local function integer(value, maximum)
         return type(value) == "number"
-          and value == value
-          and value ~= math.huge
-          and value ~= -math.huge
-          and value == math.floor(value)
           and value >= 1
-          and value <= 128
+          and value <= maximum
+          and value == math.floor(value)
       end
-      if not integer(width) or not integer(height) then
+      if blank and (not integer(blankCols, 1024) or not integer(blankRows, 1024)) then
         valid = false
+        blankCols, blankRows = 1, 1
       end
-      if valid then
-        for _, i in ipairs(selected) do
-          local grid = layers[i].grid
-          if grid.cols * width > 65535 or grid.rows * height > 65535 then
-            valid = false
-            break
-          end
+      local geometry = target and target.geometry
+      local size = ImportCellSize.resolve(layers, selected, geometry, blankCols, blankRows)
+      mayChangeCellSize = target ~= nil and not geometry
+      local choosingSmaller = mayChangeCellSize and failedSize ~= nil
+      local chooseSize = size.needsChoice or choosingSmaller
+      chooseSizeVisible = chooseSize
+      hasTarget = target ~= nil
+      blankGridVisible = blank and not geometry
+
+      syncing = true
+      if chooseSize then
+        if not editedSize then
+          d:modify({ id = "width", text = tostring(size.width) })
+          d:modify({ id = "height", text = tostring(size.height) })
         end
+        size.width, size.height = d.data.width, d.data.height
       end
-      d:modify({ id = "prepare", enabled = valid })
-      return valid
+      syncing = false
+
+      local sizeValid = integer(size.width, size.maxWidth) and integer(size.height, size.maxHeight)
+      local unchangedSize = choosingSmaller
+        and size.width == failedSize.width
+        and size.height == failedSize.height
+      local sizeNote
+      if unchangedSize then
+        sizeNote = "Choose smaller cells to prepare this import."
+      elseif chooseSize and not sizeValid then
+        sizeNote = string.format("Use up to %d × %d px per cell.", size.maxWidth, size.maxHeight)
+      elseif size.mixed and chooseSize then
+        sizeNote = "Mixed source cell sizes. Choose one size."
+      elseif chooseSize then
+        sizeNote = "Choose a cell size within Asemode's limits."
+      elseif geometry and not sizeValid then
+        sizeNote = "Destination cells are too large for this artwork."
+      end
+      sizeNoteText = sizeNote
+
+      local sourceTag = size.source == "destination" and "from destination"
+        or (size.source == "blank" and "for blank document" or "from document")
+      if not chooseSize and target ~= nil then
+        setCellSize(string.format("%d × %d px", size.width, size.height), sourceTag)
+      else
+        setCellSize("", "")
+      end
+      syncVisibility()
+      return valid and sizeValid and not unchangedSize, missingFont, target, size
     end
 
-    ---Trigger a re-validation and UI update for the prepare button.
     local function refreshPrepare()
-      if updatePrepare then
-        updatePrepare()
+      if controlsReady and not closed and not syncing then
+        refreshReview()
       end
     end
-    d:combobox({
-      id = "destination",
-      label = "Destination",
-      options = { "New sprite", "Add layers to active sprite" },
-      option = "New sprite",
-      onchange = refreshPrepare,
-    }):combobox({
-      id = "font",
-      label = "Default font",
-      options = labelsByFont,
-      option = "ATASCII",
-      onchange = refreshPrepare,
-    })
-    deps.controls:addFontSizeInput(
-      d,
-      tostring(math.min(128, first.cellHeight)),
-      { min = 1, max = 128, onchange = refreshPrepare }
-    )
-    deps.controls:addNumericInput(
-      d,
-      "width",
-      "Cell width",
-      tostring(math.min(128, first.cellWidth)),
-      { min = 1, max = 128, step = 1, onchange = refreshPrepare }
-    )
-    deps.controls:addNumericInput(
-      d,
-      "height",
-      "Cell height",
-      tostring(math.min(128, first.cellHeight)),
-      { min = 1, max = 128, step = 1, onchange = refreshPrepare }
-    )
-    if #layers == 0 then
-      deps.controls:addNumericInput(
-        d,
-        "blankCols",
-        "Canvas columns",
-        "1",
-        { min = 1, max = 1024, step = 1, onchange = refreshPrepare }
-      )
-      deps.controls:addNumericInput(
-        d,
-        "blankRows",
-        "Canvas rows",
-        "1",
-        { min = 1, max = 1024, step = 1, onchange = refreshPrepare }
-      )
+
+    local layerCount = 0
+    for _ in pairs(layerNames) do
+      layerCount = layerCount + 1
     end
-    labels(d, "Unavailable characters appear as spaces.")
-    labels(d, "Unicode values are preserved.")
+
+    -- Persistent top document header + 3-tab Task Deck strip
+    setHeader = ImportTaskDeck.addHeader(d)
+    setHeader(
+      sanitizeLabel(fileName, 48) or "Textmode document",
+      string.format(
+        "%d %s · %d %s · %s%d×%d cells",
+        #document.frames,
+        #document.frames == 1 and "frame" or "frames",
+        layerCount,
+        layerCount == 1 and "layer" or "layers",
+        mixedGrid and "up to " or "",
+        maxCols,
+        maxRows
+      )
+    )
+    tabs = ImportTaskDeck.addTabs(d, {
+      onSelect = function(nextTab)
+        activeTab = nextTab
+        syncVisibility()
+      end,
+    })
+
+    -- Tab 1: Import configuration (aligned without opening Aseprite's global label gutter)
+    local LABEL_WIDTH = 66
+    Controls.addAlignedLabel(d, "destinationLabel", "Destination", LABEL_WIDTH)
+    d:samerow()
+      :combobox({
+        id = "destination",
+        options = { "New sprite", "Add layers to active sprite" },
+        option = "New sprite",
+        hexpand = true,
+        onchange = refreshPrepare,
+      })
+      :newrow()
+
+    Controls.addAlignedLabel(d, "fontLabel", "Default font", LABEL_WIDTH)
+    d:samerow()
+      :combobox({
+        id = "font",
+        options = labelsByFont,
+        option = "ATASCII",
+        hexpand = true,
+        onchange = refreshPrepare,
+      })
+      :newrow()
+
+    Controls.addAlignedLabel(d, "cellSizeLabel", "Cell size", LABEL_WIDTH)
+    d:samerow()
+    setCellSize = ImportTaskDeck.addCellSizeDisplay(d)
+
+    local function changeCellSize()
+      if not syncing then
+        editedSize = true
+        refreshPrepare()
+      end
+    end
+    Controls.addAlignedLabel(d, "cellSizeEditLabel", "Cell size", LABEL_WIDTH, false)
+    d:samerow()
+    Controls.addAlignedLabel(d, "cellWTag", "W", 12, false)
+    d:samerow()
+    deps.controls:addNumericInput(d, "width", "Cell width", "8", {
+      min = 1,
+      max = 512,
+      step = 1,
+      noLabel = true,
+      compact = true,
+      onchange = changeCellSize,
+    })
+    d:samerow()
+    Controls.addAlignedLabel(d, "cellHTag", "H", 12, false)
+    d:samerow()
+    deps.controls
+      :addNumericInput(d, "height", "Cell height", "8", {
+        min = 1,
+        max = 512,
+        step = 1,
+        noLabel = true,
+        compact = true,
+        onchange = changeCellSize,
+      })
+      :newrow()
+
+    d:label({ id = "cellSizeNote", text = "", visible = false }):newrow()
+
+    if #layers == 0 then
+      Controls.addAlignedLabel(d, "blankGridLabel", "Canvas grid", LABEL_WIDTH, false)
+      d:samerow()
+      Controls.addAlignedLabel(d, "blankColsTag", "Cols", 24, false)
+      d:samerow()
+      deps.controls:addNumericInput(d, "blankCols", "Canvas columns", "1", {
+        min = 1,
+        max = 1024,
+        step = 1,
+        noLabel = true,
+        compact = true,
+        onchange = refreshPrepare,
+      })
+      d:samerow()
+      Controls.addAlignedLabel(d, "blankRowsTag", "Rows", 26, false)
+      d:samerow()
+      deps.controls
+        :addNumericInput(d, "blankRows", "Canvas rows", "1", {
+          min = 1,
+          max = 1024,
+          step = 1,
+          noLabel = true,
+          compact = true,
+          onchange = refreshPrepare,
+        })
+        :newrow()
+    end
+
+    preflightCard = ImportTaskDeck.addPreflightCard(d, {
+      onAction = function(targetTab)
+        if targetTab == "layers" and currentBlocker and layerList then
+          layerList:selectIndex(currentBlocker)
+        end
+        setTab(targetTab)
+      end,
+    })
+
+    ---Resolve sanitized layer label and source font/tileset description for a layer index.
+    ---@param index integer Layer index.
+    ---@return string name Clean layer display name.
+    local function layerLabel(index)
+      local layer = layers[index]
+      local clean = sanitizeLabel(layer.id, DISPLAY_NAME_MAX_CHARS)
+      return clean or "Unsupported source ID"
+    end
+
     ---Resolve sanitized layer name and font description for a layer index.
     ---@param index integer Layer index.
     ---@return string name Formatted layer name.
     ---@return string? font Formatted font description.
     local function layerDetails(index)
       local layer = layers[index]
-      local clean = sanitizeLabel(layer.id, 64)
+      local clean = sanitizeLabel(layer.id, DISPLAY_NAME_MAX_CHARS)
       local name = clean and ("Layer name: " .. clean)
         or "Layer name: Source ID contains unsupported text"
       local font
       if invalidFonts[index] then
-        font = "Source font ID is invalid. Choose a font."
+        local chosen = layerState[index].font
+        local isTs = type(invalidFonts[index]) == "table" and invalidFonts[index].kind == "tileset"
+        if chosen == "Choose a font" then
+          font = isTs and "Source tileset ID is invalid. Choose a tileset or font."
+            or "Source font ID is invalid. Choose a font."
+        else
+          font = isTs and "Using a replacement for the invalid tileset."
+            or "Using a replacement for the invalid font."
+        end
       elseif layer.font then
-        local fontName = sanitizeLabel(layer.font.name or "Font", 64)
+        local fontName = sanitizeLabel(layer.font.name or "Font", DISPLAY_NAME_MAX_CHARS)
         font = "Source font: " .. fontName .. "-" .. layer.font.id:sub(16, 27)
+      elseif layer.tileset then
+        local tsName = sanitizeLabel(layer.tileset.name or "Tileset", DISPLAY_NAME_MAX_CHARS)
+        local modeTag = layer.tileset.colorMode == "native" and " (Native colors)" or ""
+        font = "Source tileset: " .. tsName .. "-" .. layer.tileset.id:sub(19, 30) .. modeTag
       end
       return name, font
     end
 
-    updatePage = ImportLayerPager.create({
+    -- Tab 2: Layers workspace
+    layerList = ImportLayerList.create({
       dialog = d,
-      layers = layers,
-      sourceLabels = sourceLabels,
+      frames = document.frames,
       invalidFonts = invalidFonts,
       layerState = layerState,
-      controls = controls,
       overrides = overrides,
       recoveryOverrides = recoveryOverrides,
+      layerLabel = layerLabel,
       layerDetails = layerDetails,
-      pageSize = pageSize,
-      pages = pages,
       isSyncing = function()
         return syncing
       end,
@@ -519,42 +808,316 @@ function M.new(deps)
       end,
       onChange = refreshPrepare,
     })
-    d:separator({})
+
+    -- Tab 3: Notices workspace
+    setWarningRows = ImportWarningList.create(d, { visible = false })
+
+    local function openClippedFonts()
+      if not readyPlan then
+        return
+      end
+      if deps.focusDialog and deps.focusDialog("clippedFonts") then
+        return
+      end
+      local sources = ImportClippedFonts.buildSources(
+        readyPlan,
+        currentKeysByJob,
+        fitFonts,
+        clippedRecords,
+        sanitizeLabel
+      )
+      local geometry = readyPlan.geometry or {}
+      local panel
+      local panelDialog = deps.dialog("Clipped Fonts", {
+        singleton = "clippedFonts",
+        autofit = 0,
+        onclose = function()
+          if clippedFontsPanel == panel then
+            clippedFontsPanel = nil
+          end
+        end,
+      })
+      panel = ImportClippedFonts.create({
+        dialog = panelDialog,
+        guard = deps.guard,
+        fileName = sanitizeLabel(fileName, 48) or "Textmode document",
+        cellWidth = geometry.cellWidth or 8,
+        cellHeight = geometry.cellHeight or 8,
+        sources = sources,
+        onAction = function(action, key)
+          if action == "reset" then
+            resetPortableFit()
+          elseif action == "all" then
+            fitAllPortableCandidates()
+          elseif action == "toggle" then
+            togglePortableFit(key)
+          end
+        end,
+      })
+      clippedFontsPanel = panel
+      panel:show()
+    end
+
+    -- Shared single-row horizontal remediation bar (shown on Import and Notices tabs when needed)
+    local resourceLimitSize
     d:button({
-      id = "prepare",
-      text = "Prepare import..",
+      id = "previewClipping",
+      text = "Preview clipped...",
+      hexpand = true,
+      visible = false,
+      onclick = openClippedFonts,
+    })
+      :samerow()
+      :button({
+        id = "fitToCells",
+        text = "Fit to cells",
+        hexpand = true,
+        visible = false,
+        onclick = fitAllPortableCandidates,
+      })
+      :samerow()
+      :button({
+        id = "resetFontFit",
+        text = "Reset font fitting",
+        hexpand = true,
+        visible = false,
+        onclick = resetPortableFit,
+      })
+      :samerow()
+      :button({
+        id = "recoverCellSize",
+        text = "Choose smaller cells...",
+        hexpand = true,
+        visible = false,
+        onclick = function()
+          failedSize = resourceLimitSize
+          setTab("import")
+          refreshReview()
+        end,
+      })
+      :newrow()
+
+    -- Single always-visible vertical spacer so the commit footer stays bottom-aligned
+    -- across all tabs without triggering Aseprite's multi-vexpand grid overflow bug.
+    d:canvas({
+      id = "importFooterSpacer",
+      width = 1,
+      height = 1,
+      hexpand = false,
+      vexpand = true,
+      autoscaling = true,
+      visible = true,
+      onpaint = function(ev)
+        local gc = ev.context
+        gc.color = gc.theme.color.window_face
+        gc:fillRect(Rectangle(0, 0, gc.width, gc.height))
+      end,
+    }):newrow()
+
+    -- Persistent Commit Footer (flush full-width)
+    d:separator({})
+    d:label({ id = "included", text = "", visible = false }):newrow()
+    d:check({
+      id = "acceptChanges",
+      text = "Accept the listed import changes",
+      visible = false,
+      onclick = function()
+        updateAction()
+      end,
+    }):newrow()
+    d:button({
+      id = "import",
+      text = "Import",
       focus = true,
       enabled = false,
+      hexpand = true,
       onclick = deps.guard(function()
-        U.check(updatePrepare(), "Select at least one source layer and enter valid import options")
-        local data, target = d.data
-        if data.destination == "New sprite" then
-          target = PortableImport.captureTarget()
-        else
-          target = PortableImport.captureTarget(
-            U.check(app.sprite, "Open an RGB sprite first"),
-            app.layer,
-            app.frame
-          )
-        end
-        local selected, choices, substitutes = {}, {}, {}
-        for i, layer in ipairs(layers) do
-          selected[i] = layerState[i].selected
-          local chosen = layerState[i].font
-          local label = chosen == "Use default font" and data.font or chosen
-          if selected[i] then
-            choices[i] = U.check(fontsByLabel[label], "Choose a font")
-            substitutes[i] = invalidFonts[i] ~= nil or (layer.font ~= nil and label ~= matches[i])
+        local plan = readyPlan
+        if plan and (not needsConsent or d.data.acceptChanges) then
+          if pcall(PortableImport.checkTarget, plan.target) then
+            commitPortableImport(plan, d)
           else
-            choices[i] = fontsByLabel[data.font]
+            refreshReview()
           end
         end
-        local revision, resources = self.library.revision, {}
-        local width = target.geometry and target.geometry.cellWidth or data.width
-        local height = target.geometry and target.geometry.cellHeight or data.height
-        enable(false)
-        pending = runPortableTask("Prepare Textmode Import", function(checkpoint)
-          local jobs, byId = {}, {}
+      end),
+    })
+      :samerow()
+      :button({
+        id = "cancel",
+        text = "Cancel",
+        hexpand = true,
+        onclick = function()
+          d:close()
+        end,
+      })
+
+    updateAction = function()
+      local count = readyPlan and #readyPlan.frames or #document.frames
+      local included = countSelected()
+      if
+        modifyIfChanged("included", included < #layers, nil, {
+          text = string.format("%d of %d layer snapshots included", included, #layers),
+        })
+      then
+        ensureBoundsFit()
+      end
+      modifyIfChanged(
+        "import",
+        nil,
+        readyPlan ~= nil and (not needsConsent or d.data.acceptChanges == true),
+        { text = string.format("Import %d %s", count, count == 1 and "frame" or "frames") }
+      )
+      updateTabBadges()
+    end
+
+    local function updateWarnings(plan, keysByJob)
+      currentKeysByJob = keysByJob
+      local rows, summarySeen, summaryTopics = {}, {}, {}
+      local function addNotice(code, message)
+        local cat = ImportTaskDeck.classifyNotice(code)
+        rows[#rows + 1] = {
+          tag = cat.tag,
+          accent = cat.accent,
+          message = message,
+        }
+        if not summarySeen[cat.summary] then
+          summarySeen[cat.summary] = true
+          summaryTopics[#summaryTopics + 1] = cat.summary
+        end
+      end
+
+      hasClipping, hasFitted, hasRecoverSize = false, false, false
+      currentBlocker, currentHasError = nil, false
+      fitCandidates = {}
+      for _, font in ipairs(plan.fonts) do
+        local key = keysByJob[font.job]
+        if key and fitFonts[key] then
+          hasFitted = true
+        elseif
+          key
+          and font.job.profile.kind == "truetype"
+          and font.job.profile.clippedGlyphs > 0
+        then
+          fitCandidates[key] = true
+        end
+      end
+      for _, warning in ipairs(warnings or {}) do
+        addNotice(warning.code, warning.message)
+      end
+      local missing = plan.missingCharacters
+      if missing and missing.cells > 0 then
+        for _, entry in ipairs(missing.layers) do
+          addNotice(
+            "MISSING_GLYPHS_AS_SPACES",
+            string.format(
+              "Frame %d, layer %d: %d missing %s %s %s.",
+              entry.frame,
+              entry.layer,
+              entry.cells,
+              entry.cells == 1 and "glyph" or "glyphs",
+              entry.cells == 1 and "becomes" or "become",
+              entry.cells == 1 and "a space" or "spaces"
+            )
+          )
+        end
+      end
+      for _, item in ipairs(plan.diagnostics) do
+        if item.code ~= "MISSING_GLYPHS_AS_SPACES" then
+          addNotice(item.code, item.message)
+          if item.code == "FONT_CLIPPING" then
+            hasClipping = true
+          end
+        end
+      end
+
+      currentNoticeCount = #rows
+      needsConsent = #rows > 0
+      if #rows > 0 then
+        local topicList = table.concat(summaryTopics, ", ", 1, math.min(4, #summaryTopics))
+        local detail = hasFitted and ("Font fitting active. Remaining: " .. topicList .. ".")
+          or ("Review before importing: " .. topicList .. ".")
+        preflightCard:setState({
+          kind = "warn",
+          title = #rows .. (#rows == 1 and " import notice" or " import notices"),
+          detail = detail,
+          actionLabel = "Inspect notices >",
+          actionTab = "notices",
+        })
+      else
+        preflightCard:setState({
+          kind = "ready",
+          title = "Ready to import",
+          detail = #layers == 0 and "Blank managed sprite with chosen grid and default font."
+            or "Fonts matched and cell metrics verified.",
+          actionLabel = nil,
+          actionTab = nil,
+        })
+      end
+
+      modifyIfChanged("acceptChanges", needsConsent, true, { selected = false })
+      modifyIfChanged("previewClipping", nil, true)
+      modifyIfChanged("fitToCells", nil, true)
+      modifyIfChanged("resetFontFit", nil, true)
+      setWarningRows(rows)
+      updateAction()
+      syncVisibility()
+      local clippedSources =
+        ImportClippedFonts.buildSources(plan, keysByJob, fitFonts, clippedRecords, sanitizeLabel)
+      if clippedFontsPanel then
+        local geometry = plan.geometry or {}
+        clippedFontsPanel:update({
+          sources = clippedSources,
+          cellWidth = geometry.cellWidth or 8,
+          cellHeight = geometry.cellHeight or 8,
+          pending = false,
+          error = nil,
+        })
+      end
+    end
+
+    local function checkChoices(request, target, size)
+      local data = d.data
+      local selected, choices, substitutes = {}, {}, {}
+      for i, layer in ipairs(layers) do
+        selected[i] = layerState[i].selected
+        local chosen = layerState[i].font
+        local label = chosen == "Use default font" and data.font or chosen
+        if selected[i] then
+          choices[i] = U.check(fontsByLabel[label], "Choose a font")
+          substitutes[i] = invalidFonts[i] ~= nil
+            or ((layer.font ~= nil or layer.tileset ~= nil) and label ~= matches[i])
+        else
+          choices[i] = fontsByLabel[data.font]
+        end
+      end
+      local revision, resources = self.library.revision, {}
+      local width, height = size.width, size.height
+      local checkedFits = fitFonts
+      local keysByJob = {}
+      local function keyFor(index, font)
+        local tileset = layers[index] and layers[index].tileset
+        return font.id .. "\0" .. (tileset and tileset.colorMode or "")
+      end
+      pending = runPortableTask(
+        "Check Textmode Import",
+        function(checkpoint)
+          local jobs, byId, characters = {}, {}, {}
+          if next(checkedFits) then
+            for i, font in ipairs(choices) do
+              local key = keyFor(i, font)
+              if selected[i] and checkedFits[key] then
+                local used = characters[key] or {}
+                characters[key] = used
+                for _, row in ipairs(layers[i].cells.rows) do
+                  for _, cell in ipairs(row) do
+                    used[cell.character] = true
+                  end
+                  checkpoint("Finding characters to fit...", 0)
+                end
+              end
+            end
+          end
           local selectedCount, currentSelected = 0, 0
           for i in ipairs(choices) do
             if selected[i] then
@@ -564,16 +1127,31 @@ function M.new(deps)
           for i, font in ipairs(choices) do
             if selected[i] then
               currentSelected = currentSelected + 1
-              if not byId[font.id] then
-                byId[font.id] = deps.library:job(font, {
-                  pixelSize = data.size,
+              local layerColorMode = layers[i] and layers[i].tileset and layers[i].tileset.colorMode
+                or nil
+              local jobKey = keyFor(i, font)
+              if not byId[jobKey] then
+                local fit
+                if characters[jobKey] then
+                  local list = {}
+                  for character in pairs(characters[jobKey]) do
+                    list[#list + 1] = character
+                  end
+                  fit = { characters = list }
+                end
+                byId[jobKey] = deps.library:job(font, {
+                  pixelSize = height,
+                  fit = fit,
                   cellWidth = width,
                   cellHeight = height,
+                  colorMode = layerColorMode,
+                  maskMode = layerColorMode == "remap" and "textmode" or nil,
                   checkpoint = checkpoint,
                 })
+                keysByJob[byId[jobKey]] = jobKey
                 resources[#resources + 1] = font
               end
-              jobs[i] = byId[font.id]
+              jobs[i] = byId[jobKey]
               checkpoint(
                 "Reading " .. font.name .. "...",
                 0.15 * (currentSelected / math.max(1, selectedCount))
@@ -584,11 +1162,13 @@ function M.new(deps)
           if #layers == 0 then
             local font = U.check(fontsByLabel[data.font], "Choose a font")
             blankJob = deps.library:job(font, {
-              pixelSize = data.size,
+              pixelSize = height,
+              fit = checkedFits[keyFor(1, font)] and { characters = {} } or nil,
               cellWidth = width,
               cellHeight = height,
               checkpoint = checkpoint,
             })
+            keysByJob[blankJob] = keyFor(1, font)
             resources[#resources + 1] = font
           end
           return PortableImport.prepareImport(document, {
@@ -614,27 +1194,161 @@ function M.new(deps)
               end
             end,
           }, target)
-        end, function(plan)
+        end,
+        function(plan)
+          if closed or version ~= request then
+            return
+          end
+          pending, readyPlan = nil, plan
+          updateWarnings(plan, keysByJob)
+          reveal()
+        end,
+        nil,
+        function(err)
+          if closed or version ~= request then
+            return
+          end
           pending = nil
-          d:close()
-          reviewPortableImport(plan, warnings)
-        end, function()
-          pending = nil
-          enable(true)
-        end, function(err)
-          portableImportProblem(tostring(err))
-        end)
-      end),
-    })
+          local message = tostring(err):gsub("^.-:%d+: ", "")
+          local sizeError = message:find("reduce cell size", 1, true)
+            or message:find("staged images exceed", 1, true)
+            or message:find("paint tiles exceed", 1, true)
+          resourceLimitSize = sizeError and size or nil
+          hasClipping, hasFitted = false, false
+          fitCandidates = {}
+          hasRecoverSize = mayChangeCellSize and not failedSize and resourceLimitSize ~= nil
+          currentBlocker = nil
+          currentHasError = true
+          currentNoticeCount = 1
+          needsConsent = false
+          preflightCard:setState({
+            kind = "error",
+            title = "Import needs changes",
+            detail = message,
+            actionLabel = "Inspect notices >",
+            actionTab = "notices",
+          })
+          modifyIfChanged("acceptChanges", false, false, { selected = false })
+          setWarningRows({ { tag = "ERROR", accent = true, message = message } })
+          updateAction()
+          syncVisibility()
+          if clippedFontsPanel then
+            clippedFontsPanel:setError(message)
+          end
+          reveal()
+        end,
+        function(state)
+          if state == "canceled" and not closed and not revealed and version == request then
+            d:close()
+          end
+        end,
+        not revealed
+      )
+    end
+
+    refreshReview = function()
+      version = version + 1
+      local request = version
+      readyPlan = nil
+      if timer then
+        timer:stop()
+        timer = nil
+      end
+      if pending then
+        pending()
+        pending = nil
+      end
+      hasRecoverSize = false
+      if clippedFontsPanel then
+        clippedFontsPanel:setPending(true)
+      end
+      modifyIfChanged("acceptChanges", nil, false, { selected = false })
+      modifyIfChanged("previewClipping", nil, false)
+      modifyIfChanged("fitToCells", nil, false)
+      modifyIfChanged("resetFontFit", nil, false)
+      updateAction()
+      local valid, missingFont, target, size = validateChoices()
+      if not valid then
+        hasClipping, hasFitted = false, false
+        fitCandidates = {}
+        currentBlocker = missingFont
+        currentHasError = false
+        currentNoticeCount = 0
+        needsConsent = false
+        local noLayersSelected = #layers > 0 and countSelected() == 0
+        if missingFont then
+          preflightCard:setState({
+            kind = "blocked",
+            title = "Font override required",
+            detail = sourceLabels[missingFont] .. ": choose a font override.",
+            actionLabel = "Fix in Layers >",
+            actionTab = "layers",
+          })
+        elseif noLayersSelected then
+          preflightCard:setState({
+            kind = "blocked",
+            title = "No layers selected",
+            detail = "Include at least one layer snapshot in the Layers tab.",
+            actionLabel = "Open Layers >",
+            actionTab = "layers",
+          })
+        else
+          preflightCard:setState({
+            kind = "blocked",
+            title = "Import needs changes",
+            detail = "Check the destination, size, and layer selection.",
+            actionLabel = nil,
+            actionTab = nil,
+          })
+        end
+        modifyIfChanged("acceptChanges", false, false, { selected = false })
+        setWarningRows({})
+        updateAction()
+        syncVisibility()
+        if clippedFontsPanel then
+          clippedFontsPanel:setError("Import choices need attention in Import Textmode Layers.")
+        end
+        reveal()
+        return
+      end
+      currentBlocker = nil
+      if revealed and app.isUIAvailable then
+        preflightCard:setState({
+          kind = "checking",
+          title = "Checking import choices...",
+          detail = "Matching fonts and validating layer metrics.",
+          actionLabel = nil,
+          actionTab = nil,
+        })
+        local scheduled
+        scheduled = Timer({
+          interval = 0.15,
+          ontick = deps.guard(function()
+            scheduled:stop()
+            if timer == scheduled and version == request and not closed then
+              timer = nil
+              checkChoices(request, target, size)
+            end
+          end),
+        })
+        timer = scheduled
+        scheduled:start()
+      else
+        checkChoices(request, target, size)
+      end
+    end
+
     controlsReady = true
-    updatePage()
-    updatePrepare()
-    d:show({ wait = false, autoscrollbars = true })
+    layerList:update()
+    syncVisibility()
+    refreshReview()
   end
 
   ---Open the portable document import workflow.
   function self:importDocument()
-    if deps.focusDialog and deps.focusDialog("importDocument") then
+    if
+      deps.focusDialog and (deps.focusDialog("importLayers") or deps.focusDialog("importDocument"))
+    then
       return
     end
     local pending, closed
@@ -712,7 +1426,12 @@ function M.new(deps)
             pending = nil
             if result.ok then
               d:close()
-              portableImportOptions(result.document, result.warnings, result.invalidFonts)
+              portableImportOptions(
+                result.document,
+                result.warnings,
+                result.invalidFonts,
+                U.basename(path)
+              )
             else
               enable(true)
               portableImportProblem(Codec.message(result))
@@ -809,6 +1528,13 @@ function M.new(deps)
           end
           if result.outside > 0 then
             warningLabel(d, result.outside .. " occupied cell(s) outside the canvas are omitted.")
+          end
+          if result.usesLocalTileMasks then
+            warningLabel(
+              d,
+              "Tileset layers that use Alpha or Luminance masks can look different in JSON. "
+                .. "Portable remap uses the Textmode mask."
+            )
           end
           d:button({
             text = "Save JSON",

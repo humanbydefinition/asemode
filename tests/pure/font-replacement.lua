@@ -202,22 +202,35 @@ return function(test)
     end,
     remember = function() end,
   })
-  local buttons, lastDialog = {}, nil
-  local function dialog()
+  local buttons, lastDialog, libraryDialog = {}, nil, nil
+  local function dialog(title)
     local d = {
       data = { size = "8", aa = false, source = "library", clip = false },
       modified = {},
       controls = {},
+      canvases = {},
+      labels = {},
+      closed = false,
     }
     lastDialog = d
+    if title == "Fonts & Tilesets" then
+      libraryDialog = d
+    end
     setmetatable(d, {
       __index = function(_, name)
         return function(self, arg)
+          if name == "close" then
+            self.closed = true
+          end
           if name == "canvas" then
-            self.canvas = arg
+            self.canvases[arg.id or "canvas"] = arg
+            self.canvasWidget = arg
           end
           if name == "button" then
             buttons[arg.text] = arg.onclick
+          end
+          if name == "label" then
+            self.labels[#self.labels + 1] = arg
           end
           if name == "file" then
             self.controls[arg.id] = arg
@@ -292,13 +305,13 @@ return function(test)
       end,
     },
     invalidate = function() end,
-    isDialogOpen = function()
-      return true
+    isDialogOpen = function(d)
+      return not d.closed
     end,
   })
   test("font sizing defaults to fit and preserves the custom value", function()
     workflow:importFont(false)
-    local d = lastDialog
+    local d = libraryDialog
     d.data.size = "13"
     d.data.fontSizing = "Custom"
     d.controls.fontSizing.onchange()
@@ -327,18 +340,31 @@ return function(test)
   end)
   test("custom font sizing and selected font are used for a new layer", function()
     workflow:importFont(false)
-    local d = lastDialog
+    local d = libraryDialog
     d.data.bundledFont = "Other font"
     d.data.fontSizing, d.data.size = "Custom", 13
     buttons["Add layer.."]()
     assert(lastFont.id == "rook" and lastOptions.pixelSize == 13 and not lastOptions.fit)
+    libraryDialog:close()
     workflow:importFont(false)
     buttons["Add layer.."]()
     assert(lastOptions.fit and lastOptions.pixelSize == 8)
   end)
-  test("unclipped font preview uses the original canvas size", function()
+  test("unclipped font preview uses the original canvas size without a label gutter", function()
     workflow:preview(job, function() end)
-    assert(lastDialog.canvas.width == 180 and lastDialog.canvas.height == 70)
+    assert(lastDialog.canvasWidget.width == 180 and lastDialog.canvasWidget.height == 70)
+    assert(lastDialog.canvases.fontMetricsInfoLabel1.width == 36)
+    assert(#lastDialog.labels == 4)
+    for _, spec in ipairs(lastDialog.labels) do
+      assert(spec.label == nil, "font preview info rows must not reserve a native label gutter")
+    end
+  end)
+  test("informational font previews can label the action button Close", function()
+    buttons["Use font"] = nil
+    workflow:preview(job, function() end, nil, "Close")
+    assert(buttons["Close"] and not buttons["Use font"])
+    buttons["Close"]()
+    assert(lastDialog.closed)
   end)
   test("font preview connects clipping diagnostics to the canvas and confirmation", function()
     local oldRectangle, previousColor = Rectangle, Color
@@ -375,7 +401,7 @@ return function(test)
     workflow:preview(clippedJob, function(result, allowClipping)
       confirmed = result == clippedJob and allowClipping
     end)
-    assert(lastDialog.canvas.width == 180 and lastDialog.canvas.height == 100)
+    assert(lastDialog.canvasWidget.width == 180 and lastDialog.canvasWidget.height == 100)
     local gc = {
       width = 180,
       height = 70,
@@ -392,7 +418,7 @@ return function(test)
         bars = bars + 1
       end
     end
-    lastDialog.canvas.onpaint({ context = gc })
+    lastDialog.canvasWidget.onpaint({ context = gc })
     assert(bars == 0)
     buttons["Use font"]()
     assert(confirmed)

@@ -63,7 +63,7 @@ for (const key of ['id', 'visible', 'opacity', 'blendMode', 'offsetX', 'offsetY'
 		delete d.frames[0].layers[0][key];
 	});
 }
-for (const version of ['3.1.0', '4.0.0', '4.1.0', '5.0.0', '3', '', null])
+for (const version of ['3.1.0', '4.0.0', '4.0.1', '4.1.0', '4.2.0', '5.0.0', '3', '', null])
 	mutation(`version ${version}`, (d) => {
 		d.formatVersion = version;
 	});
@@ -78,6 +78,35 @@ for (const font of [
 	mutation('4.0 font ' + JSON.stringify(font), (d) => {
 		d.formatVersion = '4.0.0';
 		d.frames[0].layers[0].font = font;
+	});
+}
+for (const tileset of [
+	null,
+	{},
+	{ id: 'bad' },
+	{ id: 'sfnt-v1-sha256:' + 'a'.repeat(64) },
+	{ id: 'tileset-v1-sha256:' + 'c'.repeat(64) },
+	{ id: 'tileset-v1-sha256:' + 'c'.repeat(64), name: 'UrsaFont' },
+	{ id: 'tileset-v1-sha256:' + 'c'.repeat(64), name: 'UrsaFont', colorMode: 'native' },
+	{ id: 'tileset-v1-sha256:' + 'c'.repeat(64), name: 'UrsaFont', colorMode: 'remap' },
+	{ id: 'tileset-v1-sha256:' + 'c'.repeat(64), colorMode: 'tint' },
+	{ id: 'tileset-v1-sha256:' + 'c'.repeat(64), name: null },
+]) {
+	mutation('4.1 tileset ' + JSON.stringify(tileset), (d) => {
+		d.formatVersion = '4.1.0';
+		d.frames[0].layers[0].tileset = tileset;
+	});
+}
+mutation('4.1 font and tileset together', (d) => {
+	d.formatVersion = '4.1.0';
+	d.frames[0].layers[0].font = { id: 'sfnt-v1-sha256:' + 'a'.repeat(64) };
+	d.frames[0].layers[0].tileset = { id: 'tileset-v1-sha256:' + 'c'.repeat(64) };
+});
+for (const version of ['4.0.0', '4.0.1', '4.2.0', '5.0.0']) {
+	mutation('tileset on ' + version, (d) => {
+		d.formatVersion = version;
+		d.frames[0].layers[0].font = { id: 'sfnt-v1-sha256:' + 'a'.repeat(64) };
+		d.frames[0].layers[0].tileset = { id: 'tileset-v1-sha256:' + 'b'.repeat(64), colorMode: 'native' };
 	});
 }
 for (const value of ['', null, 'A\u0301', '\ud800', '\udc00', '\ud800A', '\u0000', '😀', 'A'.repeat(65)]) {
@@ -225,10 +254,6 @@ for (let index = 0; index < cases.length; index++) {
 		);
 		continue;
 	}
-	if (parsed?.formatVersion === '4.1.0' || parsed?.formatVersion === '5.0.0') {
-		assert.equal(actual[index].ok, true, item.name);
-		continue;
-	}
 	const expected = parseTextmodeDocumentJSON(item.text, { limits: item.limits });
 	assert.equal(actual[index].ok, expected.ok, item.name);
 	if (expected.ok) {
@@ -245,14 +270,25 @@ for (let index = 0; index < cases.length; index++) {
 }
 const require = createRequire(import.meta.url);
 const schema40 = JSON.parse(readFileSync(require.resolve('@textmode/document/schema/4.0'), 'utf8'));
+const schema41 = JSON.parse(readFileSync(require.resolve('@textmode/document/schema/4.1'), 'utf8'));
 const ajv = new Ajv2020({ validateFormats: true });
 addFormats(ajv);
 const validate40 = ajv.compile(schema40);
+const validate41 = ajv.compile(schema41);
 assert(validate40(JSON.parse(artwork)), JSON.stringify(validate40.errors));
+const decodedArtwork = parseTextmodeDocumentJSON(artwork);
+assert(decodedArtwork.ok && validate41(decodedArtwork.document), JSON.stringify(validate41.errors));
 for (const file of readdirSync(browserFixtures).filter((name) => name.endsWith('.json'))) {
-	assert(
-		validate40(JSON.parse(readFileSync(resolve(browserFixtures, file), 'utf8'))),
-		JSON.stringify(validate40.errors)
-	);
+	const text = readFileSync(resolve(browserFixtures, file), 'utf8');
+	const fixture = JSON.parse(text);
+	assert(validate40(fixture), JSON.stringify(validate40.errors));
+	const decoded = parseTextmodeDocumentJSON(text);
+	assert(decoded.ok && validate41(decoded.document), JSON.stringify(validate41.errors));
 }
-console.log(`Verified ${cases.length} cross-language cases and browser fixtures against schema 4.0.`);
+for (const item of cases) {
+	if (!item.name.startsWith('4.1 ')) continue;
+	const parsed = JSON.parse(item.text);
+	const expected = parseTextmodeDocumentJSON(item.text, { limits: item.limits });
+	assert.equal(validate41(parsed), expected.ok, `schema 4.1 mismatch for ${item.name}`);
+}
+console.log(`Verified ${cases.length} cross-language cases and browser fixtures against schemas 4.0 and 4.1.`);

@@ -312,6 +312,32 @@ function M.ensureCharacters(sprite, id, keys)
   return missing
 end
 
+---Return whether a profile uses native full-color RGBA tiles instead of monochrome color remapping.
+---@param profile? AsemodeFontProfile Font or tileset profile.
+---@return boolean native True when profile is a native-color tileset.
+function M.isNativeColor(profile)
+  return type(profile) == "table" and profile.kind == "tileset" and profile.colorMode == "native"
+end
+
+---Render a paint variant image from a canonical mask/tile image, orientation, and colors.
+---@param profile AsemodeFontProfile Font or tileset profile.
+---@param mask Image Canonical glyph mask or native RGBA tile image.
+---@param fg string Foreground RGBA hex color.
+---@param bg string Background RGBA hex color.
+---@param orientation? integer Native tile orientation flags.
+---@param checkpoint? fun() Cooperative progress callback.
+---@return Image image Rendered paint tile image.
+function M.renderVariantImage(profile, mask, fg, bg, orientation, checkpoint)
+  local oriented = orientation
+      and orientation ~= 0
+      and Transforms.renderMask(mask, orientation, checkpoint)
+    or mask
+  if M.isNativeColor(profile) then
+    return oriented == mask and mask:clone() or oriented
+  end
+  return M.colorize(oriented, fg, bg, checkpoint)
+end
+
 ---Find or create a colorized glyph variant in the profile paint tileset.
 ---@param sprite Sprite Document containing the profile.
 ---@param id string Font profile identifier.
@@ -323,6 +349,9 @@ end
 function M.variant(sprite, id, glyph, fg, bg, orientation)
   orientation = orientation or 0
   local index = M.index(sprite, id)
+  if M.isNativeColor(index.profile) then
+    fg, bg = "#ffffffff", "#00000000"
+  end
   Repertoire.scalar(glyph)
   local source = index.glyphs[glyph]
   if not source then
@@ -366,9 +395,7 @@ function M.variant(sprite, id, glyph, fg, bg, orientation)
     M.checkVariantBudget(#index.paint - 1, index.profile.cellWidth, index.profile.cellHeight)
   U.check(countOk, "Font has 65535 color variants; use a new font profile")
   U.check(bytesOk, "Paint tiles exceed 128 MiB; use a smaller cell size or fewer colors")
-  local mask = orientation ~= 0 and Transforms.renderMask(source.tile.image, orientation)
-    or source.tile.image
-  local image = M.colorize(mask, fg, bg)
+  local image = M.renderVariantImage(index.profile, source.tile.image, fg, bg, orientation)
   local tile
   app.transaction("Prepare Asemode Stamp", function()
     tile = sprite:newTile(index.paint)

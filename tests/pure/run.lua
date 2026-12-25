@@ -116,6 +116,44 @@ test("codec rejects older fixture", function()
   assert(not limited.ok and limited.error.code == "LIMIT_EXCEEDED")
 end)
 
+test("about header animation randomizes characters and repeats full scrambles", function()
+  local About = require("src.ui.about")
+  local state = {}
+  local calls = 0
+  local function noRandomFull(max)
+    calls = calls + 1
+    return max == 4 and 2 or 1
+  end
+  assert(About.nextAnimationTarget(state, noRandomFull) == nil)
+  local previous
+  for _ = 1, 6 do
+    local target = About.nextAnimationTarget(state, noRandomFull)
+    assert(target and target >= 1 and target <= #"ASEMODE")
+    assert(target ~= previous, "single-character flutters must not repeat immediately")
+    previous = target
+  end
+  assert(calls > 0, "animation must use its random source")
+  assert(About.nextAnimationTarget(state, noRandomFull) == nil)
+
+  local stateWithRandomFull = {}
+  About.nextAnimationTarget(stateWithRandomFull, noRandomFull)
+  About.nextAnimationTarget(stateWithRandomFull, noRandomFull)
+  About.nextAnimationTarget(stateWithRandomFull, noRandomFull)
+  local function randomFull(max)
+    return max == 4 and 1 or 2
+  end
+  assert(About.nextAnimationTarget(stateWithRandomFull, randomFull) == nil)
+end)
+
+test("document migration warning has a field label and concise message", function()
+  local result = Codec.decode(read("tests/fixtures/portable/v4-single-layer.json"))
+  assert(result.ok and #result.warnings == 1)
+  local warning = result.warnings[1]
+  assert(warning.code == "DOCUMENT_VERSION_MIGRATED")
+  assert(warning.label == "Migration:")
+  assert(warning.message == "textmode.document 4.0.0 will be migrated to " .. Codec.version .. ".")
+end)
+
 test("font ID recovery is opt-in, bounded, and keeps other validation strict", function()
   local content = read("tests/test-documents/invalid-font-id.textmode.json")
   local strict = Codec.decode(content)
@@ -163,20 +201,27 @@ test("font identity matches committed fixture", function()
   end)
 end)
 
-test("optional font catalog and saved defaults handle missing resources", function()
+test("uninstalled bundled fonts are omitted from the catalog and saved defaults", function()
   local Library = require("src.fonts.library")
   local Settings = require("src.core.settings")
   local library = Library.new({})
-  local optional
-  for _, entry in ipairs(library:catalog()) do
+  local optionalRegistry
+  for _, entry in ipairs(require("src.fonts.bundled")) do
     if entry.id == "chunky" then
-      optional = entry
+      optionalRegistry = entry
     end
   end
-  assert(optional and optional.available == false and optional.sourceUrl)
-  assert(optional.label:find("Not installed", 1, true))
+  assert(optionalRegistry and optionalRegistry.available == false)
+  for _, entry in ipairs(library:catalog()) do
+    assert(entry.id ~= "chunky", "Uninstalled optional font must not appear in the catalog")
+    assert(entry.available ~= false, "Catalog entries must be installed resources")
+    assert(not entry.label:find("Not installed", 1, true))
+  end
+  for _, entry in ipairs(library:installedBundledFonts()) do
+    assert(entry.id ~= "chunky", "Uninstalled optional font must not appear in About fonts")
+  end
   fails(function()
-    library:job(optional, { pixelSize = 8 })
+    library:job(optionalRegistry, { pixelSize = 8 })
   end)
   local values, missing = Settings.read(
     { newSpriteDefaults = {
@@ -186,15 +231,17 @@ test("optional font catalog and saved defaults handle missing resources", functi
     library
   )
   assert(missing and values.fontId == "atascii")
-  assert(not Settings.update({}, library, "font", optional))
+  assert(not Settings.update({}, library, "font", { id = "chunky", kind = "bundled" }))
 end)
 
-test("saved optional font replaces its unavailable catalog entry", function()
+test("saved optional font appears as an installed user catalog entry", function()
   local library = require("src.fonts.library").new({})
   local digest = "53ffb5853301ff85d8fdfef0095f65c28f3b7dd1bd29abadb2bf06871764c68e"
   library.records["user-" .. digest] = { displayName = "CHUNKY", sha256 = digest }
   local matches = {}
   for _, entry in ipairs(library:catalog()) do
+    assert(entry.available ~= false)
+    assert(not entry.label:find("Not installed", 1, true))
     if entry.name == "CHUNKY" then
       matches[#matches + 1] = entry
     end
@@ -202,6 +249,14 @@ test("saved optional font replaces its unavailable catalog entry", function()
   assert(#matches == 1, "Expected one CHUNKY entry, found " .. #matches)
   assert(matches[1].kind == "user" and matches[1].label == "CHUNKY (User)")
   assert(matches[1].id == "user-" .. digest and matches[1].sourceUrl)
+  local aboutMatches = 0
+  for _, entry in ipairs(library:installedBundledFonts()) do
+    if entry.id == "user-" .. digest then
+      aboutMatches = aboutMatches + 1
+      assert(entry.userId == "user-" .. digest and entry.sourceUrl)
+    end
+  end
+  assert(aboutMatches == 1, "Expected one installed user entry for About fonts")
   local Loader = require("src.fonts.loader")
   local originalUser = Loader.user
   rawset(Loader, "user", function(id, _, _, _, sha256)
@@ -213,36 +268,28 @@ test("saved optional font replaces its unavailable catalog entry", function()
   end)
   rawset(Loader, "user", originalUser)
   assert(ok and job == "saved font")
-  local registered
-  for _, font in ipairs(require("src.fonts.bundled")) do
-    if font.id == "chunky" then
-      registered = font
-    end
-  end
-  local wasAvailable = registered.available
-  registered.available = true
-  local entries = library:catalog()
-  registered.available = wasAvailable
-  local count = 0
-  for _, entry in ipairs(entries) do
-    if entry.name == "CHUNKY" then
-      count = count + 1
-      assert(entry.label == "CHUNKY (User)")
-    end
-  end
-  assert(count == 1)
   library.records["user-" .. digest].displayName = "My font"
+  local renamed = false
   for _, entry in ipairs(library:catalog()) do
-    assert(entry.label ~= "CHUNKY (Not installed)")
+    assert(
+      entry.id ~= "chunky",
+      "Saved optional font must not restore an unavailable bundled entry"
+    )
+    assert(entry.available ~= false)
+    if entry.id == "user-" .. digest then
+      renamed = entry.label == "My font (User)"
+    end
   end
+  assert(renamed)
   library.records["user-" .. digest] = nil
   local different = string.rep("a", 64)
   library.records["user-" .. different] = { displayName = "CHUNKY", sha256 = different }
   local labels = {}
   for _, entry in ipairs(library:catalog()) do
     labels[entry.label] = true
+    assert(not entry.label:find("Not installed", 1, true))
   end
-  assert(labels["CHUNKY (Not installed)"] and labels["CHUNKY (User)"])
+  assert(labels["CHUNKY (User)"] and not labels["CHUNKY (Not installed)"])
 end)
 
 test("missing bundled font can use its saved original", function()
@@ -281,10 +328,16 @@ end)
 
 test("Unicode names load on demand and handle unpopulated planes gracefully", function()
   local oldApp = app
+  local checked = {}
   app = {
     fs = {
       filePath = require("tests.pure.filesystem").filePath,
       joinPath = require("tests.pure.filesystem").joinPath,
+      isFile = function(path)
+        local plane = path:match("plane_(%x+)%.lua$")
+        checked[plane] = (checked[plane] or 0) + 1
+        return plane == "00" or plane == "01"
+      end,
     },
   }
   package.loaded["src.unicode.names"] = nil
@@ -297,6 +350,7 @@ test("Unicode names load on demand and handle unpopulated planes gracefully", fu
   assert(UnicodeNames.name(0x40000) == "<reserved-40000>")
   -- Plane 15: private use area (falls back to range label)
   assert(UnicodeNames.name(0xf0000) == "<private-use-F0000>")
+  assert(UnicodeNames.name(0xf0001) == "<private-use-F0001>" and checked["0f"] == 1)
   -- Out-of-range codepoints
   assert(UnicodeNames.name(-1) == nil)
   assert(UnicodeNames.name(0x110000) == nil)
@@ -786,5 +840,9 @@ test("settings panel suppresses range errors and auto-corrects minimums and on c
 end)
 
 require("tests.pure.domain-helpers")(test)
+require("tests.pure.tileset")(test)
+require("tests.pure.font-browser")(test)
+require("tests.pure.import-panels")(test)
+require("tests.pure.clipped-fonts")(test)
 
 print("ASEMODE_PURE_OK " .. count)

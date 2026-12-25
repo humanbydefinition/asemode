@@ -97,11 +97,9 @@ Both **Recently used** and **Most used** follow a WYSIWYG rule configured in **A
 
 The **Most used** scan includes transparent and hidden cells, so a count can include cells that do not change the visible composite. While the view updates after an edit, it keeps the previous entries visible and shows an updating status. A warning indicates when invalid cells were skipped. Repair the document or undo the edit that caused the warning before relying on the count.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../images/screenshots/dark/asemode-panel-used.png">
-  <source media="(prefers-color-scheme: light)" srcset="../images/screenshots/light/asemode-panel-used.png">
-  <img alt="The glyph browser showing glyphs used on the active text layer via the category dropdown." src="../images/screenshots/dark/asemode-panel-used.png" width="560">
-</picture>
+| Recently used (orientation and colors) | Most used (all frames) | Native RGBA tileset layer |
+| :---: | :---: | :---: |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="../images/screenshots/dark/asemode-panel-recent.png"><source media="(prefers-color-scheme: light)" srcset="../images/screenshots/light/asemode-panel-recent.png"><img alt="The Asemode panel showing the Recently used glyph view with orientation and color awareness enabled." src="../images/screenshots/dark/asemode-panel-recent.png" width="220"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="../images/screenshots/dark/asemode-panel-used.png"><source media="(prefers-color-scheme: light)" srcset="../images/screenshots/light/asemode-panel-used.png"><img alt="The glyph browser showing glyphs used on the active text layer via the category dropdown." src="../images/screenshots/dark/asemode-panel-used.png" width="220"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="../images/screenshots/dark/asemode-panel-tileset.png"><source media="(prefers-color-scheme: light)" srcset="../images/screenshots/light/asemode-panel-tileset.png"><img alt="The Asemode panel displaying a native RGBA tileset layer with colorful tiles and live footer swatches." src="../images/screenshots/dark/asemode-panel-tileset.png" width="220"></picture> |
 
 ---
 
@@ -112,8 +110,8 @@ When document state requires user attention, the top info area displays a contex
 | Banner Display | Status State | Recommended Action |
 | :--- | :--- | :--- |
 | **"Unlock and show the layer"** | Active layer is locked or hidden in the timeline. | Click the padlock or eye icon in the timeline to make it editable. |
-| **"Asemode layer unavailable"** | Active layer is a raster layer or font profile is missing. | Select a Textmode layer or choose `Add Textmode Layer..`. |
-| **"Unsupported project version"** | Project metadata requires a newer Asemode build. | Update Asemode to restore full editing support. |
+| **"Layer unavailable: invalid layer data"** | Active layer font profile is missing or layer metadata is invalid. | Select a Textmode layer or restore the project's font data. |
+| **"Layer unavailable: update Asemode"** | Project metadata requires a newer Asemode build. | Update Asemode to restore full editing support. |
 | **"Select a primary stamp"** | Active primary stamp is missing or invalid in current font. | Click any character in the glyph grid to recreate the stamp. |
 
 ---

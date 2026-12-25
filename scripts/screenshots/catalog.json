@@ -4,32 +4,32 @@
 		{
 			"id": "panel",
 			"title": "Asemode Panel & Status Warnings",
-			"description": "Main dockable and floating panel states, including contextual layer and stamp warning banners."
+			"description": "Main dockable and floating panel states, including Recently used, Most used, native RGBA tilesets, search filtering, tool rail overflow, and contextual warnings."
 		},
 		{
 			"id": "about-settings",
 			"title": "About, Settings & New Sprite",
-			"description": "Extension metadata, bundled font specimens, preferences, and new textmode document creation."
+			"description": "Extension metadata, bundled font specimens, preferences and validation, clear history confirmation, and new textmode document creation."
 		},
 		{
 			"id": "document-grid",
 			"title": "Document, Grid & Export Workflows",
-			"description": "Selection replacement, document export, cell and grid resizing, and content impact confirmations."
+			"description": "Selection replacement states, document export, cell and grid resizing, and content impact confirmations."
 		},
 		{
 			"id": "fonts",
-			"title": "Font Library, Glyph Masks & Previews",
-			"description": "Bundled and custom user font management, TTF/OTF uploads, glyph mask building, and font metrics previews."
+			"title": "Fonts & Tilesets Library, Importers & Previews",
+			"description": "Unified Fonts & Tilesets browser contexts, Import Font and Import Tileset preview decks, Manage User Library, glyph mask loading, and Font Metrics Preview."
 		},
 		{
 			"id": "portable",
 			"title": "Portable JSON Import & Export",
-			"description": "Cross-project textmode JSON serialization, cooperative loading tasks, layer pagination, font recovery, and diagnostics."
+			"description": "Cross-project textmode JSON serialization, cooperative loading tasks, live import review, scrollable warning details, clipped font previews, tileset recovery, and export reviews."
 		},
 		{
 			"id": "alerts",
 			"title": "Modal Alerts & Native Operation Guards",
-			"description": "Confirmation dialogs, native Aseprite command protection, runtime error preservation, and host version checks."
+			"description": "Confirmation dialogs, duplicate library notices, native Aseprite command protection, canvas transform errors, runtime error preservation, and host version checks."
 		}
 	],
 	"screenshots": [
@@ -40,11 +40,32 @@
 			"kind": "dialog"
 		},
 		{
+			"id": "asemode-panel-recent",
+			"category": "panel",
+			"suite": "panel",
+			"kind": "dialog",
+			"variant": "Recently used"
+		},
+		{
 			"id": "asemode-panel-used",
 			"category": "panel",
 			"suite": "panel",
 			"kind": "dialog",
 			"variant": "Used glyphs"
+		},
+		{
+			"id": "asemode-panel-tileset",
+			"category": "panel",
+			"suite": "panel",
+			"kind": "dialog",
+			"variant": "Native RGBA tileset"
+		},
+		{
+			"id": "asemode-panel-search",
+			"category": "panel",
+			"suite": "panel",
+			"kind": "dialog",
+			"variant": "Search filter"
 		},
 		{
 			"id": "asemode-panel-overflow",
@@ -66,6 +87,13 @@
 			"suite": "panel",
 			"kind": "dialog",
 			"variant": "Compact tool rail overflow"
+		},
+		{
+			"id": "asemode-panel-no-layer",
+			"category": "panel",
+			"suite": "panel",
+			"kind": "dialog",
+			"variant": "No active Asemode layer"
 		},
 		{
 			"id": "asemode-panel-locked",
@@ -96,6 +124,13 @@
 			"variant": "Missing primary stamp"
 		},
 		{
+			"id": "asemode-panel-both-target-oriented",
+			"category": "panel",
+			"suite": "panel",
+			"kind": "dialog",
+			"variant": "Both target and rotated stamp"
+		},
+		{
 			"id": "about",
 			"category": "about-settings",
 			"suite": "about-settings",
@@ -106,14 +141,6 @@
 			"category": "about-settings",
 			"suite": "about-settings",
 			"kind": "dialog"
-		},
-		{
-			"id": "about-fonts-unavailable",
-			"category": "about-settings",
-			"suite": "about-settings",
-			"kind": "dialog",
-			"includeTab": true,
-			"variant": "preview unavailable"
 		},
 		{
 			"id": "settings",
@@ -134,6 +161,13 @@
 			"kind": "dialog"
 		},
 		{
+			"id": "new-sprite-limits",
+			"category": "about-settings",
+			"suite": "about-settings",
+			"kind": "dialog",
+			"variant": "Canvas limits exceeded"
+		},
+		{
 			"id": "replace-selection",
 			"category": "document-grid",
 			"suite": "document-grid",
@@ -145,6 +179,20 @@
 			"suite": "document-grid",
 			"kind": "dialog",
 			"variant": "Empty selection"
+		},
+		{
+			"id": "replace-selection-suspended",
+			"category": "document-grid",
+			"suite": "document-grid",
+			"kind": "dialog",
+			"variant": "No visible selection"
+		},
+		{
+			"id": "replace-selection-colors-only",
+			"category": "document-grid",
+			"suite": "document-grid",
+			"kind": "dialog",
+			"variant": "Colors only"
 		},
 		{
 			"id": "export",
@@ -197,10 +245,25 @@
 			"kind": "dialog"
 		},
 		{
-			"id": "font-upload",
+			"id": "font-tileset",
 			"category": "fonts",
 			"suite": "fonts",
-			"kind": "dialog"
+			"kind": "dialog",
+			"variant": "Tileset selected"
+		},
+		{
+			"id": "font-unmanaged",
+			"category": "fonts",
+			"suite": "fonts",
+			"kind": "dialog",
+			"variant": "Unmanaged RGB sprite"
+		},
+		{
+			"id": "font-tilesets-empty",
+			"category": "fonts",
+			"suite": "fonts",
+			"kind": "dialog",
+			"variant": "Empty tilesets filter"
 		},
 		{
 			"id": "font-library-error",
@@ -210,10 +273,44 @@
 			"variant": "Library error state"
 		},
 		{
-			"id": "add-layer",
+			"id": "font-upload-empty",
+			"category": "fonts",
+			"suite": "fonts",
+			"kind": "dialog",
+			"variant": "Empty"
+		},
+		{
+			"id": "font-upload",
 			"category": "fonts",
 			"suite": "fonts",
 			"kind": "dialog"
+		},
+		{
+			"id": "tileset-import-empty",
+			"category": "fonts",
+			"suite": "fonts",
+			"kind": "dialog",
+			"variant": "Empty"
+		},
+		{
+			"id": "tileset-import",
+			"category": "fonts",
+			"suite": "fonts",
+			"kind": "dialog"
+		},
+		{
+			"id": "tileset-import-rgba",
+			"category": "fonts",
+			"suite": "fonts",
+			"kind": "dialog",
+			"variant": "Native tile colors"
+		},
+		{
+			"id": "tileset-import-error",
+			"category": "fonts",
+			"suite": "fonts",
+			"kind": "dialog",
+			"variant": "Invalid slice grid"
 		},
 		{
 			"id": "manage-user-fonts",
@@ -227,6 +324,13 @@
 			"suite": "fonts",
 			"kind": "dialog",
 			"variant": "Populated"
+		},
+		{
+			"id": "manage-user-fonts-tileset",
+			"category": "fonts",
+			"suite": "fonts",
+			"kind": "dialog",
+			"variant": "Tileset selected"
 		},
 		{
 			"id": "manage-user-fonts-corrupt",
@@ -255,6 +359,13 @@
 			"variant": "Clipping and missing glyphs"
 		},
 		{
+			"id": "font-metrics-preview-tileset",
+			"category": "fonts",
+			"suite": "fonts",
+			"kind": "dialog",
+			"variant": "Tileset"
+		},
+		{
 			"id": "import-json",
 			"category": "portable",
 			"suite": "portable",
@@ -273,17 +384,92 @@
 			"kind": "loading"
 		},
 		{
+			"id": "loading-check-import",
+			"category": "portable",
+			"suite": "portable",
+			"kind": "loading"
+		},
+		{
 			"id": "import-layers",
 			"category": "portable",
 			"suite": "portable",
 			"kind": "dialog"
 		},
 		{
+			"id": "import-layers-notices-empty",
+			"category": "portable",
+			"suite": "portable",
+			"kind": "dialog",
+			"variant": "Empty notices tab"
+		},
+		{
+			"id": "import-layers-overrides",
+			"category": "portable",
+			"suite": "portable",
+			"kind": "dialog",
+			"variant": "Frame and layer overrides"
+		},
+		{
+			"id": "import-layers-blocked",
+			"category": "portable",
+			"suite": "portable",
+			"kind": "dialog",
+			"variant": "Cell size choice and font blocker"
+		},
+		{
 			"id": "import-layers-paginated-recovery",
 			"category": "portable",
 			"suite": "portable",
 			"kind": "dialog",
-			"variant": "Paginated and font recovery"
+			"variant": "Font recovery"
+		},
+		{
+			"id": "import-layers-warnings",
+			"category": "portable",
+			"suite": "portable",
+			"kind": "dialog",
+			"variant": "Diagnostics and clipping"
+		},
+		{
+			"id": "import-layers-fitted",
+			"category": "portable",
+			"suite": "portable",
+			"kind": "dialog",
+			"variant": "Fitted to cells"
+		},
+		{
+			"id": "import-layers-clipped-fonts",
+			"category": "portable",
+			"suite": "portable",
+			"kind": "dialog"
+		},
+		{
+			"id": "import-layers-clipped-fonts-fitted",
+			"category": "portable",
+			"suite": "portable",
+			"kind": "dialog",
+			"variant": "Fitted source"
+		},
+		{
+			"id": "import-layers-size-recovery",
+			"category": "portable",
+			"suite": "portable",
+			"kind": "dialog",
+			"variant": "Resource limit size recovery"
+		},
+		{
+			"id": "import-layers-active-sprite",
+			"category": "portable",
+			"suite": "portable",
+			"kind": "dialog",
+			"variant": "Add to active sprite"
+		},
+		{
+			"id": "import-layers-tileset-recovery",
+			"category": "portable",
+			"suite": "portable",
+			"kind": "dialog",
+			"variant": "Tileset source and exclusion"
 		},
 		{
 			"id": "import-layers-blank",
@@ -291,25 +477,6 @@
 			"suite": "portable",
 			"kind": "dialog",
 			"variant": "Blank document"
-		},
-		{
-			"id": "loading-prepare-import",
-			"category": "portable",
-			"suite": "portable",
-			"kind": "loading"
-		},
-		{
-			"id": "review-import",
-			"category": "portable",
-			"suite": "portable",
-			"kind": "dialog"
-		},
-		{
-			"id": "review-import-warnings",
-			"category": "portable",
-			"suite": "portable",
-			"kind": "dialog",
-			"variant": "Diagnostics and clipping"
 		},
 		{
 			"id": "import-needs-changes",
@@ -344,6 +511,13 @@
 			"variant": "Excluded layers and outside cells"
 		},
 		{
+			"id": "review-export-tile-mask",
+			"category": "portable",
+			"suite": "portable",
+			"kind": "dialog",
+			"variant": "Local tile mask warning"
+		},
+		{
 			"id": "alert-paste-missing-glyphs",
 			"category": "alerts",
 			"suite": "document-grid",
@@ -351,7 +525,7 @@
 			"variant": "Paste cells with missing characters"
 		},
 		{
-			"id": "alert-remove-user-font",
+			"id": "alert-remove-user-item",
 			"category": "alerts",
 			"suite": "fonts",
 			"kind": "alert"
@@ -368,6 +542,13 @@
 			"suite": "fonts",
 			"kind": "alert",
 			"variant": "Duplicate user font"
+		},
+		{
+			"id": "alert-duplicate-user-tileset",
+			"category": "alerts",
+			"suite": "fonts",
+			"kind": "alert",
+			"variant": "Duplicate user tileset"
 		},
 		{
 			"id": "alert-error-preserved",
@@ -448,6 +629,13 @@
 			"suite": "alerts",
 			"kind": "alert",
 			"variant": "Rotate canvas error"
+		},
+		{
+			"id": "alert-flip-error",
+			"category": "alerts",
+			"suite": "alerts",
+			"kind": "alert",
+			"variant": "Flip canvas error"
 		},
 		{
 			"id": "alert-stamp-state-busy",

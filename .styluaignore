@@ -4,4 +4,5 @@ src/fonts/resources.lua
 src/unicode/names/**
 src/unicode/name-label-ranges.lua
 src/unicode/blocks.lua
+src/unicode/grapheme-break-ranges.lua
 src/core/version.lua

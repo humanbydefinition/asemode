@@ -78,7 +78,7 @@ function M.export(sprite, layer, frame, options)
       "LIMIT_EXCEEDED: document layer or cell budget exceeded"
     )
   end
-  local outside, partial = 0, false
+  local outside, partial, usesLocalTileMasks = 0, false, false
   local totalRows, exportedRows = totalLayers * extent.rows, 0
   result.metadata = {
     createdAt = options.createdAt or os.date("!%Y-%m-%dT%H:%M:%SZ"),
@@ -173,9 +173,21 @@ function M.export(sprite, layer, frame, options)
           cells = { encoding = "object-rows-v1", rows = JSON.array() },
         }
         local profile = Profile.index(sprite, Model.meta(source).fontProfileId).profile
-        local reference = Loader.reference(profile, options.resolveFont, options.checkpoint)
+        local reference, refKind =
+          Loader.reference(profile, options.resolveFont, options.checkpoint)
         if reference then
-          output.font = U.copy(reference)
+          if refKind == "tileset" then
+            output.tileset = U.copy(reference)
+            if
+              reference.colorMode == "remap"
+              and profile.maskMode
+              and profile.maskMode ~= "textmode"
+            then
+              usesLocalTileMasks = true
+            end
+          else
+            output.font = U.copy(reference)
+          end
         end
         for y = 1, extent.rows do
           exportedRows = exportedRows + 1
@@ -214,6 +226,7 @@ function M.export(sprite, layer, frame, options)
     outside = outside,
     excluded = excluded,
     partial = partial,
+    usesLocalTileMasks = usesLocalTileMasks,
     review = {
       minLayers = minLayers or 0,
       maxLayers = maxLayers,

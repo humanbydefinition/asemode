@@ -20,7 +20,7 @@ All commands listed below can be triggered from the Aseprite menu, mapped to key
 | `Sprite > Asemode` | **Import Textmode JSON..** | `AsemodeImport` | Always | Imports `.textmode.json` document. |
 | `Sprite > Asemode` | **Open/Close Asemode Panel** | `AsemodePanel` | Always | Toggles dockable drawing panel. |
 | `Sprite > Asemode` | **Add Textmode Layer..** | `AsemodeLayer` | RGB Sprite active | Adds a new textmode tilemap layer. |
-| `Sprite > Asemode` | **Fonts..** | `AsemodeFont` | Always | Opens font manager & TTF/OTF upload. |
+| `Sprite > Asemode` | **Fonts & Tilesets..** | `AsemodeFont` | Always | Opens the Fonts & Tilesets manager and library import entry points. |
 | `Sprite > Asemode` | **Grid..** | `AsemodeRegrid` | Textmode sprite | Opens cell & grid dimension editor. |
 | `Sprite > Asemode` | **Export..** | `AsemodeExport` | Textmode layer | Exports layer(s) to `.textmode.json`. |
 | `Sprite > Asemode` | **Settings..** | `AsemodeSettings` | Always | Opens preferences & sprite defaults. |
@@ -55,6 +55,8 @@ Stamp actions can be triggered for the **Primary Stamp** (prefix `Asemode`), **S
 ---
 
 ## 2. Bundled Retro Font Specifications
+
+Official release builds include all 18 fonts; source builds include the 11 default fonts. Only fonts installed in the current build appear in the library.
 
 | Font ID | Display Name | Native Cell Size |
 | :--- | :--- | :--- |

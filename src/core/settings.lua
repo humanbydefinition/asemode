@@ -43,14 +43,27 @@ local function validBackground(value)
   return U.isHexColor(value)
 end
 
----Check whether an entry represents a valid available font choice.
+---Check whether an entry has a valid font choice shape.
 ---@param font any Font catalog entry to validate.
----@return boolean valid True if font is valid and available.
+---@return boolean valid True if the value has a font choice shape.
 local function validFontChoice(font)
-  return font
-    and font.available ~= false
-    and type(font.id) == "string"
-    and (font.kind == "user" or font.kind == "bundled")
+  return font and type(font.id) == "string" and (font.kind == "user" or font.kind == "bundled")
+end
+
+---Check whether a font choice exists in the installed font catalog.
+---@param library table Font library with a catalog method.
+---@param font any Font catalog entry to validate.
+---@return boolean valid True if the font is installed and selectable.
+local function catalogFontChoice(library, font)
+  if not validFontChoice(font) then
+    return false
+  end
+  for _, entry in ipairs(library:catalog()) do
+    if entry.id == font.id and entry.kind == font.kind then
+      return true
+    end
+  end
+  return false
 end
 
 ---Create the default settings for a new sprite.
@@ -97,7 +110,7 @@ function M.read(preferences, library)
     type(saved.fontId) == "string" and (saved.fontKind == "bundled" or saved.fontKind == "user")
   then
     for _, entry in ipairs(library:catalog()) do
-      if entry.id == saved.fontId and entry.kind == saved.fontKind and entry.available ~= false then
+      if entry.id == saved.fontId and entry.kind == saved.fontKind then
         result.fontId, result.fontKind = entry.id, entry.kind
         return result, false
       end
@@ -126,7 +139,7 @@ function M.validate(preferences, library, field, value)
     current.fontId, current.fontKind = saved.fontId, saved.fontKind
   end
   if field == "font" then
-    if not validFontChoice(value) then
+    if not catalogFontChoice(library, value) then
       return false, "Choose a library font"
     end
     current.fontId, current.fontKind = value.id, value.kind

@@ -45,13 +45,9 @@ async function run(theme, temp, plan) {
 	const output = join(temp, theme);
 	await mkdir(profile);
 	await mkdir(output);
-	const authorizedFiles = [
-		...(await collectLuaFiles(currentDir)),
-		join(root, 'src/core/util.lua'),
-		join(root, 'src/unicode/names.lua'),
-	];
+	const authorizedFiles = [...(await collectLuaFiles(currentDir)), ...(await collectLuaFiles(join(root, 'src')))];
 	const permissions = authorizedFiles
-		.map((path) => `${createHash('sha1').update(path).digest('hex')} = 6`)
+		.map((path) => `${createHash('sha1').update(path).digest('hex')} = 15`)
 		.join('\n');
 	await writeFile(
 		join(profile, 'aseprite.ini'),
@@ -83,7 +79,12 @@ async function run(theme, temp, plan) {
 	child.on('error', () => {
 		exited = -1;
 	});
-	const deadline = Date.now() + 180000;
+	const configuredTimeout = Number(process.env.ASEMODE_SCREENSHOT_TIMEOUT_MS);
+	const timeoutMs =
+		Number.isFinite(configuredTimeout) && configuredTimeout > 0
+			? configuredTimeout
+			: Math.max(180000, plan.screenshots.length * 4500);
+	const deadline = Date.now() + timeoutMs;
 	try {
 		while (Date.now() < deadline) {
 			await new Promise((done) => setTimeout(done, 300));

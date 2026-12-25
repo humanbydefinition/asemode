@@ -326,10 +326,7 @@ return function(test)
     local previousApp, previousMouseButton, previousRectangle = app, MouseButton, Rectangle
     app = {
       pixelColor = { TILE_XFLIP = 1, TILE_YFLIP = 2, TILE_DFLIP = 4 },
-      fs = {
-        filePath = require("tests.pure.filesystem").filePath,
-        joinPath = require("tests.pure.filesystem").joinPath,
-      },
+      fs = require("tests.pure.filesystem"),
     }
     MouseButton = { LEFT = 1, RIGHT = 2 }
     Rectangle = makeRect
@@ -937,10 +934,7 @@ return function(test)
     local previousApp, previousMouseButton, previousRectangle = app, MouseButton, Rectangle
     app = {
       pixelColor = { TILE_XFLIP = 1, TILE_YFLIP = 2, TILE_DFLIP = 4 },
-      fs = {
-        filePath = require("tests.pure.filesystem").filePath,
-        joinPath = require("tests.pure.filesystem").joinPath,
-      },
+      fs = require("tests.pure.filesystem"),
     }
     MouseButton = { LEFT = 1, RIGHT = 2 }
     Rectangle = makeRect

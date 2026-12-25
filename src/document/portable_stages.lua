@@ -86,11 +86,7 @@ function M.new(deps)
     end
     plan.layerVariantsSplit = split
     if plan.layerVariantsSplit then
-      deps.diagnostic(
-        plan,
-        "LAYER_VARIANTS",
-        "Some source layers were split to preserve font or blend changes."
-      )
+      deps.diagnostic(plan, "LAYER_VARIANTS", "Some layers split for font or blend changes.")
     end
     if target.mode == "new" then
       U.check(
@@ -121,11 +117,22 @@ function M.new(deps)
       doneMaskSteps = doneMaskSteps + math.max(before, #font.job.glyphs)
       for _, variant in ipairs(font.variants) do
         local mask = font.job.masks[font.glyphs[variant.glyphKey]]
-        if variant.orientation ~= 0 then
-          mask = deps.transforms.renderMask(mask, variant.orientation, checkpoint)
+        if deps.profile.renderVariantImage then
+          variant.image = deps.profile.renderVariantImage(
+            font.job.profile,
+            mask,
+            variant.foregroundRGBA,
+            variant.backgroundRGBA,
+            variant.orientation,
+            checkpoint
+          )
+        else
+          if variant.orientation ~= 0 then
+            mask = deps.transforms.renderMask(mask, variant.orientation, checkpoint)
+          end
+          variant.image =
+            deps.profile.colorize(mask, variant.foregroundRGBA, variant.backgroundRGBA, checkpoint)
         end
-        variant.image =
-          deps.profile.colorize(mask, variant.foregroundRGBA, variant.backgroundRGBA, checkpoint)
         doneMaskSteps = doneMaskSteps + 1
         checkpoint(
           "Colorizing cells...",

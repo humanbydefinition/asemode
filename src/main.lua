@@ -132,7 +132,7 @@ function init(plugin)
     },
     {
       "AsemodeFont",
-      "Fonts..",
+      "Fonts & Tilesets..",
       function()
         controller.font:importFont()
       end,

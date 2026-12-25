@@ -479,7 +479,7 @@ return function(test)
   test("segment renderer converts quadratic and cubic segments in order", function()
     local oldImage, oldColor, oldMode = Image, Color, ColorMode
     local calls = {}
-    local gc = { antialias = false }
+    local gc = { antialias = true }
     local function record(name)
       return function(_, ...)
         calls[#calls + 1] = { name = name, args = { ... } }
@@ -517,7 +517,7 @@ return function(test)
       originX = 0,
       baseline = 50,
       scale = 1,
-      antialias = false,
+      antialias = true,
     }
     Render.mask(glyph, profile)
     Image, Color, ColorMode = oldImage, oldColor, oldMode
@@ -539,5 +539,7 @@ return function(test)
     eq(calls[7], "cubicTo", 20, 30, 40, 30, 60, 50)
     assert(calls[8].name == "closePath")
     assert(calls[9].name == "fill")
+    -- Legacy profiles can still carry the old antialias setting.
+    assert(gc.antialias == false)
   end)
 end
