@@ -959,7 +959,7 @@ function M.regrid(sprite, jobs, width, height, allowClipping, allowHidden)
   end
   for _, entry in ipairs(Profile.profiles(sprite)) do
     local index = Profile.index(sprite, entry.id)
-    oldProfiles[#oldProfiles + 1] = index.masks
+    oldProfiles[#oldProfiles + 1] = { id = entry.id, masks = index.masks }
   end
   local ok, err = pcall(function()
     app.transaction("Regrid Textmode Sprite", function()
@@ -994,7 +994,7 @@ function M.regrid(sprite, jobs, width, height, allowClipping, allowHidden)
         end
       end
       Remap.cels(sprite, descriptors)
-      local replacementMasks = {}
+      local replacementProfileIds = {}
       for _, data in ipairs(oldLayers) do
         local defaultId = replacements[data.id]
         local targetIndex = Profile.index(sprite, defaultId)
@@ -1016,7 +1016,7 @@ function M.regrid(sprite, jobs, width, height, allowClipping, allowHidden)
         end
         StampState.replaceProfiles(data.layer, nextStamps)
         for targetId in pairs(Model.layerProfiles(sprite, data.layer)) do
-          replacementMasks[Profile.index(sprite, targetId).masks] = true
+          replacementProfileIds[targetId] = true
           StampState.reconcileLayer(sprite, data.layer, targetId)
         end
       end
@@ -1024,9 +1024,9 @@ function M.regrid(sprite, jobs, width, height, allowClipping, allowHidden)
       if not target.mixed then
         Model.resizeBackgrounds(target.backgrounds, target.width, target.height)
       end
-      for _, ts in ipairs(oldProfiles) do
-        if not replacementMasks[ts] then
-          sprite:deleteTileset(ts)
+      for _, entry in ipairs(oldProfiles) do
+        if not replacementProfileIds[entry.id] then
+          sprite:deleteTileset(entry.masks)
         end
       end
       sprite:deleteTileset(oldPaint)

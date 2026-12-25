@@ -355,24 +355,25 @@ function M.new(options)
     end
     local managed = hostModes:isManagedLayerActive()
     local sprite, layer = self:active()
+    local editable = sprite ~= nil and pcall(Model.editable, sprite, layer, app.frame)
     hostModes:syncTick(managed, stamps:hasPendingColors())
     self:bindSprite(sprite)
-    if sprite then
+    if editable then
       if self:isBusy() then
         return
       end
       stamps:ensureActive()
       stamps:syncNative()
+      stamps:tickPendingColors(sprite, layer)
     end
-    stamps:tickPendingColors(sprite, layer)
     hostModes:retryIfPending(managed)
-    if sprite then
+    if editable then
       stamps:syncNative()
       if not stamps:hasPendingColors() then
         stamps:persist()
         stamps:flushDeferred(sprite)
       end
-    else
+    elseif not sprite then
       stamps:clearOwner()
     end
   end
@@ -416,7 +417,9 @@ function M.new(options)
       if state.suppressionDepth == 0 and not self:isBusy() then
         if hostModes:isManagedLayerActive() then
           hostModes:enter()
-          stamps:ensureActive()
+          if sprite and pcall(Model.editable, sprite, layer, app.frame) then
+            stamps:ensureActive()
+          end
         elseif hostModes:hasActiveContext() then
           hostModes:leave(false)
         else
