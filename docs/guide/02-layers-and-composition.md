@@ -13,16 +13,15 @@ Asemode features a **hybrid layer architecture**, allowing you to combine standa
 Add new textmode layers to any RGB sprite at any time via **Sprite > Asemode > Add Textmode Layer..** (Command: `AsemodeLayer`).
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../images/screenshots/dark/add-layer.png">
-  <source media="(prefers-color-scheme: light)" srcset="../images/screenshots/light/add-layer.png">
-  <img alt="Add Textmode Layer dialog showing font selector, font size, and antialias rendering checkbox." src="../images/screenshots/dark/add-layer.png" width="480">
+  <source media="(prefers-color-scheme: dark)" srcset="../images/screenshots/dark/font.png">
+  <source media="(prefers-color-scheme: light)" srcset="../images/screenshots/light/font.png">
+  <img alt="Fonts &amp; Tilesets dialog showing the selected font and Add layer action." src="../images/screenshots/dark/font.png" width="480">
 </picture>
 
-- **Font:** Choose any bundled retro font or installed user font. Each textmode layer can use a different typeface.
+- **Font:** Choose any installed bundled retro font or user font. Each textmode layer can use a different typeface.
 - **Font sizing:** In an Asemode document, **Fit to cells** fits the font to the existing cells by default. Select **Custom** to set the font size yourself. Cell dimensions are shared by the document.
 - **Cell dimensions:** When adding the first textmode layer to an ordinary RGB sprite, choose a font size and use automatic or custom cell dimensions.
-- **Rendering:** Check **Antialias outlines** if desired.
-- **Action:** Click **Add layer**. To change an existing text layer's font, use **Sprite > Asemode > Fonts..**.
+- **Action:** Click **Add layer**. To change an existing text layer's font, use **Sprite > Asemode > Fonts & Tilesets..**.
 
 ---
 

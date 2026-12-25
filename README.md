@@ -2,7 +2,7 @@
 
 <div align="center">
 
-![Asemode sample](docs/images/readme-header.png)
+![Asemode banner](docs/images/readme-banner.png)
 
 <table align="center">
   <tr>
@@ -36,7 +36,7 @@ Bring artwork into Asemode as a Textmode Document (`.textmode.json`):
 - Import JSON exports from [textmode.js](https://github.com/humanbydefinition/textmode.js) sketches using [textmode.export.js](https://github.com/humanbydefinition/textmode.export.js).
 - Import JSON exports from the [Textmode Overlay browser extension](https://extension.textmode.art/).
 
-Asemode imports `textmode.document` and uses version 4 and later.
+Asemode imports `textmode.document` 4.0.0 and 4.1.0, and exports 4.1.0.
 
 ## Requirements
 

@@ -35,7 +35,7 @@ The Asemode panel edits the active textmode layer. Each textmode layer is a nati
 | **00** | [Getting Started](00-getting-started.md) | System requirements, installation, and creating your first 40×25 textmode canvas. |
 | **01** | [Panel & Drawing Workflow](01-panel-and-drawing.md) | Dual stamps, independent ink and cell colors, stamp flips/rotations, and the Unicode glyph browser. |
 | **02** | [Layers & Composition](02-layers-and-composition.md) | Mixing textmode and pixel art layers, per-layer fonts, cell clipboard actions, and search-and-replace. |
-| **03** | [Fonts & Typography](03-fonts-and-typography.md) | 18 bundled retro fonts, importing custom TrueType/OpenType (.ttf/.otf) fonts, metrics previews, and library management. |
+| **03** | [Fonts & Typography](03-fonts-and-typography.md) | Installed bundled retro fonts, importing custom TrueType/OpenType (.ttf/.otf) fonts, metrics previews, and library management. |
 | **04** | [Canvas, Grids & Regridding](04-canvas-and-grids.md) | Character cell dimensions vs. canvas pixels, regridding without content loss, and canvas size safety. |
 | **05** | [Portable Interchange](05-portable-interchange.md) | Exporting and importing `.textmode.json` v4 documents with `create.textmode.art`, `export.textmode.art`, and `textmode.js`. |
 | **06** | [Native Operation Guards](06-native-guards-and-safety.md) | How Asemode protects character-cell data from destructive raster operations, with safe alternative workflows. |

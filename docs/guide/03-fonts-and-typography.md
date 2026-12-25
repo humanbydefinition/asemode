@@ -4,13 +4,13 @@
 
 ---
 
-Typography is the core visual engine of textmode art. Asemode pairs **18 bundled retro pixel typefaces** with an extensible **TrueType/OpenType font importer**, allowing you to bring classic or custom typefaces into your artwork.
+Typography is the core visual engine of textmode art. Asemode pairs a curated catalog of **18 bundled retro pixel typefaces**—11 in source builds and all 18 in official release builds—with an extensible **TrueType/OpenType font importer**, allowing you to bring classic or custom typefaces into your artwork.
 
 ---
 
 ## 1. Bundled Retro Font Catalog
 
-Asemode comes pre-packaged with curated pixel fonts representing retro computing platforms and modern textmode art:
+Asemode comes pre-packaged with curated pixel fonts representing retro computing platforms and modern textmode art. Official release builds include all 18 fonts; source builds include the 11 default fonts. Only fonts installed in the current build appear in the library.
 
 | Font Identifier | Display Name | Native Cell Size |
 | :--- | :--- | :--- |
@@ -48,15 +48,15 @@ Inspect character specimens, author attributions, and licenses for any font unde
 
 ## 2. Managing Fonts
 
-Open the font manager via **Sprite > Asemode > Fonts..** (Command: `AsemodeFont`).
+Open the font manager via **Sprite > Asemode > Fonts & Tilesets..** (Command: `AsemodeFont`).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../images/screenshots/dark/font.png">
   <source media="(prefers-color-scheme: light)" srcset="../images/screenshots/light/font.png">
-  <img alt="Fonts dialog Library tab with font selector, author, sizing controls, and action buttons." src="../images/screenshots/dark/font.png" width="540">
+  <img alt="Fonts &amp; Tilesets dialog showing the asset list, live specimen preview, sizing controls, and action buttons." src="../images/screenshots/dark/font.png" width="540">
 </picture>
 
-The **Library** tab lists registered bundled and user fonts. Select a font to see its author and available source links, then add a layer or replace the active layer's font.
+The manager lists installed bundled and user fonts and tilesets. Select a font to see its author and available source links, then add a layer or replace the active layer's font.
 
 When you add a layer to an Asemode document or replace a layer's font, the document's cell dimensions stay the same. **Fit to cells** selects a font size for those dimensions without stretching the font. It starts with the current layer's font size when replacing a font, or the cell height when adding a layer. It reduces the size only if the layer's characters would extend outside their cells. For a new or empty layer, it checks common characters instead.
 
@@ -68,27 +68,47 @@ Select **Custom** to choose the font size yourself. The preview reports the sele
 
 Asemode turns static TrueType (`.ttf`) and OpenType (`.otf`) fonts into glyphs for your character cells. Variable fonts, color fonts, font collections (`.ttc`), and WOFF files are not supported; choose a regular `.ttf` or `.otf` file.
 
-1. In the Fonts dialog, switch to the **Upload .ttf/.otf** tab.
+1. Open the library manager via **Sprite > Asemode > Fonts & Tilesets..**.
+2. Click **+ Font..** to open the **Import Font** dialog.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../images/screenshots/dark/font-upload.png">
   <source media="(prefers-color-scheme: light)" srcset="../images/screenshots/light/font-upload.png">
-  <img alt="Fonts dialog Upload .ttf/.otf tab with a file picker, display name, author, and Save to Library option." src="../images/screenshots/dark/font-upload.png" width="540">
+  <img alt="Import Font dialog with a font file picker, glyph preview deck, preview sizing controls, display name, and Save to Library button." src="../images/screenshots/dark/font-upload.png" width="540">
 </picture>
 
-2. Choose a `.ttf` or `.otf` file using the **Font file** file picker.
-3. Configure font properties and rasterization parameters. Scroll down in the dialog if the sizing and action controls are not visible:
-   - **Display name:** Enter an identifier for the font.
-   - **Save to Library:** Keep checked to persist the font in your user font catalog.
-   - **Font sizing:** For an existing Asemode document, use **Fit to cells** or select **Custom** to choose a font size. For an ordinary RGB sprite, choose a font size and automatic or custom cell dimensions.
-   - **Rendering:** Toggle **Antialias outlines** if desired.
-4. Click **Add layer** to compile the font and open the metrics preview.
+3. Choose a `.ttf` or `.otf` file using the **Font file** file picker.
+4. Enter a **Display name** for the saved font.
+5. Optionally adjust **Font size** (default `8`) to inspect glyph metrics and natural cell dimensions in the preview. Cell width and height are derived from the font at that size; this setting applies to the preview only and is not stored with the font.
+6. Click **Save to Library**. The font is added to your user font catalog. If the same font is already in the Library, Asemode keeps its existing name and shows a notice.
+
+The Import Font dialog only installs fonts into the Library. To apply a library font to artwork, select it in **Fonts & Tilesets..** and click **Add layer..** or **Replace layer font..**.
+
+The **+ Tileset..** button opens the matching library-only **Import Tileset** dialog. Choose a sheet, configure slicing and the optional `.char` map, set a display name, and click **Save to Library**.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../images/screenshots/dark/tileset-import.png">
+  <source media="(prefers-color-scheme: light)" srcset="../images/screenshots/light/tileset-import.png">
+  <img alt="Import Tileset dialog showing a sprite sheet with slice grid lines, magnified tile loupe, .char map picker, grid dimensions, and Save to Library button." src="../images/screenshots/dark/tileset-import.png" width="540">
+</picture>
+
+Choose **Color-remapped (monochrome)** to draw tiles with the character and cell colors, using the textmode brightness threshold. Choose **Native tile colors (RGBA)** to use the colors and transparency from the image.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../images/screenshots/dark/font-tileset.png">
+  <source media="(prefers-color-scheme: light)" srcset="../images/screenshots/light/font-tileset.png">
+  <img alt="Fonts &amp; Tilesets dialog with a user tileset selected, displaying its RGBA checkerboard specimen and Color mode selector." src="../images/screenshots/dark/font-tileset.png" width="540">
+</picture>
+
+You can import a Playscii tileset by choosing its image and original `.char` file. Asemode uses the columns and rows declared in the file. The filename in the header identifies the intended image, so you can also select a renamed copy. When you select a plain-grid map, enter the slice dimensions for the image.
+
+For Playscii maps, the first occurrence of each character keeps its original key. Asemode assigns a Unicode private-use key to each repeated or unlabeled tile. Every tile stays available in the glyph browser, including artwork marked with a space in the map. Hover over the sheet in the import preview to see the key assigned to a tile.
 
 ---
 
 ## 4. Font Metrics Preview & Clipping Diagnostics
 
-Before finalizing an import, Asemode analyzes character cell bounds and displays the **Font Metrics Preview**:
+When you add a layer or replace a layer's font from the manager, Asemode analyzes character cell bounds and displays the **Font Metrics Preview**:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../images/screenshots/dark/font-metrics-preview.png">
@@ -102,7 +122,15 @@ If a glyph's outline bounds extend beyond its cell, the preview shows pixels out
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../images/screenshots/dark/font-metrics-preview-clipping.png">
   <source media="(prefers-color-scheme: light)" srcset="../images/screenshots/light/font-metrics-preview-clipping.png">
-  <img alt="Font Metrics Preview showing orange glyph pixels outside the cell boundaries." src="../images/screenshots/dark/font-metrics-preview-clipping.png" width="520">
+  <img alt="Font Metrics Preview showing missing glyph summary and orange glyph pixels outside the cell boundaries." src="../images/screenshots/dark/font-metrics-preview-clipping.png" width="520">
+</picture>
+
+When you apply a tileset, **Font Metrics Preview** displays the tileset name, color mode, and sample tiles within their full cell bounds:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../images/screenshots/dark/font-metrics-preview-tileset.png">
+  <source media="(prefers-color-scheme: light)" srcset="../images/screenshots/light/font-metrics-preview-tileset.png">
+  <img alt="Font Metrics Preview for a native-color tileset showing tile samples and full-cell bounds." src="../images/screenshots/dark/font-metrics-preview-tileset.png" width="520">
 </picture>
 
 > [!WARNING]
@@ -112,12 +140,12 @@ If a glyph's outline bounds extend beyond its cell, the preview shows pixels out
 
 ## 5. User Font Management
 
-Click **Manage user fonts..** in the Fonts dialog to view your saved user fonts, rename one, or remove it from the local Library:
+Click **Manage..** in the Fonts & Tilesets manager to view your saved user fonts and tilesets, rename one, or remove it from the local Library:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../images/screenshots/dark/manage-user-fonts-populated.png">
   <source media="(prefers-color-scheme: light)" srcset="../images/screenshots/light/manage-user-fonts-populated.png">
-  <img alt="Manage User Fonts dialog showing a user font selector, display name, Library usage, Rename and Remove buttons." src="../images/screenshots/dark/manage-user-fonts-populated.png" width="520">
+  <img alt="Manage User Library dialog showing saved user fonts and tilesets, live specimen preview, display name, Library usage, and Rename and Remove buttons." src="../images/screenshots/dark/manage-user-fonts-populated.png" width="520">
 </picture>
 
 Select a font from **User font** to edit its **Display name**, then click **Rename** to save the new name. Click **Remove** and confirm to remove the font from the local Library. This does not remove font data already embedded in existing sprites or the original font file.

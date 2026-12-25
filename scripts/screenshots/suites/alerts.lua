@@ -22,6 +22,10 @@ return function(ctx)
     harness:emitBeforeCommand("Rotate", { angle = "90" })
   end, 1)
 
+  harness:captureAlert("alert-flip-error", function()
+    harness:emitBeforeCommand("Flip", { orientation = "horizontal" })
+  end, 1)
+
   harness:captureAlert("alert-stamp-state-busy", function()
     harness:emitBeforeCommand("SaveFile", {})
   end, 1)

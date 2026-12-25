@@ -121,6 +121,24 @@ function M.new(options)
     end
   end
 
+  function harness:waitUntil(predicate, label, maxTicks)
+    self:recordProgress("waitUntil:" .. tostring(label or "condition"))
+    for _ = 1, (maxTicks or 200) do
+      if predicate() then
+        return true
+      end
+      self:wait(1)
+    end
+    error("Timed out waiting for: " .. tostring(label or "condition"))
+  end
+
+  function harness:waitIdle(controller, label, maxTicks)
+    self:wait(2)
+    return self:waitUntil(function()
+      return not controller.tasks:isActive()
+    end, label or "background task", maxTicks or 300)
+  end
+
   function harness:deriveDialogTitle(id, proxy)
     local spec = assert(self.catalogById[id], "Unknown screenshot ID: " .. tostring(id))
     local header = assert(proxy._title, "Dialog is missing a title for: " .. tostring(id))
@@ -287,12 +305,97 @@ function M.new(options)
         self.dialog:modify({ id = id, option = tostring(value) })
       elseif kind == "selected" then
         self.dialog:modify({ id = id, selected = not not value })
+      elseif kind == "color" then
+        self.dialog:modify({ id = id, color = value })
       else
         self.dialog:modify({ id = id, text = tostring(value) })
       end
-      if self.dialog.changes[id] then
-        self.dialog.changes[id]()
+      if kind == "selected" and self.dialog.clicks[id] then
+        self.dialog.clicks[id]()
       end
+      if self.dialog.changes[id] then
+        if kind == "color" then
+          self.dialog.changes[id]({ color = value })
+        else
+          self.dialog.changes[id]()
+        end
+      end
+      return self
+    end
+
+    function handle:canvasClick(canvasId, x, y, button)
+      local handlers = assert(
+        self.dialog.canvases[canvasId],
+        string.format(
+          "Missing canvas id '%s' in dialog '%s'",
+          tostring(canvasId),
+          tostring(self.dialog._title)
+        )
+      )
+      local ev = { x = x, y = y, button = button or (MouseButton and MouseButton.LEFT or 1) }
+      if handlers.onmousedown then
+        handlers.onmousedown(ev)
+      end
+      if handlers.onmouseup then
+        handlers.onmouseup(ev)
+      end
+      self.dialog:repaint()
+      harness:wait(1)
+      return self
+    end
+
+    function handle:canvasHover(canvasId, x, y)
+      local handlers = assert(
+        self.dialog.canvases[canvasId],
+        string.format(
+          "Missing canvas id '%s' in dialog '%s'",
+          tostring(canvasId),
+          tostring(self.dialog._title)
+        )
+      )
+      if handlers.onmousemove then
+        handlers.onmousemove({ x = x, y = y })
+      end
+      self.dialog:repaint()
+      harness:wait(1)
+      return self
+    end
+
+    function handle:canvasKey(canvasId, code)
+      local handlers = assert(
+        self.dialog.canvases[canvasId],
+        string.format(
+          "Missing canvas id '%s' in dialog '%s'",
+          tostring(canvasId),
+          tostring(self.dialog._title)
+        )
+      )
+      if handlers.onkeydown then
+        handlers.onkeydown({
+          code = code,
+          key = code,
+          stopPropagation = function() end,
+        })
+      end
+      self.dialog:repaint()
+      harness:wait(1)
+      return self
+    end
+
+    function handle:canvasWheel(canvasId, x, y, deltaY)
+      local handlers = assert(
+        self.dialog.canvases[canvasId],
+        string.format(
+          "Missing canvas id '%s' in dialog '%s'",
+          tostring(canvasId),
+          tostring(self.dialog._title)
+        )
+      )
+      if handlers.onwheel then
+        handlers.onwheel({ x = x, y = y, deltaY = deltaY })
+      end
+      self.dialog:repaint()
+      harness:wait(1)
       return self
     end
 
@@ -341,6 +444,26 @@ function M.new(options)
 
     function handle:isOpen(controller)
       return controller.openDialogs[self.dialog] ~= nil
+    end
+
+    function handle:labelText(id)
+      return self.dialog.labels[id]
+    end
+
+    function handle:isVisible(id)
+      local v = self.dialog.visibilities[id]
+      if v == nil then
+        return true
+      end
+      return v
+    end
+
+    function handle:isEnabled(id)
+      local e = self.dialog.enabledStates[id]
+      if e == nil then
+        return true
+      end
+      return e
     end
 
     function handle:close()
@@ -566,7 +689,8 @@ function M.new(options)
   Dialog = function(dialogOptions)
     local title = type(dialogOptions) == "table" and dialogOptions.title or dialogOptions
     local native = nativeDialog(dialogOptions)
-    local buttons, changes, widgetKinds, tabs, tabOrder = {}, {}, {}, {}, {}
+    local buttons, clicks, changes, canvases, widgetKinds, labels, visibilities, enabledStates, tabs, tabOrder =
+      {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
     local activeTabId, activeTabText = nil, nil
     local proxy = {
       _title = tostring(title or ""),
@@ -580,11 +704,26 @@ function M.new(options)
         if key == "buttons" then
           return buttons
         end
+        if key == "clicks" then
+          return clicks
+        end
         if key == "changes" then
           return changes
         end
+        if key == "canvases" then
+          return canvases
+        end
         if key == "widgetKinds" then
           return widgetKinds
+        end
+        if key == "labels" then
+          return labels
+        end
+        if key == "visibilities" then
+          return visibilities
+        end
+        if key == "enabledStates" then
+          return enabledStates
         end
         if key == "activeTabId" then
           return activeTabId
@@ -597,8 +736,30 @@ function M.new(options)
           return value
         end
         return function(_, arg)
-          if key == "label" and type(arg) == "table" and arg.id == "progress" then
-            proxy._hasProgressLabel = true
+          if key == "label" and type(arg) == "table" and arg.id then
+            labels[arg.id] = tostring(arg.text or "")
+            if arg.id == "progress" then
+              proxy._hasProgressLabel = true
+            end
+          end
+          if key == "modify" and type(arg) == "table" and arg.id then
+            if arg.text ~= nil then
+              labels[arg.id] = tostring(arg.text)
+            end
+            if arg.visible ~= nil then
+              visibilities[arg.id] = arg.visible
+            end
+            if arg.enabled ~= nil then
+              enabledStates[arg.id] = arg.enabled
+            end
+          end
+          if type(arg) == "table" and arg.id then
+            if arg.visible ~= nil and key ~= "modify" then
+              visibilities[arg.id] = arg.visible
+            end
+            if arg.enabled ~= nil and key ~= "modify" then
+              enabledStates[arg.id] = arg.enabled
+            end
           end
           if key == "canvas" and type(arg) == "table" and arg.id == "progressBar" then
             proxy._hasProgressBar = true
@@ -610,6 +771,16 @@ function M.new(options)
           if key == "button" and type(arg) == "table" and arg.onclick then
             buttons[arg.id or arg.text] = arg.onclick
           end
+          if key == "canvas" and type(arg) == "table" and arg.id then
+            canvases[arg.id] = {
+              onmousedown = arg.onmousedown,
+              onmousemove = arg.onmousemove,
+              onmouseup = arg.onmouseup,
+              onwheel = arg.onwheel,
+              onkeydown = arg.onkeydown,
+              ondblclick = arg.ondblclick,
+            }
+          end
           if type(arg) == "table" and arg.id then
             if key == "file" then
               widgetKinds[arg.id] = "file"
@@ -617,6 +788,11 @@ function M.new(options)
               widgetKinds[arg.id] = "combobox"
             elseif key == "check" or key == "radio" then
               widgetKinds[arg.id] = "selected"
+              if arg.onclick then
+                clicks[arg.id] = arg.onclick
+              end
+            elseif key == "color" then
+              widgetKinds[arg.id] = "color"
             elseif key == "entry" or key == "number" then
               widgetKinds[arg.id] = "text"
             end
