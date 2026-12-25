@@ -47,6 +47,17 @@ function M.defaultStamps(indexOrGlyphs, includeMissingSecond)
   return primary, secondary
 end
 
+---Return the default foreground and background RGBA colors for a font profile.
+---@param profile table? Font or tileset profile metadata.
+---@return string fg Foreground RGBA color.
+---@return string bg Background RGBA color.
+function M.defaultStampColors(profile)
+  if M.isNativeColor(profile) then
+    return "#ffffffff", "#00000000"
+  end
+  return "#ffffffff", "#000000ff"
+end
+
 ---Discard the cached font profile index.
 function M.invalidate()
   cached = nil

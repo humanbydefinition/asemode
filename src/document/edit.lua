@@ -402,16 +402,113 @@ function M.missing(sprite, layer, id, frames)
   return result
 end
 
----Create default-color variants for a profile's primary and secondary stamps.
----@param sprite Sprite Document containing the profile.
----@param id string Font profile identifier.
-local function warmDefaultStamps(sprite, id)
-  local primary, secondary = Profile.defaultStamps(Profile.index(sprite, id))
-  if primary then
-    Profile.variant(sprite, id, primary, "#ffffffff", "#00000000")
-    if secondary then
-      Profile.variant(sprite, id, secondary, "#ffffffff", "#00000000")
+---Resolve and persist primary and secondary stamps for a replacement target profile.
+---@param sprite Sprite Document containing the layer.
+---@param layer Layer Text layer to update.
+---@param targetId string Installed target font profile identifier.
+---@param preferred? table Optional preferred stamp snapshot.
+---@param previousStates? table<string, table> Saved stamp states captured before pruning.
+local function seedTargetStamps(sprite, layer, targetId, preferred, previousStates)
+  local index = Profile.index(sprite, targetId)
+  local defaultPrimary, defaultSecondary = Profile.defaultStamps(index)
+  if not defaultPrimary then
+    return
+  end
+  local existing = StampState.read(layer, targetId)
+  if existing and not preferred then
+    StampState.reconcileLayer(sprite, layer, targetId)
+    return
+  end
+
+  local native = Profile.isNativeColor(index.profile)
+  local defaultFg, defaultBg = Profile.defaultStampColors(index.profile)
+  local validMask = pc.TILE_XFLIP | pc.TILE_YFLIP | pc.TILE_DFLIP
+
+  local function supportedGlyph(glyph)
+    local entry = type(glyph) == "string" and index.glyphs[glyph] or nil
+    return entry and entry.meta and not entry.meta.renderFallback and glyph or nil
+  end
+
+  local function sanitizeFlags(flags)
+    if math.type(flags) == "integer" and flags >= 0 and (flags & ~validMask) == 0 then
+      return flags
     end
+    return 0
+  end
+
+  local fallbackState
+  if not preferred and previousStates then
+    for _, state in pairs(previousStates) do
+      fallbackState = state
+      break
+    end
+  end
+
+  local primaryFg, primaryBg = defaultFg, defaultBg
+  local secondaryFg, secondaryBg = defaultFg, defaultBg
+  if not native then
+    if preferred and U.isHexColor(preferred.fg) and U.isHexColor(preferred.bg) then
+      primaryFg, primaryBg = preferred.fg, preferred.bg
+      secondaryFg = U.isHexColor(preferred.secondaryFg) and preferred.secondaryFg or primaryFg
+      secondaryBg = U.isHexColor(preferred.secondaryBg) and preferred.secondaryBg or primaryBg
+    elseif fallbackState and fallbackState.primary then
+      primaryFg, primaryBg = fallbackState.primary.fg, fallbackState.primary.bg
+      if fallbackState.secondary then
+        secondaryFg, secondaryBg = fallbackState.secondary.fg, fallbackState.secondary.bg
+      else
+        secondaryFg, secondaryBg = primaryFg, primaryBg
+      end
+    end
+  end
+
+  local keptPrimary = preferred and supportedGlyph(preferred.glyph) or nil
+  local primaryGlyph = keptPrimary or defaultPrimary
+  local primaryFlags = keptPrimary and sanitizeFlags(preferred.flags) or 0
+  local primaryEmpty = preferred and preferred.primaryEmpty == true or nil
+
+  local keptSecondary = preferred and supportedGlyph(preferred.bgGlyph) or nil
+  local secondaryGlyph = keptSecondary or defaultSecondary or primaryGlyph
+  local secondaryFlags = keptSecondary and sanitizeFlags(preferred.bgFlags) or 0
+
+  local targetState = {
+    primary = {
+      glyph = primaryGlyph,
+      fg = primaryFg,
+      bg = primaryBg,
+      flags = primaryFlags,
+      empty = primaryEmpty,
+    },
+    secondary = {
+      glyph = secondaryGlyph,
+      fg = secondaryFg,
+      bg = secondaryBg,
+      flags = secondaryFlags,
+    },
+  }
+
+  if not targetState.primary.empty then
+    Profile.orientedTile(
+      sprite,
+      targetId,
+      targetState.primary.glyph,
+      targetState.primary.fg,
+      targetState.primary.bg,
+      targetState.primary.flags
+    )
+  end
+  Profile.orientedTile(
+    sprite,
+    targetId,
+    targetState.secondary.glyph,
+    targetState.secondary.fg,
+    targetState.secondary.bg,
+    targetState.secondary.flags
+  )
+
+  local byProfile = StampState.readAll(layer)
+  if byProfile then
+    byProfile[targetId] = targetState
+    StampState.replaceProfiles(layer, byProfile)
   end
 end
 
@@ -463,9 +560,9 @@ local function applyFontReplacement(sprite, layer, targetId, options)
     Profile.ensureCharacters(sprite, targetId, options.missing)
     Remap.cels(sprite, options.descriptors)
     options.afterRemap()
+    local previousStates = StampState.readAll(layer)
     pruneStampProfiles(sprite, layer)
-    warmDefaultStamps(sprite, targetId)
-    StampState.reconcileLayer(sprite, layer, targetId)
+    seedTargetStamps(sprite, layer, targetId, options.stamps, previousStates)
     if hasUnusedProfiles(sprite, options.previousIds) then
       Migrate.compactSharedPaint(sprite)
     end
@@ -478,7 +575,8 @@ end
 ---@param layer Layer Text layer to update.
 ---@param frames integer[] Frames to change.
 ---@param targetId string Installed target font profile identifier.
-function M.replaceCelsFont(sprite, layer, frames, targetId)
+---@param stamps? table Optional preferred stamp snapshot to carry into the target profile.
+function M.replaceCelsFont(sprite, layer, frames, targetId, stamps)
   local numbers = frameNumbers(layer, frames)
   U.check(#numbers > 0, "Select at least one frame")
   Model.editable(sprite, layer, numbers[1])
@@ -511,6 +609,7 @@ function M.replaceCelsFont(sprite, layer, frames, targetId)
     missing = missing,
     descriptors = descriptors,
     previousIds = previousIds,
+    stamps = stamps,
     afterRemap = function()
       for _, number in ipairs(numbers) do
         local cel = celsByFrame[number]
@@ -551,7 +650,8 @@ end
 ---@param sprite Sprite Document to update.
 ---@param layer Layer Text layer to update.
 ---@param id string Target profile identifier.
-function M.replaceFont(sprite, layer, id)
+---@param stamps? table Optional preferred stamp snapshot to carry into the target profile.
+function M.replaceFont(sprite, layer, id, stamps)
   Model.editable(sprite, layer)
   Validate.requireValid(sprite, layer)
   local missing = M.missing(sprite, layer, id)
@@ -572,6 +672,7 @@ function M.replaceFont(sprite, layer, id)
     missing = missing,
     descriptors = descriptors,
     previousIds = previousIds,
+    stamps = stamps,
     afterRemap = function()
       for _, cel in ipairs(layer.cels) do
         Profile.bindCel(cel, id, id)
@@ -953,24 +1054,72 @@ function M.hasLayer(sprite, layer)
   return false
 end
 
----Return the active frame or selected frames on the active layer.
+---Check whether two layer references represent the same layer.
+---@param candidate Layer? First layer.
+---@param target Layer? Second layer.
+---@return boolean same True when both layers match by reference or UUID.
+local function isSameLayer(candidate, target)
+  if candidate == target then
+    return true
+  end
+  if candidate and target and candidate.uuid and target.uuid then
+    return candidate.uuid == target.uuid
+  end
+  return false
+end
+
+---Return the active frame or selected frames on the active layer, and whether
+---the selection covers the entire layer.
 ---@param layer Layer Target layer.
+---@param sprite Sprite? Owning sprite.
 ---@return integer[] frames Sorted frame numbers.
-function M.selectedFrames(layer)
+---@return boolean wholeLayer True when replacement should update the entire layer.
+function M.selectedFrames(layer, sprite)
+  sprite = sprite or (layer and layer.sprite) or app.sprite
+  local totalFrames = sprite and sprite.frames and #sprite.frames or 1
   local frames, seen = {}, {}
   local rangeType = rawget(_G, "RangeType")
   local range = app.range
-  if range and rangeType and range.type == rangeType.CELS then
-    for _, cel in ipairs(range.cels or {}) do
-      local sameLayer = cel.layer == layer
-      if not sameLayer and cel.layer and layer.uuid then
-        sameLayer = cel.layer.uuid == layer.uuid
+  if range and rangeType then
+    if rangeType.LAYERS and range.type == rangeType.LAYERS then
+      for _, candidate in ipairs(range.layers or {}) do
+        if isSameLayer(candidate, layer) then
+          for i = 1, totalFrames do
+            frames[i] = i
+          end
+          return frames, true
+        end
       end
-      if sameLayer then
-        local number = U.frameNumber(cel.frame)
+    elseif rangeType.FRAMES and range.type == rangeType.FRAMES then
+      for _, frame in ipairs(range.frames or {}) do
+        local number = U.frameNumber(frame)
         if not seen[number] then
           seen[number] = true
           frames[#frames + 1] = number
+        end
+      end
+    elseif rangeType.CELS and range.type == rangeType.CELS then
+      for _, cel in ipairs(range.cels or {}) do
+        if isSameLayer(cel.layer, layer) then
+          local number = U.frameNumber(cel.frame)
+          if not seen[number] then
+            seen[number] = true
+            frames[#frames + 1] = number
+          end
+        end
+      end
+      if #frames == 0 and range.layers and range.frames then
+        for _, candidate in ipairs(range.layers) do
+          if isSameLayer(candidate, layer) then
+            for _, frame in ipairs(range.frames) do
+              local number = U.frameNumber(frame)
+              if not seen[number] then
+                seen[number] = true
+                frames[#frames + 1] = number
+              end
+            end
+            break
+          end
         end
       end
     end
@@ -979,7 +1128,8 @@ function M.selectedFrames(layer)
     frames[1] = app.frame and U.frameNumber(app.frame) or 1
   end
   table.sort(frames)
-  return frames
+  local wholeLayer = totalFrames <= 1 or #frames >= totalFrames
+  return frames, wholeLayer
 end
 
 ---Check whether the selected cels link to cels outside the target scope.
