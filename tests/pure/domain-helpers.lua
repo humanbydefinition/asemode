@@ -143,6 +143,14 @@ return function(test)
     document.frames[1].durationMs = 0.5
     local result = Import.read(JSON.stringify(document))
     assert(not result.ok and result.error.code == "INVALID_DURATION")
+    local legacyBytes = Import.read("TMP2compressed-project")
+    assert(not legacyBytes.ok and legacyBytes.error.code == "UNSUPPORTED_FORMAT")
+    assert(legacyBytes.error.message:find("Create", 1, true))
+    assert(legacyBytes.error.message:find("Textmode Document", 1, true))
+    local legacyJson = Import.read('{"format":"create.textmode.art.project","version":1}')
+    assert(not legacyJson.ok and legacyJson.error.code == "UNSUPPORTED_FORMAT")
+    assert(legacyJson.error.path == "$.format")
+    assert(legacyJson.error.message:find("Textmode Document", 1, true))
     document.frames[1].durationMs = 100
     local validated = Import.read(JSON.stringify(document))
     assert(validated.ok)
@@ -257,6 +265,8 @@ return function(test)
     for _, event in ipairs(events) do
       if event.id == "AsemodeFont" then
         assert(event.title == "Fonts & Tilesets..")
+      elseif event.id == "AsemodeImport" then
+        assert(event.title == "Import Textmode Document..")
       end
     end
     events[8].onclick()

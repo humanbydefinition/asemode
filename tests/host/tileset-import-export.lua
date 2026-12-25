@@ -97,6 +97,33 @@ assert(exportedLayer.tileset.id == URSA_TILESET_ID)
 assert(exportedLayer.tileset.colorMode == "remap")
 assert(exportedLayer.cells.rows[1][1].character == "A")
 assert(exportedLayer.cells.rows[1][2].character == "\u{E000}")
+local tilesetCompact = Export.export(sprite, layer, 1, {
+  target = "all",
+  frames = "all",
+  pretty = false,
+  createdAt = "2026-12-24T00:00:00Z",
+  generatorVersion = "1.3.0",
+})
+local tilesetFormatted = Export.export(sprite, layer, 1, {
+  target = "all",
+  frames = "all",
+  pretty = true,
+  createdAt = "2026-12-24T00:00:00Z",
+  generatorVersion = "1.3.0",
+})
+assert(not tilesetCompact.text:find("\n", 1, true))
+assert(tilesetFormatted.text:sub(-1) == "\n")
+local tilesetCompactParsed = Import.read(tilesetCompact.text)
+local tilesetFormattedParsed = Import.read(tilesetFormatted.text)
+assert(tilesetCompactParsed.ok and tilesetFormattedParsed.ok)
+assert(tilesetCompactParsed.document.frames[1].layers[1].tileset.id == URSA_TILESET_ID)
+assert(tilesetCompactParsed.document.frames[1].layers[1].tileset.colorMode == "remap")
+assert(tilesetCompactParsed.document.frames[1].layers[1].cells.rows[1][1].character == "A")
+assert(tilesetCompactParsed.document.frames[1].layers[1].cells.rows[1][2].character == "\u{E000}")
+assert(
+  JSON.stringify(tilesetCompactParsed.document) == JSON.stringify(tilesetFormattedParsed.document),
+  "compact and formatted tileset documents must decode equally"
+)
 sprite:close()
 
 -- 1a. Re-import with bundled UrsaFont SFNT alias (remap mode): substitutes[1] = false must succeed!
@@ -125,6 +152,26 @@ local plan = Import.prepareImport(
 local reimported = Import.commitImport(plan, { allowClipping = true })
 assert(#Validate.run(reimported.sprite) == 0)
 reimported.sprite:close()
+
+-- 1c. Re-import the compact .textmode export with the exact user tileset match.
+local compactMatchedJob =
+  library:job(ursaUserEntry, { cellWidth = 16, cellHeight = 16, colorMode = "remap" })
+local compactPlan = Import.prepareImport(
+  tilesetCompactParsed.document,
+  { jobs = { compactMatchedJob }, substitutes = { false } },
+  { mode = "new" }
+)
+local compactReimported = Import.commitImport(compactPlan, { allowClipping = true })
+assert(#Validate.run(compactReimported.sprite) == 0)
+local compactReexport = Export.export(
+  compactReimported.sprite,
+  compactReimported.layers[1],
+  1,
+  { target = "all", frames = "all", pretty = false }
+)
+assert(compactReexport.document.frames[1].layers[1].tileset.id == URSA_TILESET_ID)
+assert(compactReexport.document.frames[1].layers[1].tileset.colorMode == "remap")
+compactReimported.sprite:close()
 
 -- 2. Custom uploaded PNG without .char (auto-assigned) in NATIVE RGBA color mode
 local candidate = Loader.inspectTileset(fixturePng, nil, {
