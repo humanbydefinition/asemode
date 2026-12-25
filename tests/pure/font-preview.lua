@@ -1,6 +1,6 @@
 return function(test)
   local Preview = require("src.ui.font_preview")
-  local Metrics = require("src.core.metrics")
+  local Metrics = require("src.fonts.metrics")
   local profile = {
     kind = "truetype",
     cellWidth = 8,

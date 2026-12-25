@@ -4,8 +4,8 @@ local Loader = require("src.fonts.loader")
 local Tileset = require("src.fonts.tileset")
 local Model = require("src.document.model")
 local Profile = require("src.document.profile")
-local Settings = require("src.core.settings")
-local RecentHistory = require("src.core.recent_history")
+local Settings = require("src.session.settings")
+local RecentHistory = require("src.session.recent_history")
 
 local M = {}
 

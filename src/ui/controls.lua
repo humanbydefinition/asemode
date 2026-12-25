@@ -30,6 +30,68 @@ function M.addAlignedLabel(d, id, text, width, visible)
   })
 end
 
+---Add the shared 12x12 warning triangle icon canvas to a dialog.
+---@param dialog Dialog Destination dialog.
+---@param id? string Widget ID.
+---@param label? string Dialog row label.
+---@param visible? boolean Initial visibility.
+---@return Dialog dialog
+function M.addWarningIcon(dialog, id, label, visible)
+  return dialog:canvas({
+    id = id,
+    label = label,
+    width = 12,
+    height = 12,
+    hexpand = false,
+    vexpand = false,
+    autoscaling = true,
+    visible = visible,
+    onpaint = function(ev)
+      local gc = ev.context
+      local colors = gc.theme.color
+      gc.color = colors.window_face
+      gc:fillRect(Rectangle(0, 0, gc.width, gc.height))
+      Theme.paintWarningTriangle(gc, 0, 0, colors.window_face, colors.text)
+    end,
+  })
+end
+
+---Create a cached `modifyIfChanged` helper that avoids redundant `dialog:modify()` calls.
+---@param dialog Dialog Target Aseprite dialog.
+---@return fun(id: string, visible?: boolean, enabled?: boolean, extra?: table): boolean modifyIfChanged
+---@return table state `{ visible = table<string, boolean>, enabled = table<string, boolean> }`
+function M.createModifyCache(dialog)
+  local state = { visible = {}, enabled = {} }
+  local function modifyIfChanged(id, visible, enabled, extra)
+    local patch = {}
+    local changed = false
+    local layoutChanged = false
+    if visible ~= nil and state.visible[id] ~= visible then
+      state.visible[id] = visible
+      patch.visible = visible
+      changed = true
+      layoutChanged = true
+    end
+    if enabled ~= nil and state.enabled[id] ~= enabled then
+      state.enabled[id] = enabled
+      patch.enabled = enabled
+      changed = true
+    end
+    if extra then
+      for k, v in pairs(extra) do
+        patch[k] = v
+        changed = true
+      end
+    end
+    if changed then
+      patch.id = id
+      dialog:modify(patch)
+    end
+    return layoutChanged
+  end
+  return modifyIfChanged, state
+end
+
 ---Create helpers for adding and updating dialog controls.
 ---@return table controls Dialog control helpers.
 function M.new()

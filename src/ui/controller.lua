@@ -11,29 +11,22 @@ local TaskRunner = require("src.ui.task_runner")
 local Drawing = require("src.session.drawing")
 local Projects = require("src.session.projects")
 local GlyphBrowser = require("src.ui.glyph_browser")
-local UsedGlyphs = require("src.document.used_glyphs")
+local UsedWatcher = require("src.session.used_watcher")
 local ToolRail = require("src.ui.tool_rail")
-local Settings = require("src.core.settings")
-local RecentHistory = require("src.core.recent_history")
+local Settings = require("src.session.settings")
+local RecentHistory = require("src.session.recent_history")
 local Theme = require("src.ui.theme")
 local SettingsDialog = require("src.ui.settings_dialog")
 local PanelGeometry = require("src.ui.panel_geometry")
-local Guards = require("src.ui.guards")
-local DialogRegistry = require("src.ui.dialog_registry")
+local DialogManager = require("src.ui.dialog_manager")
 local M = {}
 
 local GRID_CELL_DEFAULT = Settings.GRID_CELL_DEFAULT
 local DOCUMENT_HEADER_HEIGHT = 14
 local RECENTLY_USED = "Recently used"
-local USED_ALL_FRAMES = "Most used: all frames"
-local USED_CURRENT_FRAME = "Most used: current frame"
-
----Check whether a group dropdown option selects a Used-glyphs view.
----@param option? string Selected option in the category dropdown.
----@return boolean isUsed True when option selects a Used-glyphs view.
-local function isUsedGroup(option)
-  return option == USED_ALL_FRAMES or option == USED_CURRENT_FRAME
-end
+local USED_ALL_FRAMES = UsedWatcher.ALL_FRAMES
+local USED_CURRENT_FRAME = UsedWatcher.CURRENT_FRAME
+local isUsedGroup = UsedWatcher.isUsedGroup
 
 ---Split the unified workspace canvas into left glyph viewport and right tool rail rectangles.
 ---@param width number Total workspace canvas width.
@@ -59,11 +52,17 @@ function M.new(plugin, options)
   local self = {
     plugin = plugin,
     library = library,
-    openDialogs = {},
-    dialogs = {},
     dirty = true,
     panelBounds = PanelGeometry.fromPreferences(plugin.preferences.panelBounds),
   }
+  self.dialogManager = DialogManager.new({
+    onThemeTimerChange = function(timer)
+      self.themeTimer = timer
+    end,
+  })
+  self.openDialogs = self.dialogManager.openDialogs
+  self.dialogs = self.dialogManager.dialogs
+  self.singletons = self.dialogManager.singletons
   self.projects = Projects.new()
 
   self.tasks = options.tasks
@@ -138,88 +137,40 @@ function M.new(plugin, options)
     end,
   })
 
-  -- Sprite changes do not identify cells. Keep the old result visible while a
-  -- new read-only scan runs, and never publish a result from an older change.
+  self.usedWatcher = UsedWatcher.new({
+    active = function()
+      return self.drawing:active()
+    end,
+    isUsageUnchanged = function()
+      return self.drawing:isUsageUnchanged()
+    end,
+    scrollRow = function()
+      return self.browser:scrollRow()
+    end,
+    onDirty = function()
+      self.dirty = true
+    end,
+    onComplete = function(scroll)
+      self.pendingUsedScroll = scroll
+    end,
+    onStateChange = function(state)
+      self.used = state
+    end,
+  })
+
   function self:invalidateUsed()
-    local used = self.used
-    if not used then
-      return
-    end
-    used.generation = used.generation + 1
-    if used.result then
-      used.scroll = self.browser:scrollRow()
-    end
-    if used.task then
-      used.task:cancel()
-    end
-    used.task, used.error = nil, nil
-    used.stale = true
-    self.dirty = true
+    self.usedWatcher:invalidate()
   end
 
   function self:closeUsed()
-    local used = self.used
-    if not used then
-      return
-    end
-    if used.task then
-      used.task:cancel()
-    end
-    if used.sprite and used.sprite.isValid and used.listener then
-      used.sprite.events:off(used.listener)
-    end
-    self.used = nil
+    self.usedWatcher:close()
   end
 
   function self:tickUsed()
     if not self.panel then
       return
     end
-    local mode = self.panel.data.group or "All characters"
-    if not isUsedGroup(mode) then
-      self:closeUsed()
-      return
-    end
-    local sprite, layer = self.drawing:active()
-    local frame = mode == USED_CURRENT_FRAME and app.frame and app.frame.frameNumber or nil
-    local used = self.used
-    if not used or used.sprite ~= sprite or used.layer ~= layer or used.frame ~= frame then
-      self:closeUsed()
-      used = { sprite = sprite, layer = layer, frame = frame, generation = 0 }
-      self.used = used
-      if sprite then
-        used.listener = sprite.events:on("change", function(ev)
-          if not self.drawing:isUsageUnchanged() or (ev and ev.fromUndo) then
-            self:invalidateUsed()
-          end
-        end)
-      end
-      self.dirty = true
-    end
-    if not sprite or not layer then
-      return
-    end
-    if not used.task and (not used.result or used.stale) and not used.error then
-      used.task = UsedGlyphs.new(sprite, layer, frame)
-      used.taskGeneration = used.generation
-    end
-    if used.task then
-      local task, generation = used.task, used.taskGeneration
-      local ok, done = pcall(function()
-        return task:step(6)
-      end)
-      if self.used ~= used or used.task ~= task or generation ~= used.generation then
-        return
-      end
-      if not ok then
-        used.task, used.result, used.error = nil, nil, U.cleanError(done)
-        self.dirty = true
-      elseif done then
-        used.result, used.task, used.stale = task.result, nil, false
-        self.pendingUsedScroll = used.scroll
-        self.dirty = true
-      end
-    end
+    self.usedWatcher:tick(self.panel.data.group or "All characters")
   end
   self.rail = ToolRail.new({
     stampClickTarget = function()
@@ -415,9 +366,53 @@ function M.new(plugin, options)
     end
   end
 
-  Guards.install(self)
+  ---Report recurring background errors without opening modal dialogs.
+  ---@param run function Background callback.
+  ---@return function guarded Callback that logs distinct errors.
+  function self:backgroundGuard(run)
+    local lastError, running
+    return function(...)
+      if running or self.errorDialogOpen then
+        return
+      end
+      running = true
+      local args = { ... }
+      local ok, err = xpcall(function()
+        return run(table.unpack(args))
+      end, debug.traceback)
+      running = false
+      if not ok then
+        local trace = tostring(err)
+        local message = trace:match("^[^\n]*") or trace
+        if message ~= lastError then
+          print("[Asemode background error]\n" .. trace)
+          lastError = message
+        end
+      else
+        lastError = nil
+      end
+    end
+  end
 
-  DialogRegistry.install(self)
+  ---Focus and bring an open singleton dialog to front if already active.
+  ---@param key string Singleton dialog identifier.
+  ---@return boolean focused Whether an existing dialog was found and focused.
+  function self:focusDialog(key)
+    return self.dialogManager:focus(key)
+  end
+
+  ---Create and track a dialog, including close and theme callbacks.
+  ---@param title string Dialog title.
+  ---@param dialogOptions table? Host dialog options; updated with title and close handler.
+  ---@return Dialog dialog Tracked host dialog.
+  function self:dialog(title, dialogOptions)
+    return self.dialogManager:open(title, dialogOptions)
+  end
+
+  ---Repaint open dialogs when the host theme changes.
+  function self:refreshTheme()
+    self.dialogManager:refreshTheme()
+  end
 
   ---Request default panel positioning when no saved bounds exist.
   function self:positionPanelAtLeftSidebar()
@@ -455,26 +450,7 @@ function M.new(plugin, options)
   ---@param left string Left-aligned label.
   ---@param right string Right-aligned label.
   function self:paintAlignedLabels(ev, left, right)
-    local gc = ev.context
-    local gap = left ~= "" and right ~= "" and 8 or 0
-    local available = math.max(0, gc.width - gap)
-    local leftWidth, rightWidth = gc:measureText(left).width, gc:measureText(right).width
-    if leftWidth + rightWidth > available then
-      local half = available // 2
-      local leftLimit = math.min(leftWidth, math.max(half, available - rightWidth))
-      left = Theme.fitText(gc, left, leftLimit)
-      right = Theme.fitText(gc, right, available - gc:measureText(left).width)
-    end
-    local rightSize = gc:measureText(right)
-    local lineSize = gc:measureText(left .. " " .. right)
-    local y = math.max(0, (gc.height - lineSize.height) // 2)
-    gc.color = gc.theme.color.window_face
-    gc:fillRect(Rectangle(0, 0, gc.width, gc.height))
-    gc.color = gc.theme.color.text
-    gc:fillText(left, 0, y)
-    if right ~= "" then
-      gc:fillText(right, gc.width - rightSize.width, y)
-    end
+    Theme.paintSplitHeader(ev.context, left, right)
   end
 
   ---Paint the active layer and font labels.
@@ -653,9 +629,9 @@ function M.new(plugin, options)
           self.usedTimer:stop()
           self.usedTimer = nil
         end
-        if self.usedSiteListener then
-          app.events:off(self.usedSiteListener)
-          self.usedSiteListener = nil
+        if self.panelSiteListener then
+          app.events:off(self.panelSiteListener)
+          self.panelSiteListener = nil
         end
         self.browser:clear()
         self.rail:clear()
@@ -669,8 +645,7 @@ function M.new(plugin, options)
     self.lastPanelSprite, self.lastPanelLayer = app.sprite, app.layer
     self.lastPanelFrame = app.frame and app.frame.frameNumber or nil
     self.groupOptionsKey = nil
-    self.usedSiteListener = app.events:on("sitechange", function()
-      local used = self.used
+    self.panelSiteListener = app.events:on("sitechange", function()
       local currentFrame = app.frame and app.frame.frameNumber or nil
       if
         app.sprite ~= self.lastPanelSprite
@@ -681,16 +656,7 @@ function M.new(plugin, options)
         self.lastPanelSprite, self.lastPanelLayer = app.sprite, app.layer
         self.lastPanelFrame = currentFrame
       end
-      if
-        used
-        and (
-          app.sprite ~= used.sprite
-          or app.layer ~= used.layer
-          or (used.frame and used.frame ~= currentFrame)
-        )
-      then
-        self:closeUsed()
-      end
+      self.usedWatcher:onSiteChange(app.sprite, app.layer, currentFrame)
     end)
     self.lastGroup = "All characters"
     self.recentSnapshot = nil
@@ -929,16 +895,12 @@ function M.new(plugin, options)
       self.usedTimer:stop()
       self.usedTimer = nil
     end
-    if self.usedSiteListener then
-      app.events:off(self.usedSiteListener)
-      self.usedSiteListener = nil
+    if self.panelSiteListener then
+      app.events:off(self.panelSiteListener)
+      self.panelSiteListener = nil
     end
     self.tasks:close()
     self.drawing:close()
-    if self.themeTimer then
-      self.themeTimer:stop()
-      self.themeTimer = nil
-    end
     if self.timer then
       self.timer:stop()
       self.timer = nil
@@ -948,13 +910,7 @@ function M.new(plugin, options)
         self:savePanelBounds(self.panel.bounds)
       end)
     end
-    local dialogs = self.dialogs
-    self.dialogs = {}
-    for _, d in ipairs(dialogs) do
-      pcall(function()
-        d:close()
-      end)
-    end
+    self.dialogManager:closeAll()
     self.panel = nil
     Profile.invalidate()
   end

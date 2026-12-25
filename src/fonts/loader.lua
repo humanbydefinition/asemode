@@ -1,5 +1,5 @@
 local U = require("src.core.util")
-local Metrics = require("src.core.metrics")
+local Metrics = require("src.fonts.metrics")
 local Parser = require("src.fonts.parser")
 local Render = require("src.fonts.render")
 local Resources = require("src.fonts.resources")
@@ -17,7 +17,10 @@ local Repertoire = require("src.fonts.repertoire")
 local Identity = require("src.fonts.identity")
 local Charmap = require("src.fonts.charmap")
 local Tileset = require("src.fonts.tileset")
-local M = {}
+local M = {
+  bundledTilesets = BundledTilesets,
+  tilesetResources = TilesetResources,
+}
 
 ---Build a font preparation job from raw SFNT font bytes.
 ---@param bytes string Binary font file contents.
@@ -129,15 +132,6 @@ function M.candidate(candidate, name, options, source)
     options,
     candidate.font
   )
-end
-
----Inspect a font file and prepare its glyph rendering job.
----@param path string Font file path.
----@param options table? Font measurement and glyph options.
----@return AsemodeFontJob job Incremental font rendering job.
-function M.vector(path, options)
-  local candidate = M.inspect(path)
-  return M.candidate(candidate, candidate.name, options)
 end
 
 ---Prepare a font job from a saved library resource.
@@ -412,8 +406,7 @@ function M.tilesetCandidate(source)
   local characters = Charmap.resolve(map, layout.columns, layout.count)
   local sheetRgba = Tileset.imageToRgba(image, source.palette)
   local tilePixels = Tileset.sliceTiles(sheetRgba, width, layout, source.checkpoint)
-  local baseName = U.basename(imagePath):gsub("%.[A-Za-z0-9]+$", "")
-  local displayName = Names.clean(baseName) or "Untitled Tileset"
+  local displayName = Names.fallback(imagePath, "Untitled Tileset")
   local portableTileset = Identity.identifyTileset(
     layout.tileWidth,
     layout.tileHeight,
@@ -660,183 +653,6 @@ function M.ensureCharacters(job, keys)
     end
   end
   return missing
-end
-
----Parse and validate a bitmap character map.
----@param value string|table UTF-8 text, JSON, or mapping entries.
----@return string[] keys Unique character keys in sheet order.
-function M.mapping(value)
-  if type(value) == "string" then
-    value = value:gsub("^\239\187\191", "")
-    if value:match("^%s*[%[{]") then
-      local decoded = U.decode(value)
-      value = decoded.glyphs or decoded.map or decoded
-    else
-      value = U.characters(value:gsub("[\r\n]", ""))
-    end
-  end
-  U.check(type(value) == "table" and #value > 0, "Provide a UTF-8 character map or JSON array")
-  local result, seen = {}, {}
-  for _, entry in ipairs(value) do
-    local key = type(entry) == "table" and (entry.glyphKey or entry.character) or entry
-    U.check(
-      type(key) == "string" and #U.characters(key) == 1,
-      "Each mapping entry must contain one Unicode character"
-    )
-    local cp = utf8.codepoint(key)
-    U.check(
-      cp >= 32 and not (cp >= 127 and cp < 160),
-      "Character maps cannot contain control characters"
-    )
-    U.check(not seen[key], "Duplicate character in mapping: " .. key)
-    seen[key] = true
-    result[#result + 1] = key
-  end
-  return result
-end
-
----Prepare a bitmap font job from an image sheet and character map.
----@param path string Image sheet path.
----@param mapping string|table Character map or atlas manifest.
----@param options table? Cell size, margins, spacing, and mask mode.
----@return AsemodeFontJob job Incremental bitmap rendering job.
-function M.bitmap(path, mapping, options)
-  options = options or {}
-  local w = U.integer(options.cellWidth or 8, "Cell width", 1, 512)
-  local h = U.integer(options.cellHeight or 8, "Cell height", 1, 512)
-  local margin = U.integer(options.margin or 0, "Margin", 0, 1024)
-  local spacing = U.integer(options.spacing or 0, "Spacing", 0, 1024)
-  local sheet = Image({ fromFile = path })
-  U.check(
-    sheet and sheet.colorMode == ColorMode.RGB,
-    "Use an RGBA PNG sheet (convert indexed sheets to RGB first)"
-  )
-  U.check(
-    (sheet.width - margin * 2 + spacing) % (w + spacing) == 0
-      and (sheet.height - margin * 2 + spacing) % (h + spacing) == 0,
-    "Sheet dimensions contain partial cells"
-  )
-  local cols = (sheet.width - margin * 2 + spacing) // (w + spacing)
-  local rows = (sheet.height - margin * 2 + spacing) // (h + spacing)
-  local manifest
-  if type(mapping) == "string" and mapping:match("^%s*{") then
-    manifest = U.decode(mapping)
-  end
-  local keys = M.mapping(mapping)
-  local declared = manifest
-    and manifest.format == "asemode-atlas"
-    and manifest.version == 1
-    and manifest.glyphCount == #keys
-    and manifest.columns == cols
-    and manifest.rows == rows
-    and manifest.cellWidth == w
-    and manifest.cellHeight == h
-  U.check(
-    cols > 0
-      and rows > 0
-      and (
-        #keys == cols * rows or (declared and #keys > (rows - 1) * cols and #keys <= cols * rows)
-      ),
-    "Character-map length must match the sheet (or an explicit Asemode final-row glyphCount)"
-  )
-  local glyphs = {}
-  for i, key in ipairs(keys) do
-    local entry = declared and manifest.glyphs and manifest.glyphs[i]
-    local fallback
-    if type(entry) == "table" then
-      fallback = entry.renderFallback
-    end
-    U.check(fallback == nil or fallback == "space", "Invalid atlas fallback marker")
-    glyphs[#glyphs + 1] = {
-      glyphKey = key,
-      codePoint = utf8.codepoint(key),
-      advance = w,
-      xMin = 0,
-      xMax = w,
-      yMin = 0,
-      yMax = h,
-      offsetX = 0,
-      sheetIndex = i - 1,
-      renderFallback = fallback,
-    }
-    if fallback then
-      for y = 0, h - 1 do
-        for x = 0, w - 1 do
-          local ox, oy =
-            margin + ((i - 1) % cols) * (w + spacing), margin + ((i - 1) // cols) * (h + spacing)
-          U.check(
-            app.pixelColor.rgbaA(sheet:getPixel(ox + x, oy + y)) == 0,
-            "Atlas fallback mask must be blank"
-          )
-        end
-      end
-      glyphs[#glyphs].xMax, glyphs[#glyphs].yMax = 0, 0
-    end
-  end
-  local profile = {
-    schemaVersion = 1,
-    kind = "bitmap",
-    name = U.basename(path),
-    sourcePath = path,
-    sourceHash = U.hash(sheet.bytes),
-    cellWidth = w,
-    cellHeight = h,
-    naturalWidth = w,
-    naturalHeight = h,
-    baseline = h,
-    originX = 0,
-    pixelSize = h,
-    scale = 1,
-    unitsPerEm = h,
-    clippedGlyphs = 0,
-    margin = margin,
-    spacing = spacing,
-    maskMode = options.maskMode or "alpha",
-  }
-  return M.withBitmap(
-    { profile = profile, glyphs = glyphs },
-    sheet,
-    cols,
-    margin,
-    spacing,
-    options.maskMode or "alpha"
-  )
-end
-
--- Keep bitmap rendering incremental without holding an editor cel or document open.
----Create an incremental mask-rendering job for a bitmap sheet.
----@param job table Font profile and mapped glyphs.
----@param sheet Image Source image sheet.
----@param cols integer Number of sheet columns.
----@param margin integer Sheet margin in pixels.
----@param spacing integer Spacing between cells.
----@param mode string Mask mode, including luminance or alpha.
----@return AsemodeFontJob job Incremental bitmap rendering job.
-function M.withBitmap(job, sheet, cols, margin, spacing, mode)
-  local profile = job.profile
-  local pc = app.pixelColor
-  return M.job(profile, job.glyphs, function(glyph)
-    local index = glyph.sheetIndex
-    local image = Image(profile.cellWidth, profile.cellHeight, ColorMode.RGB)
-    local ox = margin + (index % cols) * (profile.cellWidth + spacing)
-    local oy = margin + (index // cols) * (profile.cellHeight + spacing)
-    for y = 0, image.height - 1 do
-      for x = 0, image.width - 1 do
-        local pixel = sheet:getPixel(ox + x, oy + y)
-        local alpha = pc.rgbaA(pixel)
-        if mode == "luminance" then
-          alpha = math.floor(
-            alpha
-                * (pc.rgbaR(pixel) * 0.2126 + pc.rgbaG(pixel) * 0.7152 + pc.rgbaB(pixel) * 0.0722)
-                / 255
-              + 0.5
-          )
-        end
-        image:drawPixel(x, y, alpha == 0 and 0 or pc.rgba(255, 255, 255, alpha))
-      end
-    end
-    return image
-  end)
 end
 
 return M

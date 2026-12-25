@@ -25,7 +25,7 @@ end
 ---@param offset integer 0-based INDEX offset within the reader slice.
 ---@return string[] items INDEX entry byte strings.
 ---@return integer nextOffset 0-based offset just past the INDEX.
-function M.parseIndex(reader, offset)
+local function parseIndex(reader, offset)
   local count = reader:u16(offset)
   if count == 0 then
     return {}, offset + 2
@@ -51,7 +51,31 @@ function M.parseIndex(reader, offset)
   return items, pos + offsets[count] - 1
 end
 
----Decode one CFF number from a byte string.
+---Decode common compact CFF integer operands (bytes 28 and 32..254).
+---@param data string Bytes to decode from.
+---@param pos integer 1-based position of the first byte.
+---@param label string Context label for truncation errors.
+---@return number? value Decoded integer, or nil when the byte is not a compact integer.
+---@return integer? nextPos 1-based position just past the number.
+local function compactNumber(data, pos, label)
+  local b = data:byte(pos)
+  if b >= 32 and b <= 246 then
+    return b - 139, pos + 1
+  elseif b >= 247 and b <= 250 then
+    local b2 = data:byte(pos + 1)
+    U.check(b2 ~= nil, "Truncated " .. label)
+    return (b - 247) * 256 + b2 + 108, pos + 2
+  elseif b >= 251 and b <= 254 then
+    local b2 = data:byte(pos + 1)
+    U.check(b2 ~= nil, "Truncated " .. label)
+    return -(b - 251) * 256 - b2 - 108, pos + 2
+  elseif b == 28 then
+    U.check(pos + 2 <= #data, "Truncated " .. label)
+    return string.unpack(">i2", data, pos + 1), pos + 3
+  end
+end
+
+---Decode one CFF DICT number from a byte string.
 ---@param data string Bytes to decode from.
 ---@param pos integer 1-based position of the number's first byte.
 ---@return number value Decoded number.
@@ -59,19 +83,9 @@ end
 local function dictNumber(data, pos)
   local b = data:byte(pos)
   U.check(b ~= nil, "Truncated CFF DICT")
-  if b >= 32 and b <= 246 then
-    return b - 139, pos + 1
-  elseif b >= 247 and b <= 250 then
-    local b2 = data:byte(pos + 1)
-    U.check(b2 ~= nil, "Truncated CFF DICT number")
-    return (b - 247) * 256 + b2 + 108, pos + 2
-  elseif b >= 251 and b <= 254 then
-    local b2 = data:byte(pos + 1)
-    U.check(b2 ~= nil, "Truncated CFF DICT number")
-    return -(b - 251) * 256 - b2 - 108, pos + 2
-  elseif b == 28 then
-    U.check(pos + 2 <= #data, "Truncated CFF DICT number")
-    return string.unpack(">i2", data, pos + 1), pos + 3
+  local compact, nextPos = compactNumber(data, pos, "CFF DICT number")
+  if compact ~= nil then
+    return compact, nextPos
   elseif b == 29 then
     U.check(pos + 4 <= #data, "Truncated CFF DICT number")
     return string.unpack(">i4", data, pos + 1), pos + 5
@@ -102,9 +116,6 @@ local function dictNumber(data, pos)
         end
       end
     end
-  elseif b == 255 then
-    U.check(pos + 4 <= #data, "Truncated CFF DICT number")
-    return string.unpack(">i4", data, pos + 1) / 65536, pos + 5
   end
   error("Invalid CFF DICT operand byte " .. tostring(b), 2)
 end
@@ -112,7 +123,7 @@ end
 ---Parse a CFF DICT byte string into operator operands.
 ---@param data string DICT bytes.
 ---@return table dict Operands keyed by operator (integer, or "12:n" for escapes).
-function M.parseDict(data)
+local function parseDict(data)
   local dict, stack, pos = {}, {}, 1
   while pos <= #data do
     local b = data:byte(pos)
@@ -169,12 +180,12 @@ end
 ---@return table private Parsed private dict with subrs and widths.
 local function parsePrivate(reader, size, offset)
   U.check(size > 0 and offset >= 0, "Invalid CFF Private DICT")
-  local dict = M.parseDict(bytes(reader, offset, size))
+  local dict = parseDict(bytes(reader, offset, size))
   local subrs = {}
   local subrsOffset = operand(dict, 19)
   if subrsOffset ~= nil then
     U.check(subrsOffset == math.floor(subrsOffset) and subrsOffset >= 0, "Invalid CFF Subrs offset")
-    subrs = M.parseIndex(reader, offset + subrsOffset)
+    subrs = parseIndex(reader, offset + subrsOffset)
   end
   return {
     subrs = subrs,
@@ -225,13 +236,13 @@ function M.attach(font, tables)
   local headerSize = reader:u8(2)
   U.check(headerSize >= 4 and headerSize <= reader.length, "Invalid CFF header")
   local pos = headerSize
-  local _, afterName = M.parseIndex(reader, pos)
+  local _, afterName = parseIndex(reader, pos)
   local topDicts
-  topDicts, pos = M.parseIndex(reader, afterName)
+  topDicts, pos = parseIndex(reader, afterName)
   U.check(#topDicts == 1, "Invalid CFF Top DICT INDEX")
-  local _, afterString = M.parseIndex(reader, pos)
-  local globalSubrs = M.parseIndex(reader, afterString)
-  local top = M.parseDict(topDicts[1])
+  local _, afterString = parseIndex(reader, pos)
+  local globalSubrs = parseIndex(reader, afterString)
+  local top = parseDict(topDicts[1])
   local charstringType = operand(top, "12:6", 2)
   U.check(charstringType == 2, "Unsupported CFF CharstringType; use Type 2 charstrings")
   local charStringsOffset = operand(top, 17)
@@ -239,7 +250,7 @@ function M.attach(font, tables)
     charStringsOffset ~= nil and charStringsOffset == math.floor(charStringsOffset),
     "Missing CFF CharStrings"
   )
-  local charStrings = M.parseIndex(reader, charStringsOffset)
+  local charStrings = parseIndex(reader, charStringsOffset)
   U.check(#charStrings == font.glyphCount, "CFF CharStrings count does not match glyph count")
   local charsetOffset = operand(top, 15, 0)
   if charsetOffset ~= nil and charsetOffset > 2 then
@@ -248,10 +259,10 @@ function M.attach(font, tables)
 
   local fds, fdSelect = {}, nil
   if operand(top, "12:36") ~= nil then
-    local fdArray = M.parseIndex(reader, operand(top, "12:36"))
+    local fdArray = parseIndex(reader, operand(top, "12:36"))
     U.check(#fdArray > 0, "Invalid CFF FDArray")
     for i, fdDictBytes in ipairs(fdArray) do
-      local fdDict = M.parseDict(fdDictBytes)
+      local fdDict = parseDict(fdDictBytes)
       local private = fdDict[18]
       U.check(private and #private >= 2, "Missing CFF Font DICT Private")
       fds[i] = { private = parsePrivate(reader, private[1], private[2]) }
@@ -271,49 +282,12 @@ function M.attach(font, tables)
   ---@return number value Decoded number.
   ---@return integer nextPos Position just past the number.
   local function charstringNumber(data, pos)
+    local compact, nextPos = compactNumber(data, pos, "charstring")
+    if compact ~= nil then
+      return compact, nextPos
+    end
     local b = data:byte(pos)
-    if b >= 32 and b <= 246 then
-      return b - 139, pos + 1
-    elseif b >= 247 and b <= 250 then
-      U.check(pos + 1 <= #data, "Truncated charstring")
-      return (b - 247) * 256 + data:byte(pos + 1) + 108, pos + 2
-    elseif b >= 251 and b <= 254 then
-      U.check(pos + 1 <= #data, "Truncated charstring")
-      return -(b - 251) * 256 - data:byte(pos + 1) - 108, pos + 2
-    elseif b == 28 then
-      U.check(pos + 2 <= #data, "Truncated charstring")
-      return string.unpack(">i2", data, pos + 1), pos + 3
-    elseif b == 29 then
-      U.check(pos + 4 <= #data, "Truncated charstring")
-      return string.unpack(">i4", data, pos + 1), pos + 5
-    elseif b == 30 then
-      local parts = {}
-      pos = pos + 1
-      while true do
-        U.check(pos <= #data, "Truncated charstring")
-        local byte = data:byte(pos)
-        pos = pos + 1
-        for _, nibble in ipairs({ byte // 16, byte % 16 }) do
-          if nibble == 15 then
-            local value = tonumber(table.concat(parts))
-            U.check(value ~= nil, "Invalid charstring real number")
-            return value, pos
-          elseif nibble <= 9 then
-            parts[#parts + 1] = tostring(nibble)
-          elseif nibble == 10 then
-            parts[#parts + 1] = "."
-          elseif nibble == 11 then
-            parts[#parts + 1] = "E"
-          elseif nibble == 12 then
-            parts[#parts + 1] = "E-"
-          elseif nibble == 14 then
-            parts[#parts + 1] = "-"
-          else
-            error("Invalid charstring real number", 2)
-          end
-        end
-      end
-    elseif b == 255 then
+    if b == 255 then
       U.check(pos + 4 <= #data, "Truncated charstring")
       return string.unpack(">i4", data, pos + 1) / 65536, pos + 5
     end
@@ -335,7 +309,6 @@ function M.attach(font, tables)
       contour = nil,
       cx = 0,
       cy = 0,
-      sawMove = false,
       hintCount = 0,
       hintMaskBytes = nil,
       widthChecked = false,
@@ -405,7 +378,6 @@ function M.attach(font, tables)
       state.contour = { { op = "M", x = x, y = y } }
       state.contours[#state.contours + 1] = state.contour
       state.cx, state.cy = x, y
-      state.sawMove = true
       track(x, y)
     end
 

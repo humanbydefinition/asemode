@@ -1,5 +1,3 @@
-local JSON = require("src.portable.json")
-local jsonObjectTag = getmetatable(JSON.object())
 local M = {}
 
 ---Raise an error when a condition is false and otherwise return its value.
@@ -58,31 +56,6 @@ function M.write(path, data)
   local ok, writeErr = file:write(data)
   local closed, closeErr = file:close()
   M.check(ok and closed, writeErr or closeErr or "Cannot save file")
-end
-
----Serialize a value as formatted JSON.
----@param value any Value to serialize.
----@return string json Formatted JSON with a trailing newline.
-function M.prettyJson(value)
-  ---Recursively tag tables as JSON arrays if dense and sequential.
-  ---@param item any Value to inspect and tag.
-  ---@return any tagged Tagged array or unchanged value.
-  local function tagArrays(item)
-    if type(item) ~= "table" or item == JSON.null then
-      return item
-    end
-    local copy, count, array, dense = {}, 0, JSON.isArray(item), true
-    for key, child in pairs(item) do
-      count = count + 1
-      dense = dense and math.type(key) == "integer" and key > 0
-      copy[key] = tagArrays(child)
-    end
-    if not array and getmetatable(item) ~= jsonObjectTag and dense and #item == count then
-      array = true
-    end
-    return array and JSON.array(copy) or copy
-  end
-  return JSON.stringify(tagArrays(value))
 end
 
 ---Split UTF-8 text into Unicode scalar characters.

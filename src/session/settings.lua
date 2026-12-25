@@ -36,13 +36,6 @@ local function validFontSize(value, whole)
     and (not whole or value % 1 == 0)
 end
 
----Check whether a value is an RGBA hexadecimal background color.
----@param value any Value to inspect.
----@return boolean valid True if value is a valid #rrggbbaa string.
-local function validBackground(value)
-  return U.isHexColor(value)
-end
-
 ---Check whether an entry has a valid font choice shape.
 ---@param font any Font catalog entry to validate.
 ---@return boolean valid True if the value has a font choice shape.
@@ -103,7 +96,7 @@ function M.read(preferences, library)
   if validFontSize(size, false) then
     result.size = math.floor(size)
   end
-  if validBackground(saved.backgroundColor) then
+  if U.isHexColor(saved.backgroundColor) then
     result.backgroundColor = saved.backgroundColor:lower()
   end
   if
@@ -154,7 +147,7 @@ function M.validate(preferences, library, field, value)
     end
     current.size = value
   elseif field == "backgroundColor" then
-    if not validBackground(value) then
+    if not U.isHexColor(value) then
       return false, "Choose a background color"
     end
     current.backgroundColor = value:lower()
@@ -188,35 +181,6 @@ function M.reset(preferences)
   preferences.newSpriteDefaults = M.defaults()
 end
 
----Validate and save all new-sprite defaults.
----@param preferences table Plugin preferences to update.
----@param columns integer Grid columns.
----@param rows integer Grid rows.
----@param size integer Font size in pixels.
----@param font table Selected font with id and kind.
----@param backgroundColor? string Background RGBA color.
-function M.save(preferences, columns, rows, size, font, backgroundColor)
-  columns = U.integer(columns, "Columns", 1, 1024)
-  rows = U.integer(rows, "Rows", 1, 1024)
-  U.check(validGridBudget(columns, rows), "Document dimensions exceed the supported limits")
-  U.check(validFontSize(size, true), "Font size must be a whole number between 8 and 128")
-  U.check(font and font.id and font.kind, "Choose a library font")
-  if backgroundColor == nil then
-    backgroundColor = M.defaults().backgroundColor
-  else
-    U.check(validBackground(backgroundColor), "Choose a background color")
-    backgroundColor = backgroundColor:lower()
-  end
-  preferences.newSpriteDefaults = {
-    columns = columns,
-    rows = rows,
-    size = size,
-    fontId = font.id,
-    fontKind = font.kind,
-    backgroundColor = backgroundColor,
-  }
-end
-
 local GLYPH_VIEW_FIELDS = {
   recentOrientation = true,
   recentColors = true,
@@ -227,7 +191,7 @@ local GLYPH_VIEW_FIELDS = {
 
 ---Create default orientation and color awareness settings for glyph views.
 ---@return table defaults Fresh glyph view settings.
-function M.glyphViewDefaults()
+local function glyphViewDefaults()
   return {
     recentOrientation = false,
     recentColors = false,
@@ -241,7 +205,7 @@ end
 ---@param preferences? table Plugin preferences.
 ---@return table views Validated glyph view settings.
 function M.readGlyphViews(preferences)
-  local result = M.glyphViewDefaults()
+  local result = glyphViewDefaults()
   local validPrefs = type(preferences) == "table" or type(preferences) == "userdata"
   local saved = validPrefs and preferences.glyphViews or nil
   if type(saved) ~= "table" and type(saved) ~= "userdata" then
@@ -277,7 +241,7 @@ end
 ---Restore default glyph view settings.
 ---@param preferences table Plugin preferences.
 function M.resetGlyphViews(preferences)
-  preferences.glyphViews = M.glyphViewDefaults()
+  preferences.glyphViews = glyphViewDefaults()
 end
 
 return M

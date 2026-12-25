@@ -1,6 +1,7 @@
 return function(test)
   -- Setup: mock app and model meta operations
   local oldApp = app
+  local savedBase = package.loaded["src.document.base"]
   local savedModel = package.loaded["src.document.model"]
   local savedState = package.loaded["src.document.stamp_state"]
   local savedProfile = package.loaded["src.document.profile"]
@@ -17,7 +18,7 @@ return function(test)
       fn()
     end,
   }
-  package.loaded["src.document.model"] = {
+  local mockBase = {
     meta = function(value)
       local copy = {}
       for key, entry in pairs(value.meta) do
@@ -29,6 +30,8 @@ return function(test)
       value.meta = meta
     end,
   }
+  package.loaded["src.document.base"] = mockBase
+  package.loaded["src.document.model"] = mockBase
   package.loaded["src.document.profile"] = {
     profiles = function(value)
       return value.profiles
@@ -36,7 +39,7 @@ return function(test)
   }
   package.loaded["src.document.stamp_state"] = nil
   local State = require("src.document.stamp_state")
-  local JSON = require("src.portable.json")
+  local JSON = require("src.core.json")
   local value = {
     primary = { glyph = "A", fg = "#123456ff", bg = "#789abc80", flags = 0x10000000 },
     secondary = { glyph = "Ω", fg = "#abcdef12", bg = "#012345ff", flags = 0x60000000 },
@@ -101,6 +104,7 @@ return function(test)
   end)
 
   -- Teardown: restore app and model modules
+  package.loaded["src.document.base"] = savedBase
   package.loaded["src.document.model"] = savedModel
   package.loaded["src.document.profile"] = savedProfile
   package.loaded["src.document.stamp_state"] = savedState

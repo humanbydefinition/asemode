@@ -1,5 +1,4 @@
 local Theme = require("src.ui.theme")
-local WarningIcon = require("src.ui.warning_icon")
 local M = {}
 
 M.WIDTH = 296
@@ -32,18 +31,7 @@ local NOTICE_CATEGORIES = {
   ERROR = { tag = "ERROR", summary = "errors", accent = true },
 }
 
----Check whether a point falls inside a rectangle.
----@param x number Pointer X.
----@param y number Pointer Y.
----@param rect table? Rectangle `{ x, y, width, height }`.
----@return boolean inside True when the point is inside the rectangle.
-local function inRect(x, y, rect)
-  return rect ~= nil
-    and x >= rect.x
-    and x < rect.x + rect.width
-    and y >= rect.y
-    and y < rect.y + rect.height
-end
+local inRect = Theme.inRect
 
 ---Resolve a notice display category from a portable import diagnostic code.
 ---@param code? string Diagnostic code.
@@ -67,29 +55,10 @@ function M.addHeader(d)
     onpaint = function(ev)
       local gc = ev.context
       local colors = gc.theme.color
-      gc.color = colors.window_face
-      gc:fillRect(Rectangle(0, 0, gc.width, gc.height))
-
-      local left, right = fileText, statsText
-      local gap = (left ~= "" and right ~= "") and 8 or 0
-      local available = math.max(0, gc.width - gap)
-      local leftW = gc:measureText(left).width
-      local rightW = gc:measureText(right).width
-      if leftW + rightW > available then
-        local rightLimit = math.min(rightW, math.max(available // 2, available - leftW))
-        right = Theme.fitText(gc, right, rightLimit)
-        rightW = gc:measureText(right).width
-        left = Theme.fitText(gc, left, math.max(0, available - rightW))
-      end
-
-      local textH = gc:measureText("Ag").height or 8
-      local y = math.max(0, (gc.height - textH) // 2)
-      gc.color = colors.text
-      gc:fillText(left, 0, y)
-      if right ~= "" then
-        gc.color = Theme.blendColor(colors.window_face, colors.text, 0.58)
-        gc:fillText(right, gc.width - gc:measureText(right).width, y)
-      end
+      Theme.paintSplitHeader(gc, fileText, statsText, {
+        prioritizeRight = true,
+        rightColor = Theme.blendColor(colors.window_face, colors.text, 0.58),
+      })
     end,
   }):newrow()
 
@@ -318,14 +287,6 @@ function M.addTabs(d, options)
     end
     d:repaint()
   end
-  function controller:rectFor(id)
-    for _, rect in ipairs(tabRects) do
-      if rect.id == id then
-        return rect
-      end
-    end
-    return nil
-  end
   return controller
 end
 
@@ -515,8 +476,6 @@ function M.addPreflightCard(d, options)
   function controller:actionRect()
     return jumpRect
   end
-  -- Keep reference to WarningIcon module for consistent icon conventions.
-  controller._warningIcon = WarningIcon
   return controller
 end
 

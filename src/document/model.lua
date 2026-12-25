@@ -1,20 +1,15 @@
 local U = require("src.core.util")
 local Base = require("src.document.base")
 local Profile = require("src.document.profile")
+local Migrate = require("src.document.migrate")
 local M = { schemaVersion = 2 }
 local pc = app.pixelColor
 M.meta, M.setMeta, M.managed, M.layerManaged, M.geometry =
   Base.meta, Base.setMeta, Base.managed, Base.layerManaged, Base.geometry
-
----Return the grid coordinates of a tilemap cel's origin.
----@param cel Cel Tilemap cel to locate.
----@param geometry table Grid geometry containing originX, originY, cellWidth, cellHeight.
----@return integer col Grid column index.
----@return integer row Grid row index.
-function M.celOrigin(cel, geometry)
-  return (cel.position.x - geometry.originX) // geometry.cellWidth,
-    (cel.position.y - geometry.originY) // geometry.cellHeight
-end
+M.celOrigin, M.coverage, M.layers, M.sharedPaintTileset =
+  Base.celOrigin, Base.coverage, Base.layers, Base.sharedPaintTileset
+M.celProfileId, M.layerProfiles, M.upgradeToV2 =
+  Base.celProfileId, Base.layerProfiles, Migrate.upgradeToV2
 
 ---Prepare an expanded tilemap image without mutating the document.
 ---@param sprite Sprite Document containing the layer.
@@ -58,23 +53,6 @@ function M.checkUnmanagedTilemap(layer, message)
       or (binding.role ~= "paint" and binding.role ~= "masks"),
     message
   )
-end
-
----Find the sprite-wide Schema v2 paint tileset.
----@param sprite Sprite Document to inspect.
----@return Tileset? tileset Shared paint tileset, or nil when absent or ambiguous.
-function M.sharedPaintTileset(sprite)
-  local found
-  for _, tileset in ipairs(sprite.tilesets) do
-    local metadata = M.meta(tileset)
-    if metadata.schemaVersion == 2 and metadata.role == "paint" then
-      if found then
-        return nil
-      end
-      found = tileset
-    end
-  end
-  return found
 end
 
 -- A regular sprite can acquire Asemode resources without replacing its grid.
@@ -156,59 +134,9 @@ function M.textLayer(sprite, layer)
     return false
   end
   if version == 2 then
-    return binding.paint == M.sharedPaintTileset(sprite) and layer.tileset == binding.paint
+    return binding.paint == Base.sharedPaintTileset(sprite) and layer.tileset == binding.paint
   end
   return binding.paint == layer.tileset
-end
-
----Resolve the effective profile used by a cel or an empty frame.
----@param sprite Sprite Managed document.
----@param layer Layer Managed textmode layer.
----@param celOrFrame? Cel|Frame|integer Target cel, frame, or frame number; defaults to app.frame.
----@return string profileId Effective font profile identifier.
----@return boolean isOverride True when the cel explicitly overrides the layer default.
----@return Cel? cel Resolved cel when one exists.
-function M.celProfileId(sprite, layer, celOrFrame)
-  local cel
-  if celOrFrame then
-    local ok, owner = pcall(function()
-      return celOrFrame.layer
-    end)
-    if ok and owner then
-      cel = celOrFrame
-    else
-      cel = layer:cel(U.frameNumber(celOrFrame))
-    end
-  elseif app.frame then
-    cel = layer:cel(U.frameNumber(app.frame))
-  end
-  local layerDefault = M.meta(layer).fontProfileId
-  if cel then
-    local override = M.meta(cel).fontProfileId
-    if type(override) == "string" and override ~= "" then
-      return override, override ~= layerDefault, cel
-    end
-  end
-  return layerDefault, false, cel
-end
-
----Return every profile used by a layer default or one of its cels.
----@param sprite Sprite Managed document.
----@param layer Layer Managed textmode layer.
----@return table<string, boolean> profiles Set of effective profile identifiers.
-function M.layerProfiles(sprite, layer)
-  local result = {}
-  local defaultId = M.meta(layer).fontProfileId
-  if defaultId then
-    result[defaultId] = true
-  end
-  for _, cel in ipairs(layer.cels) do
-    local id = M.celProfileId(sprite, layer, cel)
-    if id then
-      result[id] = true
-    end
-  end
-  return result
 end
 
 ---Check whether a sprite contains any marked Asemode layers.
@@ -241,35 +169,6 @@ function M.ancestorsEditable(layer, sprite)
   return true
 end
 
--- Includes every cell with a nonempty intersection with the canvas.
----Calculate grid cells that intersect the sprite canvas.
----@param sprite Sprite Document whose canvas is measured.
----@param geometry table? Grid geometry; defaults to the document metadata.
----@return table coverage First row and column, dimensions, and partial-cell flag.
-function M.coverage(sprite, geometry)
-  local g = geometry or M.geometry(sprite)
-  local firstCol, firstRow = -g.originX // g.cellWidth, -g.originY // g.cellHeight
-  local lastCol = (sprite.width - 1 - g.originX) // g.cellWidth
-  local lastRow = (sprite.height - 1 - g.originY) // g.cellHeight
-  local columns, rows = lastCol - firstCol + 1, lastRow - firstRow + 1
-  U.check(
-    columns <= 4096 and rows <= 4096 and columns * rows <= 4 * 1024 * 1024,
-    "Visible Textmode grid exceeds the supported cell limits"
-  )
-  return {
-    firstCol = firstCol,
-    firstRow = firstRow,
-    columns = columns,
-    rows = rows,
-    partial = (
-      g.originX + firstCol * g.cellWidth ~= 0
-      or g.originY + firstRow * g.cellHeight ~= 0
-      or g.originX + (lastCol + 1) * g.cellWidth ~= sprite.width
-      or g.originY + (lastRow + 1) * g.cellHeight ~= sprite.height
-    ),
-  }
-end
-
 ---Initialize Asemode metadata or verify the existing cell size.
 ---@param sprite Sprite Destination document.
 ---@param width integer Cell width in pixels.
@@ -285,21 +184,12 @@ function M.initialize(sprite, width, height)
       "The document cell size changed; open Add Textmode Layer again"
     )
     if Base.schemaVersion(sprite) == 1 then
-      M.upgradeToV2(sprite)
+      Migrate.upgradeToV2(sprite)
     else
-      local hasSharedPaint = false
-      for _, tileset in ipairs(sprite.tilesets) do
-        local metadata = M.meta(tileset)
-        if metadata.schemaVersion == 2 and metadata.role == "paint" then
-          hasSharedPaint = true
-        end
-      end
-      local existing = M.sharedPaintTileset(sprite)
-      U.check(not hasSharedPaint or existing, "Document has more than one shared paint tileset")
+      local existing, duplicate = Base.sharedPaintTileset(sprite)
+      U.check(not duplicate, "Document has more than one shared paint tileset")
       if not existing then
-        local paint = sprite:newTileset(Grid({ 0, 0, g.cellWidth, g.cellHeight }), 1)
-        paint.name = "Asemode paint"
-        M.setMeta(paint, { schemaVersion = 2, role = "paint" })
+        Base.createSharedPaint(sprite, g.cellWidth, g.cellHeight)
       end
     end
     return
@@ -309,9 +199,7 @@ function M.initialize(sprite, width, height)
   geometry.originX, geometry.originY, geometry.background = 0, 0, "transparent"
   M.coverage(sprite, geometry)
   M.setMeta(sprite, geometry)
-  local paint = sprite:newTileset(Grid({ 0, 0, width, height }), 1)
-  paint.name = "Asemode paint"
-  M.setMeta(paint, { schemaVersion = 2, role = "paint" })
+  Base.createSharedPaint(sprite, width, height)
 end
 
 ---Normalize a color value or named preset into an RGBA hexadecimal string.
@@ -405,200 +293,6 @@ function M.resizeBackgrounds(backgrounds, width, height)
   end
 end
 
----List non-group layers recursively in document order.
----@param sprite Sprite Document to inspect.
----@return Layer[] layers Flattened layer list.
-function M.layers(sprite)
-  local result = {}
-  ---Recursively collect leaf layers from a layer list.
-  ---@param layers Layer[] List of layers or groups to traverse.
-  local function walk(layers)
-    for _, layer in ipairs(layers) do
-      if layer.isGroup then
-        walk(layer.layers)
-      else
-        result[#result + 1] = layer
-      end
-    end
-  end
-  walk(sprite.layers)
-  return result
-end
-
----Create a shared paint tileset for the document grid.
----@param sprite Sprite Destination document.
----@param geometry table Document grid geometry.
----@return Tileset paint New shared paint tileset.
-local function createSharedPaint(sprite, geometry)
-  local paint = sprite:newTileset(Grid({ 0, 0, geometry.cellWidth, geometry.cellHeight }), 1)
-  paint.name = "Asemode paint"
-  M.setMeta(paint, { schemaVersion = 2, role = "paint" })
-  return paint
-end
-
----Build a tilemap image with indices translated into the shared paint tileset.
----@param cel Cel Source cel.
----@param tileMap table<integer, integer> Old-to-shared tile indices.
----@return Image image Remapped tilemap image.
-local function remappedImage(cel, tileMap)
-  local image = Image(cel.image.width, cel.image.height, ColorMode.TILEMAP)
-  for pixel in cel.image:pixels() do
-    local value = pixel()
-    local index, flags = pc.tileI(value), pc.tileF(value)
-    if index > 0 then
-      local replacement = tileMap[index]
-      U.check(replacement, "An Asemode cel references a missing paint tile")
-      value = pc.tile(replacement, flags)
-    end
-    image:drawPixel(pixel.x, pixel.y, value)
-  end
-  return image
-end
-
----Separate one cel from its linked peers with the native command.
----@param sprite Sprite Active document.
----@param cel Cel Cel to unlink.
-local function unlinkCel(sprite, cel)
-  app.sprite, app.layer, app.frame = sprite, cel.layer, cel.frame
-  local ok, result = pcall(function()
-    return app.command.UnlinkCel()
-  end)
-  U.check(ok and result ~= false, "Aseprite could not unlink a cel during the schema upgrade")
-end
-
----Upgrade a validated v1 document to one shared v2 paint tileset.
----The caller must include this operation in the transaction that needs v2 data.
----@param sprite Sprite Managed Schema v1 document.
----@return Tileset paint Shared Schema v2 paint tileset.
-function M.upgradeToV2(sprite)
-  local version = Base.schemaVersion(sprite)
-  if version == 2 then
-    local paint = M.sharedPaintTileset(sprite)
-    U.check(paint, "Schema v2 document has no unique shared paint tileset")
-    return paint
-  end
-  U.check(version == 1, "Only a Schema v1 Asemode document can be upgraded")
-  local Validate = require("src.document.validate")
-  local issues = Validate.run(sprite)
-  U.check(#issues == 0, Validate.text(issues))
-
-  local geometry = M.geometry(sprite)
-  local oldPaints = {}
-  for _, tileset in ipairs(sprite.tilesets) do
-    local metadata = M.meta(tileset)
-    if metadata.schemaVersion == 1 and metadata.role == "paint" then
-      oldPaints[#oldPaints + 1] = tileset
-    end
-  end
-  local sharedPaint = createSharedPaint(sprite, geometry)
-  local indexMaps, deduplicated = {}, {}
-  for _, oldPaint in ipairs(oldPaints) do
-    local tileMap = { [0] = 0 }
-    for index = 1, #oldPaint - 1 do
-      local oldTile = oldPaint:tile(index)
-      local metadata = M.meta(oldTile)
-      local key = U.key(
-        metadata.fontProfileId or M.meta(oldPaint).fontProfileId,
-        metadata.glyphKey,
-        metadata.foregroundRGBA,
-        metadata.backgroundRGBA,
-        metadata.orientation or 0
-      ) .. "\0" .. tostring(metadata.imageHash)
-      local newIndex = deduplicated[key]
-      if not newIndex then
-        local countOk, bytesOk =
-          Profile.checkVariantBudget(#sharedPaint - 1, geometry.cellWidth, geometry.cellHeight)
-        U.check(countOk, "Shared paint tiles exceed the 65535 tile limit during upgrade")
-        U.check(bytesOk, "Shared paint tiles exceed the 128 MiB limit during upgrade")
-        local newTile = sprite:newTile(sharedPaint)
-        newTile.image = oldTile.image:clone()
-        M.setMeta(newTile, metadata)
-        newIndex = newTile.index
-        deduplicated[key] = newIndex
-      end
-      tileMap[index] = newIndex
-    end
-    indexMaps[M.meta(oldPaint).fontProfileId] = tileMap
-  end
-
-  -- Keep links when every linked cel uses the same legacy tileset. Split only
-  -- groups that would need different tile-index maps after migration.
-  local peerCounts, grouped = {}, {}
-  local managedLayers = M.layers(sprite)
-  for _, layer in ipairs(managedLayers) do
-    for _, cel in ipairs(layer.cels) do
-      peerCounts[cel.image.id] = (peerCounts[cel.image.id] or 0) + 1
-      if M.layerManaged(layer) and M.meta(layer).schemaVersion == 1 then
-        local imageGroups = grouped[cel.image.id]
-        if not imageGroups then
-          imageGroups = {}
-          grouped[cel.image.id] = imageGroups
-        end
-        local profileId = M.meta(layer.tileset).fontProfileId
-        local group = imageGroups[profileId]
-        if not group then
-          group = { profileId = profileId, cels = {} }
-          imageGroups[profileId] = group
-        end
-        group.cels[#group.cels + 1] = cel
-      end
-    end
-  end
-  local previousSprite, previousLayer, previousFrame = app.sprite, app.layer, app.frame
-  for imageId, imageGroups in pairs(grouped) do
-    local groupCount = 0
-    for _ in pairs(imageGroups) do
-      groupCount = groupCount + 1
-    end
-    local managedCount = 0
-    for _, group in pairs(imageGroups) do
-      managedCount = managedCount + #group.cels
-    end
-    local split = groupCount > 1 or managedCount ~= peerCounts[imageId]
-    if split then
-      for _, group in pairs(imageGroups) do
-        for _, cel in ipairs(group.cels) do
-          unlinkCel(sprite, cel)
-        end
-      end
-    end
-    for _, group in pairs(imageGroups) do
-      local tileMap = indexMaps[group.profileId]
-      U.check(tileMap, "Asemode layer uses an unknown legacy paint tileset")
-      local image = remappedImage(group.cels[1], tileMap)
-      for _, cel in ipairs(group.cels) do
-        cel.image = image
-      end
-    end
-  end
-  if previousSprite then
-    app.sprite = previousSprite
-    if previousLayer then
-      app.layer = previousLayer
-    end
-    if previousFrame then
-      app.frame = previousFrame
-    end
-  end
-
-  for _, layer in ipairs(managedLayers) do
-    if M.layerManaged(layer) and M.meta(layer).schemaVersion == 1 then
-      layer.tileset = sharedPaint
-      local metadata = M.meta(layer)
-      metadata.schemaVersion = 2
-      M.setMeta(layer, metadata)
-    end
-  end
-  for _, oldPaint in ipairs(oldPaints) do
-    sprite:deleteTileset(oldPaint)
-  end
-  local spriteMetadata = M.meta(sprite)
-  spriteMetadata.schemaVersion = 2
-  M.setMeta(sprite, spriteMetadata)
-  Profile.invalidate()
-  return sharedPaint
-end
-
 ---Create a text tilemap layer for an installed font profile.
 ---@param sprite Sprite Destination document.
 ---@param id string Installed font profile identifier.
@@ -606,7 +300,7 @@ end
 ---@return Layer layer Created layer.
 function M.addLayer(sprite, id, name)
   if Base.schemaVersion(sprite) == 1 then
-    M.upgradeToV2(sprite)
+    Migrate.upgradeToV2(sprite)
   end
   U.check(Base.schemaVersion(sprite) == 2, "Create or attach an Asemode layer first")
   local index = Profile.index(sprite, id)

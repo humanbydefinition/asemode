@@ -1,8 +1,5 @@
-local U = require("src.core.util")
-local Parser = require("src.fonts.parser")
-local Metrics = require("src.core.metrics")
-local Render = require("src.fonts.render")
 local Loader = require("src.fonts.loader")
+local Specimen = require("src.fonts.specimen")
 local Theme = require("src.ui.theme")
 local M = {}
 local TITLE, REEL = "ASEMODE", "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 "
@@ -53,47 +50,11 @@ end
 ---@param bytes? string Optional font byte content.
 ---@return Image image Rendered specimen raster.
 local function specimen(id, text, bytes)
-  local font = Parser.parse(bytes or Loader.resource(id).bytes)
-  local rows, supported, width = {}, {}, 0
-  for _, line in ipairs(type(text) == "table" and text or { text }) do
-    local row = {}
-    for _, cp in utf8.codes(line) do
-      local key = utf8.char(cp)
-      row[#row + 1] = key
-      if font.mapping[cp] then
-        supported[#supported + 1] = key
-      end
-    end
-    rows[#rows + 1] = row
-    width = math.max(width, #row)
-  end
-  local keys = table.concat(supported)
-  U.check(keys ~= "", "No specimen characters available")
-  local glyphs = font:characters(keys)
-  local profile = Metrics.measure(font, glyphs, { pixelSize = 8 })
-  local masks = {}
-  for _, glyph in ipairs(glyphs) do
-    masks[glyph.glyphKey] = Render.mask(glyph, profile)
-  end
-  local image = Image(
-    (profile.cellWidth + 1) * width - 1,
-    profile.cellHeight * #rows + SPECIMEN_ROW_GAP * (#rows - 1),
-    ColorMode.RGB
-  )
-  for rowIndex, row in ipairs(rows) do
-    for columnIndex, key in ipairs(row) do
-      if masks[key] then
-        image:drawImage(
-          masks[key],
-          Point(
-            (columnIndex - 1) * (profile.cellWidth + 1),
-            (rowIndex - 1) * (profile.cellHeight + SPECIMEN_ROW_GAP)
-          )
-        )
-      end
-    end
-  end
-  return image
+  return Specimen.renderSfnt(bytes or Loader.resource(id).bytes, {
+    lines = text,
+    rowGap = SPECIMEN_ROW_GAP,
+    requireNonEmpty = true,
+  })
 end
 
 ---Paint a font specimen into a canvas context.
@@ -123,10 +84,6 @@ function M.open(controller)
   if controller.focusDialog and controller:focusDialog("about") then
     return
   end
-  if controller.aboutPanel then
-    controller.aboutPanel:show({ wait = false })
-    return
-  end
   local d, animationTimer, banner, reel, sample
   local cache = {}
 
@@ -142,10 +99,8 @@ function M.open(controller)
     onclose = function()
       stopAnimation()
       cache, banner, reel, sample = {}, nil, nil, nil
-      controller.aboutPanel = nil
     end,
   })
-  controller.aboutPanel = d
   local options, byName, authors = {}, {}, {}
   local installedFonts = controller.library:installedBundledFonts()
   for _, font in ipairs(installedFonts) do

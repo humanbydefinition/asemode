@@ -115,8 +115,6 @@ function M.read(id, busy, target)
   U.check(Model.textLayer(sprite, layer), "Select an Asemode layer first")
   local frame = app.frame and U.frameNumber(app.frame) or 1
   local profileId = Model.editable(sprite, layer, frame)
-    or (Model.celProfileId and Model.celProfileId(sprite, layer, frame))
-    or Model.meta(layer).fontProfileId
   local fgTile, bgTile = app.fgTile, app.bgTile
   local index = Profile.index(sprite, profileId)
   local secondaryOnly = target == "secondary" or (MouseButton and target == MouseButton.RIGHT)

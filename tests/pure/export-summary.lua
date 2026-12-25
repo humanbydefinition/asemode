@@ -51,6 +51,9 @@ return function(test)
       meta = function()
         return { schemaVersion = 1, fontProfileId = 1 }
       end,
+      celProfileId = function()
+        return 1, false
+      end,
       layerManaged = function()
         return true
       end,

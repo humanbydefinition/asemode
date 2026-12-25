@@ -451,6 +451,9 @@ return function(test)
         meta = function()
           return { fontProfileId = "p1" }
         end,
+        celProfileId = function()
+          return "p1", false
+        end,
         layers = function()
           return { layer }
         end,
@@ -720,7 +723,7 @@ return function(test)
     Rectangle = function(x, y, w, h)
       return { x = x, y = y, width = w, height = h }
     end
-    local JSON = require("src.portable.json")
+    local JSON = require("src.core.json")
     json = { encode = JSON.stringify, decode = JSON.parse }
     local ok, err = pcall(function()
       local Library = require("src.fonts.library")

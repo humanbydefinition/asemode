@@ -1,6 +1,7 @@
 local U = require("src.core.util")
-local Json = require("src.portable.json")
+local Json = require("src.core.json")
 local Repertoire = require("src.fonts.repertoire")
+local Transforms = require("src.document.transforms")
 local M = {}
 
 local MAX_ENTRIES = 64
@@ -21,22 +22,7 @@ local function flagsToBits(flags)
   if not pc or flags & ~(pc.TILE_XFLIP | pc.TILE_YFLIP | pc.TILE_DFLIP) ~= 0 then
     return nil
   end
-  return ((flags & pc.TILE_XFLIP ~= 0) and 1 or 0)
-    | ((flags & pc.TILE_YFLIP ~= 0) and 2 or 0)
-    | ((flags & pc.TILE_DFLIP ~= 0) and 4 or 0)
-end
-
----Decode a portable 3-bit integer (0..7) into native tile transform flags.
----@param bits? integer Compact 3-bit mask (0..7).
----@return integer flags Native tile transform flags.
-local function bitsToFlags(bits)
-  local pc = app and app.pixelColor
-  if not pc or math.type(bits) ~= "integer" or bits < 0 or bits > 7 then
-    return 0
-  end
-  return ((bits & 1 ~= 0) and pc.TILE_XFLIP or 0)
-    | ((bits & 2 ~= 0) and pc.TILE_YFLIP or 0)
-    | ((bits & 4 ~= 0) and pc.TILE_DFLIP or 0)
+  return Transforms.toBits(flags)
 end
 
 ---Validate and normalize a candidate recent entry into a canonical rich record.
@@ -66,7 +52,7 @@ local function normalizeRecord(raw)
   return {
     glyph = glyph,
     bits = bits,
-    flags = bitsToFlags(bits),
+    flags = Transforms.fromBits(bits),
     fg = fg,
     bg = bg,
   }

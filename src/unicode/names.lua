@@ -1,8 +1,10 @@
 local M = {}
 local planes = {}
 local labelRanges = require("src.unicode.name-label-ranges")
--- Resolve Unicode data relative to this module so lookups work in dialog callbacks.
+local populatedPlanes = require("src.unicode.names.planes")
+-- Resolve Unicode data relative to this module so lookups work without Aseprite APIs.
 local sourcePath = debug.getinfo(1, "S").source:sub(2)
+local dataDirectory = (sourcePath:gsub("\\", "/"):match("^(.*)/[^/]+$") or ".") .. "/names"
 
 local function labelType(codepoint)
   local first, last = 1, #labelRanges
@@ -30,14 +32,9 @@ function M.name(codepoint)
   local plane = codepoint >> 16
   local names = planes[plane]
   if not names then
-    local fs = app and app.fs
-    if not fs then
-      return nil
-    end
-    local dataDirectory = fs.joinPath(fs.filePath(sourcePath), "names")
-    local path = fs.joinPath(dataDirectory, string.format("plane_%02x.lua", plane))
     names = {}
-    if fs.isFile(path) then
+    if populatedPlanes[plane] then
+      local path = string.format("%s/plane_%02x.lua", dataDirectory, plane)
       local chunk, err = loadfile(path, "t")
       if not chunk then
         error("Cannot load Unicode name data: " .. tostring(err), 2)

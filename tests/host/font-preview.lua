@@ -12,10 +12,10 @@ local glyph = {
   yMax = 8,
   contours = {
     {
-      { x = -2, y = -4, on = true },
-      { x = 10, y = -4, on = true },
-      { x = 10, y = 8, on = true },
-      { x = -2, y = 8, on = true },
+      { op = "M", x = -2, y = -4 },
+      { op = "L", x = 10, y = -4 },
+      { op = "L", x = 10, y = 8 },
+      { op = "L", x = -2, y = 8 },
     },
   },
 }

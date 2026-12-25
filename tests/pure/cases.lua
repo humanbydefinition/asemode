@@ -1,4 +1,4 @@
-local JSON = require("src.portable.json")
+local JSON = require("src.core.json")
 local Codec = require("src.portable.codec")
 
 local function decodeResult(text, limits)

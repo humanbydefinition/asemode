@@ -1,8 +1,8 @@
 return function(test)
-  local Library = require("src.fonts.library")
   local Binary = require("src.core.binary")
   local Resources = require("src.fonts.resources")
   local previousParser = require("src.fonts.parser")
+  local previousLibrary = package.loaded["src.fonts.library"]
   local calls = 0
   -- Mock SFNT parser for testing embedded designer metadata
   package.loaded["src.fonts.parser"] = {
@@ -14,6 +14,8 @@ return function(test)
       return {}
     end,
   }
+  package.loaded["src.fonts.library"] = nil
+  local Library = require("src.fonts.library")
   local preferences = {}
   local library = Library.new(preferences)
 
@@ -67,7 +69,7 @@ return function(test)
 
   test("saved custom fonts retain author after restart and duplicate import", function()
     local previousJson = json
-    local JSON = require("src.portable.json")
+    local JSON = require("src.core.json")
     json = { encode = JSON.stringify, decode = JSON.parse }
     local saved = {}
     local first = Library.new(saved)
@@ -104,6 +106,7 @@ return function(test)
     end))
   end)
 
-  -- Teardown: restore previous parser
+  -- Teardown: restore previous parser and library
   package.loaded["src.fonts.parser"] = previousParser
+  package.loaded["src.fonts.library"] = previousLibrary
 end

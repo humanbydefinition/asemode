@@ -1,4 +1,5 @@
 local Controls = require("src.ui.controls")
+local ScrollableList = require("src.ui.scrollable_list")
 local Theme = require("src.ui.theme")
 local M = {}
 
@@ -6,28 +7,8 @@ M.WIDTH = 296
 M.LIST_HEIGHT = 96
 M.META_HEIGHT = 16
 
-local LIST_INSET = 3
-local LIST_PAD = 5
 local ROW_HEIGHT = 17
-local SCROLL_TRACK_WIDTH = 9
-local SCROLL_WIDTH = 8
-local SCROLL_THUMB_BOTTOM_INSET = 1
-local SCROLL_GAP = 3
-local SCROLL_MIN_THUMB = 18
 local LABEL_WIDTH = 66
-
----Check whether a point falls inside a rectangle.
----@param x number Pointer X.
----@param y number Pointer Y.
----@param rect table? Rectangle `{ x, y, width, height }`.
----@return boolean inside True when inside bounds.
-local function inRect(x, y, rect)
-  return rect ~= nil
-    and x >= rect.x
-    and x < rect.x + rect.width
-    and y >= rect.y
-    and y < rect.y + rect.height
-end
 
 ---Create the scrollable Layers tab workspace (FontBrowser-style snapshot list + editor).
 ---@param args table Configuration and callbacks from `portableImportOptions`.
@@ -60,30 +41,11 @@ function M.create(args)
   end
 
   local selected = 1
-  local scroll = 0
-  local hoverIndex = nil
-  local scrollbarHot, dragging, dragGrabY = false, false, 0
+  local list = ScrollableList.new({ rowHeight = ROW_HEIGHT, wheelStep = 2, defaultPage = 5 })
   local visible = false
-  local layout = nil
   local metaSourceText = ""
   local metaSourceError = false
   local metaCoordText = ""
-
-  local function clampScroll()
-    local page = layout and layout.visibleRows or 5
-    local maxScroll = math.max(0, #items - page)
-    scroll = math.max(0, math.min(maxScroll, scroll))
-  end
-
-  local function ensureSelectedVisible()
-    local page = layout and layout.visibleRows or 5
-    if selected - 1 < scroll then
-      scroll = selected - 1
-    elseif selected > scroll + page then
-      scroll = selected - page
-    end
-    clampScroll()
-  end
 
   local function ready()
     return args.isReady() and not args.isSyncing()
@@ -139,137 +101,39 @@ function M.create(args)
     end
     nextIndex = math.max(1, math.min(#items, math.floor(nextIndex)))
     selected = nextIndex
-    ensureSelectedVisible()
+    list:ensureVisible(selected, #items)
     syncEditor()
   end
 
-  local function hitRow(x, y)
-    if not layout then
-      return nil
-    end
-    if
-      x >= layout.rowX
-      and x < layout.rowX + layout.rowW
-      and y >= layout.rowY
-      and y < layout.rowY + layout.visibleRows * ROW_HEIGHT
-    then
-      local row = math.floor((y - layout.rowY) / ROW_HEIGHT)
-      local idx = scroll + row + 1
-      if idx >= 1 and idx <= #items then
-        return idx
-      end
-    end
-    return nil
-  end
-
   -- 1. Scrollable FontBrowser-style snapshot list
-  d
-    :canvas({
-      id = "importLayerList",
-      width = M.WIDTH,
-      height = M.LIST_HEIGHT,
-      hexpand = true,
-      vexpand = false,
-      autoscaling = true,
-      visible = false,
-      onpaint = function(ev)
-        local gc = ev.context
-        local colors = gc.theme.color
-        local w, h = gc.width, gc.height
-
-        local innerH = math.max(ROW_HEIGHT, h - 2 * LIST_PAD)
-        local visibleRows = math.max(1, innerH // ROW_HEIGHT)
-        local maxScroll = math.max(0, #items - visibleRows)
-        scroll = math.max(0, math.min(maxScroll, scroll))
-
-        local needsScroll = #items > visibleRows
-        local rowW =
-          math.max(20, w - 2 * LIST_PAD - (needsScroll and (SCROLL_TRACK_WIDTH + SCROLL_GAP) or 0))
-        local track, thumb, travel
-        if needsScroll then
-          track = {
-            x = w - LIST_PAD - SCROLL_TRACK_WIDTH,
-            y = LIST_PAD,
-            width = SCROLL_TRACK_WIDTH,
-            height = innerH,
-          }
-          local usable = math.max(1, track.height - SCROLL_THUMB_BOTTOM_INSET)
-          local thumbH = math.min(
-            usable,
-            math.max(SCROLL_MIN_THUMB, math.floor(usable * visibleRows / #items) + 2)
-          )
-          travel = math.max(0, usable - thumbH)
-          thumb = {
-            x = track.x,
-            y = track.y + (maxScroll > 0 and math.floor(travel * scroll / maxScroll + 0.5) or 0),
-            width = SCROLL_WIDTH,
-            height = thumbH,
-          }
-        end
-        layout = {
-          rowX = LIST_PAD,
-          rowY = LIST_PAD,
-          rowW = rowW,
-          visibleRows = visibleRows,
-          maxScroll = maxScroll,
-          track = track,
-          thumb = thumb,
-          travel = travel,
-        }
-
-        gc:drawThemeRect("sunken_normal", Rectangle(0, 0, w, h))
-        gc.color = colors.window_face
-        gc:fillRect(
-          Rectangle(
-            LIST_INSET,
-            LIST_INSET,
-            math.max(0, w - 2 * LIST_INSET),
-            math.max(0, h - 2 * LIST_INSET)
-          )
-        )
-
-        local mutedText = Theme.blendColor(colors.window_face, colors.text, 0.58)
-        local subtleBorder = Theme.disabledIconColor(colors)
-        local selectedFill = Theme.blendColor(colors.window_face, colors.selected, 0.16)
-        local selectedEdge = Theme.blendColor(colors.window_face, colors.selected, 0.36)
-        local hoverFill = Theme.blendColor(colors.window_face, colors.text, 0.08)
-        local textH = gc:measureText("Ag").height or 8
-
-        for row = 0, visibleRows - 1 do
-          local idx = scroll + row + 1
+  d:canvas({
+    id = "importLayerList",
+    width = M.WIDTH,
+    height = M.LIST_HEIGHT,
+    hexpand = true,
+    vexpand = false,
+    autoscaling = true,
+    visible = false,
+    onpaint = function(ev)
+      local gc = ev.context
+      local colors = gc.theme.color
+      local mutedText = Theme.blendColor(colors.window_face, colors.text, 0.58)
+      local subtleBorder = Theme.disabledIconColor(colors)
+      local textH = gc:measureText("Ag").height or 8
+      list:paint(gc, { x = 0, y = 0, width = gc.width, height = gc.height }, #items, {
+        isSelected = function(idx)
+          return idx == selected
+        end,
+        paintRow = function(_, idx, rx, ry, rw, rh, rowFill)
           local item = items[idx]
-          if not item then
-            break
-          end
-          local ry = LIST_PAD + row * ROW_HEIGHT
-          local isSelected = idx == selected
-          local isHover = hoverIndex == idx
           local st = args.layerState[item.index]
-          local rowFill = colors.window_face
-
-          if isSelected then
-            rowFill = selectedFill
-            gc.color = selectedFill
-            gc:fillRect(Rectangle(LIST_PAD, ry, rowW, ROW_HEIGHT))
-            gc.color = selectedEdge
-            gc:fillRect(Rectangle(LIST_PAD, ry, rowW, 1))
-            gc:fillRect(Rectangle(LIST_PAD, ry + ROW_HEIGHT - 1, rowW, 1))
-            gc:fillRect(Rectangle(LIST_PAD + rowW - 1, ry, 1, ROW_HEIGHT))
-            gc.color = colors.selected
-            gc:fillRect(Rectangle(LIST_PAD, ry, 2, ROW_HEIGHT))
-          elseif isHover then
-            rowFill = hoverFill
-            gc.color = hoverFill
-            gc:fillRect(Rectangle(LIST_PAD, ry, rowW, ROW_HEIGHT))
-          end
-
           local badgeText, badgeTone = badgeFor(item)
-          local maxBadgeW = math.max(36, rowW // 3)
+          local maxBadgeW = math.max(36, rw // 3)
           local fittedBadge = Theme.fitText(gc, badgeText, maxBadgeW - 6)
           local badgeW = gc:measureText(fittedBadge).width + 6
           local badgeH = 12
-          local badgeX = LIST_PAD + rowW - badgeW - 3
-          local badgeY = ry + (ROW_HEIGHT - badgeH) // 2
+          local badgeX = rx + rw - badgeW - 3
+          local badgeY = ry + (rh - badgeH) // 2
           local badgeBorder = badgeTone == "accent" and colors.selected
             or (badgeTone == "active" and Theme.blendColor(colors.window_face, colors.text, 0.45))
             or subtleBorder
@@ -290,9 +154,9 @@ function M.create(args)
           )
 
           local coord = string.format("F%d·L%d", item.frame, item.layer)
-          local coordX = LIST_PAD + 5
+          local coordX = rx + 5
           local coordW = gc:measureText(coord).width
-          local textY = ry + (ROW_HEIGHT - textH) // 2 + 1
+          local textY = ry + (rh - textH) // 2 + 1
           gc.color = mutedText
           gc:fillText(coord, coordX, textY)
 
@@ -301,105 +165,39 @@ function M.create(args)
           local rawName = args.layerLabel(item.index)
           gc.color = st.selected and colors.text or mutedText
           gc:fillText(Theme.fitText(gc, rawName, maxNameW), nameLeft, textY)
-        end
-
-        if track and thumb then
-          local suffix = (scrollbarHot or dragging) and "_hot" or ""
-          gc:drawThemeRect(
-            "mini_scrollbar_bg" .. suffix,
-            Rectangle(track.x, track.y, track.width, track.height)
-          )
-          gc:drawThemeRect(
-            "mini_scrollbar_thumb" .. suffix,
-            Rectangle(thumb.x, thumb.y, thumb.width, thumb.height)
-          )
-        end
-      end,
-      onmousedown = function(ev)
-        local cur = layout
-        if not cur then
-          return
-        end
-        if cur.track and inRect(ev.x, ev.y, cur.track) then
-          if cur.thumb and ev.y >= cur.thumb.y and ev.y < cur.thumb.y + cur.thumb.height then
-            dragging = true
-            dragGrabY = ev.y - cur.thumb.y
-            d:repaint()
-          elseif cur.thumb and cur.travel > 0 and cur.maxScroll > 0 then
-            local rel = math.max(0, math.min(cur.travel, ev.y - cur.track.y - cur.thumb.height / 2))
-            scroll = math.floor(rel / cur.travel * cur.maxScroll + 0.5)
-            d:repaint()
-          end
-          return
-        end
-        local idx = hitRow(ev.x, ev.y)
-        if idx then
-          selectIndex(idx)
-        end
-      end,
-      onmousemove = function(ev)
-        local cur = layout
-        if not cur then
-          return
-        end
-        if dragging and cur.track and cur.thumb then
-          if cur.travel > 0 and cur.maxScroll > 0 then
-            local rel = math.max(0, math.min(cur.travel, ev.y - cur.track.y - dragGrabY))
-            local nextScroll = math.floor(rel / cur.travel * cur.maxScroll + 0.5)
-            if nextScroll ~= scroll then
-              scroll = nextScroll
-              d:repaint()
-            end
-          end
-          return
-        end
-        local nextHot = cur.track ~= nil and inRect(ev.x, ev.y, cur.track)
-        local nextHover = nextHot and nil or hitRow(ev.x, ev.y)
-        if nextHot ~= scrollbarHot or nextHover ~= hoverIndex then
-          scrollbarHot = nextHot
-          hoverIndex = nextHover
-          d:repaint()
-        end
-      end,
-      onmouseup = function()
-        if dragging then
-          dragging = false
-          d:repaint()
-        end
-      end,
-      onwheel = function(ev)
-        local delta = ev and ev.deltaY or 0
-        if delta ~= 0 then
-          local prev = scroll
-          scroll = scroll + (delta > 0 and 2 or -2)
-          clampScroll()
-          if scroll ~= prev then
-            d:repaint()
-          end
-        end
-      end,
-      onkeydown = function(ev)
-        if not ev then
-          return
-        end
-        local page = layout and layout.visibleRows or 5
-        local code = ev.code or ev.key or ""
-        if code == "ArrowUp" then
-          selectIndex(selected - 1)
-        elseif code == "ArrowDown" then
-          selectIndex(selected + 1)
-        elseif code == "PageUp" then
-          selectIndex(selected - page)
-        elseif code == "PageDown" then
-          selectIndex(selected + page)
-        elseif code == "Home" then
-          selectIndex(1)
-        elseif code == "End" then
-          selectIndex(#items)
-        end
-      end,
-    })
-    :newrow()
+        end,
+      })
+    end,
+    onmousedown = function(ev)
+      local kind, idx = list:handleMouseDown(ev, #items)
+      if kind == "scrollbar" then
+        d:repaint()
+      elseif kind == "row" and idx then
+        selectIndex(idx)
+      end
+    end,
+    onmousemove = function(ev)
+      if list:handleMouseMove(ev, #items) then
+        d:repaint()
+      end
+    end,
+    onmouseup = function()
+      if list:handleMouseUp() then
+        d:repaint()
+      end
+    end,
+    onwheel = function(ev)
+      if list:handleWheel(ev, #items) then
+        d:repaint()
+      end
+    end,
+    onkeydown = function(ev)
+      local handled, nextIdx = list:handleKeyDown(ev, #items, selected)
+      if handled and nextIdx then
+        selectIndex(nextIdx)
+      end
+    end,
+  }):newrow()
 
   -- 2. Selected snapshot source metadata strip + Frame/Layer badge
   d
@@ -499,9 +297,6 @@ function M.create(args)
   end
   function controller:selectedIndex()
     return items[selected] and items[selected].index or nil
-  end
-  function controller:count()
-    return #items
   end
   return controller
 end

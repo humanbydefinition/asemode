@@ -130,6 +130,49 @@ function M.imageToRgba(image, palette)
   return table.concat(rows)
 end
 
+---Build a cached monochrome sheet preview using the textmode luminance threshold.
+---@param sheetImage Image Source tileset sheet image.
+---@param inkR integer Monochrome ink red channel.
+---@param inkG integer Monochrome ink green channel.
+---@param inkB integer Monochrome ink blue channel.
+---@return Image? masked Rendered monochrome sheet image, or nil when unsupported.
+function M.renderMaskedSheet(sheetImage, inkR, inkG, inkB)
+  local pc = app and app.pixelColor
+  if
+    not (
+      pc
+      and sheetImage
+      and sheetImage.getPixel
+      and (type(Image) == "function" or type(Image) == "table")
+    )
+  then
+    return nil
+  end
+  local w, h = sheetImage.width, sheetImage.height
+  if w <= 0 or h <= 0 or w * h > 1024 * 1024 then
+    return nil
+  end
+  local out = Image(w, h, ColorMode.RGB)
+  local mode = sheetImage.colorMode
+  for y = 0, h - 1 do
+    for x = 0, w - 1 do
+      local p = sheetImage:getPixel(x, y)
+      local r, g, b, a = 0, 0, 0, 0
+      if mode == ColorMode.RGB then
+        r, g, b, a = pc.rgbaR(p), pc.rgbaG(p), pc.rgbaB(p), pc.rgbaA(p)
+      elseif mode == ColorMode.GRAY then
+        local v = pc.grayaV(p)
+        r, g, b, a = v, v, v, pc.grayaA(p)
+      end
+      local lum = 0.299 * r + 0.587 * g + 0.114 * b
+      if a > 0 and lum > 127.5 then
+        out:drawPixel(x, y, pc.rgba(inkR, inkG, inkB, 255))
+      end
+    end
+  end
+  return out
+end
+
 ---Load an image sheet and its palette, if indexed, with one file access.
 ---The temporary sprite shares one host read between the rendered image and palette.
 ---@param path string Image file path.

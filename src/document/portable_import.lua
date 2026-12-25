@@ -1,6 +1,7 @@
 local U = require("src.core.util")
-local JSON = require("src.portable.json")
+local JSON = require("src.core.json")
 local Codec = require("src.portable.codec")
+local Migrate = require("src.document.migrate")
 local Model = require("src.document.model")
 local Profile = require("src.document.profile")
 local StampState = require("src.document.stamp_state")
@@ -872,8 +873,8 @@ function M.commitImport(plan, consent)
           sprite:setPalette(app.defaultPalette)
         end
       end
-      if not created and Model.meta(sprite).schemaVersion == 1 then
-        Model.upgradeToV2(sprite)
+      if not created then
+        Migrate.ensureV2(sprite)
       end
       Model.initialize(sprite, plan.geometry.cellWidth, plan.geometry.cellHeight)
       if created then
@@ -948,16 +949,12 @@ function M.commitImport(plan, consent)
           local byProfile = {}
           for font in pairs(group and group.fonts or {}) do
             local id = ids[font]
-            local state = statesById[id]
-            if state then
-              local encoded = JSON.parse(StampState.encode(state))
-              byProfile[id] = { primary = encoded.primary, secondary = encoded.secondary }
+            if statesById[id] then
+              byProfile[id] = statesById[id]
             end
           end
           if next(byProfile) then
-            local meta = Model.meta(layer)
-            meta.stampStateJson = JSON.stringify({ version = 2, byProfile = byProfile })
-            Model.setMeta(layer, meta)
+            StampState.replaceProfiles(layer, byProfile)
           end
         end
       end
@@ -982,6 +979,42 @@ function M.commitImport(plan, consent)
     app.layer = active
   end
   return { sprite = sprite, layers = imported }
+end
+
+local MAX_IMPORT_CELL = 512
+local MAX_IMPORT_PIXELS = 65535
+
+---Resolve the shared import cell size and whether the user needs to choose one.
+---@param layers table[] Flattened source layer snapshots.
+---@param selected integer[] Selected snapshot indices.
+---@param destination table? Existing Asemode sprite geometry.
+---@param blankCols integer? Column count for a document without layers.
+---@param blankRows integer? Row count for a document without layers.
+---@return table choice Initial size, per-axis limits, and source of the size.
+function M.resolveCellSize(layers, selected, destination, blankCols, blankRows)
+  local source = layers[selected[1]]
+  local first = source and source.grid or { cellWidth = 8, cellHeight = 8 }
+  local cols, rows = math.max(1, blankCols or 1), math.max(1, blankRows or 1)
+  local mixed = false
+  for _, index in ipairs(selected) do
+    local grid = layers[index].grid
+    cols, rows = math.max(cols, grid.cols), math.max(rows, grid.rows)
+    mixed = mixed or grid.cellWidth ~= first.cellWidth or grid.cellHeight ~= first.cellHeight
+  end
+  local maxWidth = math.min(MAX_IMPORT_CELL, math.floor(MAX_IMPORT_PIXELS / cols))
+  local maxHeight = math.min(MAX_IMPORT_CELL, math.floor(MAX_IMPORT_PIXELS / rows))
+  local unsupported = first.cellWidth > maxWidth or first.cellHeight > maxHeight
+
+  return {
+    width = destination and destination.cellWidth or math.min(first.cellWidth, maxWidth),
+    height = destination and destination.cellHeight or math.min(first.cellHeight, maxHeight),
+    maxWidth = maxWidth,
+    maxHeight = maxHeight,
+    source = destination and "destination" or (source and "document" or "blank"),
+    needsChoice = not destination and (mixed or unsupported),
+    mixed = mixed,
+    unsupported = unsupported,
+  }
 end
 
 return M

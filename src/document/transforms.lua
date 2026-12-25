@@ -138,4 +138,34 @@ function M.rotate(flags, clockwise)
   })
 end
 
+---Format native tile transform flags into a concise orientation badge.
+---@param flags? integer Native tile transform flags.
+---@return string badge Compact orientation string, or empty string when upright.
+function M.orientationBadge(flags)
+  if not flags or flags == 0 then
+    return ""
+  end
+  local pcNow = app and app.pixelColor
+  if not pcNow then
+    return ""
+  end
+  local xf, yf, df = pcNow.TILE_XFLIP, pcNow.TILE_YFLIP, pcNow.TILE_DFLIP
+  if flags == xf then
+    return "H"
+  elseif flags == yf then
+    return "V"
+  elseif flags == (xf | yf) then
+    return "180°"
+  elseif flags == (df | xf) then
+    return "90°"
+  elseif flags == (df | yf) then
+    return "270°"
+  elseif flags == df then
+    return "90°H"
+  elseif flags == (df | xf | yf) then
+    return "270°H"
+  end
+  return ""
+end
+
 return M

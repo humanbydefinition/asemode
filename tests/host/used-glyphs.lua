@@ -591,7 +591,7 @@ assert(viewCtrl.used.generation == initialGen and not viewCtrl.used.stale)
 
 -- Recently used records ONLY stamps actually drawn to the canvas (never mere selections,
 -- rotations, color changes, or non-drawing commands), and works reliably after clearing.
-local RecentHistory = require("src.core.recent_history")
+local RecentHistory = require("src.session.recent_history")
 viewCtrl:clearRecentHistory()
 assert(#RecentHistory.read(viewCtrl.plugin.preferences) == 0)
 

@@ -64,7 +64,7 @@ end
 ---@param cell table Original cell.
 ---@param spec table Replacement settings.
 ---@return table cell Preview cell with selected attributes replaced.
-function M.resolveAfterCell(cell, spec)
+local function resolveAfterCell(cell, spec)
   return {
     col = cell.col,
     row = cell.row,
@@ -179,7 +179,7 @@ function M.paint(gc, index, selection, spec, renderCell)
   end
 
   paintGrid(gc, layout.afterWell, layout, p, selection, function(cell)
-    return M.resolveAfterCell(cell, spec)
+    return resolveAfterCell(cell, spec)
   end, renderer)
 end
 

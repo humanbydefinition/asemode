@@ -53,14 +53,16 @@ function M.clean(value)
   return ok and result or nil
 end
 
----Derive a display name from a font path.
----@param path string? Font file path.
----@return string name Clean filename or the default font name.
-function M.fallback(path)
-  local name = (type(path) == "string" and path:match("[^/\\]$") and U.basename(path) or "")
-    :gsub("%.[tT][tT][fF]$", "")
-    :gsub("%.[oO][tT][fF]$", "")
-  return M.clean(name) or "Untitled Font"
+---Derive a display name from a font or tileset file path.
+---@param path string? Asset file path.
+---@param defaultName? string Fallback display name when filename has no clean characters.
+---@return string name Clean filename or the default display name.
+function M.fallback(path, defaultName)
+  local name = (type(path) == "string" and path:match("[^/\\]$") and U.basename(path) or ""):gsub(
+    "%.[A-Za-z0-9]+$",
+    ""
+  )
+  return M.clean(name) or defaultName or "Untitled Font"
 end
 
 local roman = {}

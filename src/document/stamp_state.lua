@@ -1,24 +1,12 @@
 local U = require("src.core.util")
 local Repertoire = require("src.fonts.repertoire")
-local Json = require("src.portable.json")
-local Model = require("src.document.model")
+local Json = require("src.core.json")
+local Base = require("src.document.base")
 local Profile = require("src.document.profile")
 
 local M = {}
 local FIELD = "stampStateJson"
 local MAX_BYTES = 32768
-
----Resolve the active Model implementation or loaded test override.
----@return table model Active model module.
-local function currentModel()
-  return package.loaded["src.document.model"] or Model
-end
-
----Resolve the active Profile implementation or loaded test override.
----@return table profile Active profile module.
-local function currentProfile()
-  return package.loaded["src.document.profile"] or Profile
-end
 
 ---Check whether a table contains valid stamp properties.
 ---@param stamp any Candidate stamp table.
@@ -75,10 +63,10 @@ end
 
 ---Decode the saved per-layer profile map.
 ---@param layer Layer Layer containing the state.
----@return table? byProfile Parsed profile map, or nil when absent or invalid.
+---@return table? byProfile Parsed profile map, or nil when invalid.
 ---@return string? error Error for invalid saved data.
-local function readMap(layer)
-  local raw = currentModel().meta(layer)[FIELD]
+function M.readAll(layer)
+  local raw = Base.meta(layer)[FIELD]
   if raw == nil then
     return {}
   end
@@ -95,16 +83,17 @@ local function readMap(layer)
     if not legacy then
       return nil, "Invalid saved Asemode stamp state"
     end
-    local defaultId = currentModel().meta(layer).fontProfileId
+    local defaultId = Base.meta(layer).fontProfileId
     if defaultId then
       byProfile[defaultId] = legacy
     end
   elseif value.version == 2 and type(value.byProfile) == "table" then
     for profileId, state in pairs(value.byProfile) do
-      if type(profileId) ~= "string" or profileId == "" or not normalize(state) then
+      local normalized = normalize(state)
+      if type(profileId) ~= "string" or profileId == "" or not normalized then
         return nil, "Invalid saved Asemode stamp state"
       end
-      byProfile[profileId] = normalize(state)
+      byProfile[profileId] = normalized
     end
   else
     return nil, "Invalid saved Asemode stamp state"
@@ -147,13 +136,12 @@ function M.replaceProfiles(layer, byProfile)
     normalized[profileId] = value
   end
   local encoded = encodeMap(normalized)
-  local ModelImpl = currentModel()
-  local meta = ModelImpl.meta(layer)
+  local meta = Base.meta(layer)
   if meta[FIELD] == encoded then
     return false
   end
   meta[FIELD] = encoded
-  ModelImpl.setMeta(layer, meta)
+  Base.setMeta(layer, meta)
   return true
 end
 
@@ -163,8 +151,8 @@ end
 ---@return table? state Valid state, or nil when absent or invalid.
 ---@return string? error Error message when saved data is invalid.
 function M.read(layer, profileId)
-  profileId = profileId or currentModel().meta(layer).fontProfileId
-  local byProfile, problem = readMap(layer)
+  profileId = profileId or Base.meta(layer).fontProfileId
+  local byProfile, problem = M.readAll(layer)
   if not byProfile then
     return nil, problem
   end
@@ -182,14 +170,13 @@ function M.write(sprite, layer, value, profileId)
     app.sprite == sprite and layer.sprite == sprite,
     "Stamp state document is no longer active"
   )
-  profileId = profileId or currentModel().meta(layer).fontProfileId
+  profileId = profileId or Base.meta(layer).fontProfileId
   assert(type(profileId) == "string" and profileId ~= "", "Missing stamp profile identifier")
-  local byProfile = readMap(layer) or {}
+  local byProfile = M.readAll(layer) or {}
   local activeProfiles = {}
   local canPrune = true
-  local ProfileImpl = currentProfile()
-  if type(ProfileImpl.profiles) == "function" then
-    local ok, profiles = pcall(ProfileImpl.profiles, sprite)
+  if type(Profile.profiles) == "function" then
+    local ok, profiles = pcall(Profile.profiles, sprite)
     if ok then
       for _, profile in ipairs(profiles) do
         activeProfiles[profile.id] = true
@@ -212,14 +199,13 @@ function M.write(sprite, layer, value, profileId)
   })
   assert(byProfile[profileId], "Invalid stamp state")
   local encoded = encodeMap(byProfile)
-  local ModelImpl = currentModel()
-  local meta = ModelImpl.meta(layer)
+  local meta = Base.meta(layer)
   if meta[FIELD] == encoded then
     return false
   end
   app.transaction("Remember Asemode Stamps", function()
     meta[FIELD] = encoded
-    ModelImpl.setMeta(layer, meta)
+    Base.setMeta(layer, meta)
   end)
   return true
 end
@@ -237,10 +223,9 @@ function M.reconcileLayer(sprite, layer, profileId)
   if not saved then
     return
   end
-  local ProfileImpl = currentProfile()
   for _, stamp in ipairs({ saved.primary, saved.secondary }) do
     if not stamp.empty then
-      ProfileImpl.orientedTile(sprite, profileId, stamp.glyph, stamp.fg, stamp.bg, stamp.flags)
+      Profile.orientedTile(sprite, profileId, stamp.glyph, stamp.fg, stamp.bg, stamp.flags)
     end
   end
 end

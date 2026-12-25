@@ -96,6 +96,7 @@ return function(test)
     local oldCelOrigin = Model.celOrigin
     local oldExpand = Model.expandTilemapCel
     local oldMeta = Model.meta
+    local oldCelProfileId = Model.celProfileId
     local oldIndex = Profile.index
     local oldDecode = Profile.decode
     local oldOriented = Profile.orientedTile
@@ -154,6 +155,9 @@ return function(test)
       end)
       rawset(Model, "meta", function()
         return { fontProfileId = "prof" }
+      end)
+      rawset(Model, "celProfileId", function()
+        return "prof", false
       end)
       rawset(Model, "expandTilemapCel", function()
         return makeImage(), celData, 0, 0
@@ -284,6 +288,7 @@ return function(test)
     rawset(Model, "celOrigin", oldCelOrigin)
     rawset(Model, "expandTilemapCel", oldExpand)
     rawset(Model, "meta", oldMeta)
+    rawset(Model, "celProfileId", oldCelProfileId)
     rawset(Profile, "index", oldIndex)
     rawset(Profile, "decode", oldDecode)
     rawset(Profile, "orientedTile", oldOriented)

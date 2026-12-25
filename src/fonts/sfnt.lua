@@ -11,7 +11,7 @@ local M = {}
 ---@param start? integer 0-based starting offset in data.
 ---@param length? integer Length of this reader slice in bytes.
 ---@return table reader Reader with bounds checks and unpack helpers.
-function M.reader(data, start, length)
+local function reader(data, start, length)
   local r = { data = data, start = start or 0, length = length or #data }
 
   ---Compute 1-based string index and verify bounds.
@@ -65,7 +65,7 @@ function M.reader(data, start, length)
   ---@return table slice Child reader for the slice.
   function r:sub(o, n)
     self:at(o, n)
-    return M.reader(self.data, self.start + o, n)
+    return reader(self.data, self.start + o, n)
   end
 
   return r
@@ -75,7 +75,7 @@ end
 ---@param data string Font file bytes.
 ---@return table tables Table readers keyed by four-character tag.
 function M.directory(data)
-  local root = M.reader(data)
+  local root = reader(data)
   local count = root:u16(4)
   U.check(count > 0 and count <= 256, "Invalid SFNT table count")
   local tables = {}
@@ -204,7 +204,7 @@ end
 ---@param font table Parsed font with mapping and outline().
 ---@param subset? string Optional UTF-8 string of characters to extract.
 ---@return table[] glyphs Resolved glyph records.
-function M.characters(font, subset)
+local function characters(font, subset)
   local cps = {}
   if subset and subset ~= "" then
     local seen = {}
@@ -253,7 +253,7 @@ function M.attachCharacters(font)
   ---@param subset? string Optional UTF-8 string of characters to extract.
   ---@return table[] glyphs Resolved glyph records.
   function font:characters(subset)
-    return M.characters(self, subset)
+    return characters(self, subset)
   end
 end
 

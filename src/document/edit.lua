@@ -1,4 +1,6 @@
 local U = require("src.core.util")
+local Base = require("src.document.base")
+local Migrate = require("src.document.migrate")
 local Model = require("src.document.model")
 local Profile = require("src.document.profile")
 local Validate = require("src.document.validate")
@@ -8,26 +10,6 @@ local StampState = require("src.document.stamp_state")
 local Remap = require("src.document.remap")
 local M = {}
 local pc = app.pixelColor
-
----Check whether a cell's canvas bounding box intersects the current marquee selection.
----@param sprite Sprite Document containing the cell.
----@param geometry table Grid geometry.
----@param position Point Cel pixel position.
----@param pixelX integer Cel-relative column index.
----@param pixelY integer Cel-relative row index.
----@param selection Selection Aseprite selection object.
----@return boolean selected True if the cell center point is inside the selection.
-local function isCellSelected(sprite, geometry, position, pixelX, pixelY, selection)
-  local x = position.x + pixelX * geometry.cellWidth
-  local y = position.y + pixelY * geometry.cellHeight
-  local left, top = math.max(0, x), math.max(0, y)
-  local right, bottom =
-    math.min(sprite.width, x + geometry.cellWidth), math.min(sprite.height, y + geometry.cellHeight)
-  return right > left
-    and bottom > top
-    and not selection.isEmpty
-    and selection:contains((left + right) // 2, (top + bottom) // 2)
-end
 
 ---Capture occupied selected cells and their bounding grid.
 ---@param sprite Sprite Source document.
@@ -59,7 +41,15 @@ function M.selectedCells(sprite, layer, frame, options)
     if pixel.x == 0 and options.checkpoint then
       options.checkpoint()
     end
-    if isCellSelected(sprite, geometry, cel.position, pixel.x, pixel.y, selected) then
+    if
+      Base.isCellSelected(
+        sprite,
+        geometry,
+        cel.position.x + pixel.x * geometry.cellWidth,
+        cel.position.y + pixel.y * geometry.cellHeight,
+        selected
+      )
+    then
       local meta, flags = Profile.decode(layer, pixel())
       if meta then
         cells[#cells + 1] = {
@@ -120,7 +110,15 @@ function M.change(sprite, layer, frame, transform, collectTiles)
   local selection = sprite.selection
   app.transaction("Edit Text Cells", function()
     for pixel in image:pixels() do
-      if isCellSelected(sprite, geometry, cel.position, pixel.x, pixel.y, selection) then
+      if
+        Base.isCellSelected(
+          sprite,
+          geometry,
+          cel.position.x + pixel.x * geometry.cellWidth,
+          cel.position.y + pixel.y * geometry.cellHeight,
+          selection
+        )
+      then
         local meta, flags = Profile.decode(layer, pixel())
         if meta then
           local newValue = transform(meta, flags)
@@ -452,6 +450,29 @@ local function hasUnusedProfiles(sprite, candidates)
   return false
 end
 
+---Apply a cel-granular or whole-layer font replacement in one transaction.
+---@param sprite Sprite Document containing the layer.
+---@param layer Layer Text layer to update.
+---@param targetId string Installed target font profile identifier.
+---@param options table Replacement scope (`title`, `missing`, `descriptors`, `previousIds`, `afterRemap`).
+local function applyFontReplacement(sprite, layer, targetId, options)
+  app.transaction(options.title, function()
+    if Migrate.ensureV2(sprite) then
+      Profile.invalidate()
+    end
+    Profile.ensureCharacters(sprite, targetId, options.missing)
+    Remap.cels(sprite, options.descriptors)
+    options.afterRemap()
+    pruneStampProfiles(sprite, layer)
+    warmDefaultStamps(sprite, targetId)
+    StampState.reconcileLayer(sprite, layer, targetId)
+    if hasUnusedProfiles(sprite, options.previousIds) then
+      Migrate.compactSharedPaint(sprite)
+    end
+  end)
+  Profile.invalidate()
+end
+
 ---Replace the font used by selected cels on one text layer.
 ---@param sprite Sprite Document containing the layer.
 ---@param layer Layer Text layer to update.
@@ -485,35 +506,28 @@ function M.replaceCelsFont(sprite, layer, frames, targetId)
     end
   end
   local geometry = Model.geometry(sprite)
-  app.transaction("Replace Cel Font", function()
-    if Model.meta(sprite).schemaVersion == 1 then
-      Model.upgradeToV2(sprite)
-      Profile.invalidate()
-    end
-    Profile.ensureCharacters(sprite, targetId, missing)
-    Remap.cels(sprite, descriptors)
-    for _, number in ipairs(numbers) do
-      local cel = celsByFrame[number]
-      if cel then
-        Profile.bindCel(cel, targetId, layerDefaultId)
-      elseif targetId ~= layerDefaultId then
-        cel = sprite:newCel(
-          layer,
-          number,
-          Image(1, 1, ColorMode.TILEMAP),
-          Point(geometry.originX, geometry.originY)
-        )
-        Profile.bindCel(cel, targetId, layerDefaultId)
+  applyFontReplacement(sprite, layer, targetId, {
+    title = "Replace Cel Font",
+    missing = missing,
+    descriptors = descriptors,
+    previousIds = previousIds,
+    afterRemap = function()
+      for _, number in ipairs(numbers) do
+        local cel = celsByFrame[number]
+        if cel then
+          Profile.bindCel(cel, targetId, layerDefaultId)
+        elseif targetId ~= layerDefaultId then
+          cel = sprite:newCel(
+            layer,
+            number,
+            Image(1, 1, ColorMode.TILEMAP),
+            Point(geometry.originX, geometry.originY)
+          )
+          Profile.bindCel(cel, targetId, layerDefaultId)
+        end
       end
-    end
-    pruneStampProfiles(sprite, layer)
-    warmDefaultStamps(sprite, targetId)
-    StampState.reconcileLayer(sprite, layer, targetId)
-    if hasUnusedProfiles(sprite, previousIds) then
-      Profile.compactSharedPaint(sprite)
-    end
-  end)
-  Profile.invalidate()
+    end,
+  })
 end
 
 ---Replace the font used by one cel.
@@ -553,39 +567,24 @@ function M.replaceFont(sprite, layer, id)
       targetId = id,
     }
   end
-  app.transaction("Replace Text Layer Font", function()
-    if Model.meta(sprite).schemaVersion == 1 then
-      Model.upgradeToV2(sprite)
-      Profile.invalidate()
-    end
-    Profile.ensureCharacters(sprite, id, missing)
-    Remap.cels(sprite, descriptors)
-    for _, cel in ipairs(layer.cels) do
-      Profile.bindCel(cel, id, id)
-    end
-    local targetIndex = Profile.index(sprite, id)
-    Profile.bindLayer(layer, id, targetIndex)
-    pruneStampProfiles(sprite, layer)
-    warmDefaultStamps(sprite, id)
-    StampState.reconcileLayer(sprite, layer, id)
-    if hasUnusedProfiles(sprite, previousIds) then
-      Profile.compactSharedPaint(sprite)
-    end
-  end)
-  Profile.invalidate()
+  applyFontReplacement(sprite, layer, id, {
+    title = "Replace Text Layer Font",
+    missing = missing,
+    descriptors = descriptors,
+    previousIds = previousIds,
+    afterRemap = function()
+      for _, cel in ipairs(layer.cels) do
+        Profile.bindCel(cel, id, id)
+      end
+      local targetIndex = Profile.index(sprite, id)
+      Profile.bindLayer(layer, id, targetIndex)
+    end,
+  })
 end
 
 ---Remap linked cels across layers before replacing any source image.
 M.remapLayers = Remap.layers
 M.remapCels = Remap.cels
-
----Remap layer cels to variants from another font profile.
----@param sprite Sprite Document containing both profiles.
----@param layer Layer Layer with old tile references.
----@param id string Target profile identifier.
-function M.remapLayer(sprite, layer, id)
-  M.remapLayers(sprite, { { layer = layer, id = Model.meta(layer).fontProfileId, targetId = id } })
-end
 
 ---Compute a cache signature for the document layout, profiles, and text cel contents.
 ---@param sprite Sprite Document to fingerprint.
@@ -863,21 +862,17 @@ function M.regrid(sprite, jobs, width, height, allowClipping, allowHidden)
   end
   local ok, err = pcall(function()
     app.transaction("Regrid Textmode Sprite", function()
-      if Model.meta(sprite).schemaVersion == 1 then
-        Model.upgradeToV2(sprite)
-      end
+      Migrate.ensureV2(sprite)
       local geometry = U.copy(old)
       geometry.cellWidth, geometry.cellHeight = width, height
       geometry.schemaVersion = 2
       Model.setMeta(sprite, geometry)
-      local oldPaint = Model.sharedPaintTileset(sprite)
+      local oldPaint = Base.sharedPaintTileset(sprite)
       U.check(oldPaint, "Document has no unique shared paint tileset")
       local oldPaintMeta = Model.meta(oldPaint)
       oldPaintMeta.role = "retired-paint"
       Model.setMeta(oldPaint, oldPaintMeta)
-      local newPaint = sprite:newTileset(Grid({ 0, 0, width, height }), 1)
-      newPaint.name = "Asemode paint"
-      Model.setMeta(newPaint, { schemaVersion = 2, role = "paint" })
+      Base.createSharedPaint(sprite, width, height)
       Profile.invalidate()
       local replacements = {}
       for _, item in ipairs(jobs) do
@@ -940,6 +935,81 @@ function M.regrid(sprite, jobs, width, height, allowClipping, allowHidden)
   if not ok then
     error(err, 0)
   end
+end
+
+---Check whether a given layer exists within a target sprite.
+---@param sprite Sprite? Target sprite.
+---@param layer Layer? Candidate layer.
+---@return boolean exists True if candidate is among sprite layers.
+function M.hasLayer(sprite, layer)
+  if not (sprite and sprite.isValid and layer) then
+    return false
+  end
+  for _, candidate in ipairs(Model.layers(sprite)) do
+    if candidate == layer then
+      return true
+    end
+  end
+  return false
+end
+
+---Return the active frame or selected frames on the active layer.
+---@param layer Layer Target layer.
+---@return integer[] frames Sorted frame numbers.
+function M.selectedFrames(layer)
+  local frames, seen = {}, {}
+  local rangeType = rawget(_G, "RangeType")
+  local range = app.range
+  if range and rangeType and range.type == rangeType.CELS then
+    for _, cel in ipairs(range.cels or {}) do
+      local sameLayer = cel.layer == layer
+      if not sameLayer and cel.layer and layer.uuid then
+        sameLayer = cel.layer.uuid == layer.uuid
+      end
+      if sameLayer then
+        local number = U.frameNumber(cel.frame)
+        if not seen[number] then
+          seen[number] = true
+          frames[#frames + 1] = number
+        end
+      end
+    end
+  end
+  if #frames == 0 then
+    frames[1] = app.frame and U.frameNumber(app.frame) or 1
+  end
+  table.sort(frames)
+  return frames
+end
+
+---Check whether the selected cels link to cels outside the target scope.
+---@param sprite Sprite Target document.
+---@param layer Layer Target layer.
+---@param frames integer[] Target frames.
+---@return boolean linked True when at least one linked peer is outside scope.
+function M.hasLinkedCelOutsideScope(sprite, layer, frames)
+  local selected, imageIds = {}, {}
+  for _, frame in ipairs(frames) do
+    selected[tostring(layer.uuid) .. "\0" .. tostring(frame)] = true
+    local cel = layer.cel and layer:cel(frame) or nil
+    if cel then
+      imageIds[cel.image.id] = true
+    end
+  end
+  if next(imageIds) == nil then
+    return false
+  end
+  for _, candidateLayer in ipairs(Model.layers(sprite)) do
+    for _, cel in ipairs(candidateLayer.cels or {}) do
+      if imageIds[cel.image.id] then
+        local key = tostring(candidateLayer.uuid) .. "\0" .. tostring(U.frameNumber(cel.frame))
+        if not selected[key] then
+          return true
+        end
+      end
+    end
+  end
+  return false
 end
 
 return M

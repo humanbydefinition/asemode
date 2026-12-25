@@ -141,6 +141,9 @@ return function(test)
       package.loaded["src.ui.font_browser"] = {
         WIDTH = 320,
         HEIGHT = 300,
+        attachCanvas = function(d, id)
+          return d:canvas({ id = id })
+        end,
         new = function(_, options)
           local browser = { entries = {}, current = nil, options = options }
           function browser:setEntries(entries, pick)

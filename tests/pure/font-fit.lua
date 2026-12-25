@@ -1,5 +1,5 @@
 return function(test)
-  local Metrics = require("src.core.metrics")
+  local Metrics = require("src.fonts.metrics")
   local Loader = require("src.fonts.loader")
 
   local function glyph(key, width, height)

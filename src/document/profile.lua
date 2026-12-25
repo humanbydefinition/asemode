@@ -2,7 +2,6 @@ local U = require("src.core.util")
 local Repertoire = require("src.fonts.repertoire")
 local Base = require("src.document.base")
 local Transforms = require("src.document.transforms")
-local Json = require("src.portable.json")
 local M = {}
 local pc = app.pixelColor
 local cached
@@ -15,24 +14,6 @@ local function cacheFor(sprite)
     cached = { sprite = sprite, profiles = {}, paintVariants = {} }
   end
   return cached
-end
-
----Find the Schema v2 shared paint tileset and report duplicate bindings.
----@param sprite Sprite Document to inspect.
----@return Tileset? paint Shared paint tileset.
----@return boolean duplicate Whether more than one shared paint tileset exists.
-local function sharedPaint(sprite)
-  local found
-  for _, tileset in ipairs(sprite.tilesets) do
-    local metadata = Base.meta(tileset)
-    if metadata.schemaVersion == 2 and metadata.role == "paint" then
-      if found then
-        return nil, true
-      end
-      found = tileset
-    end
-  end
-  return found, false
 end
 
 ---Choose readable primary and secondary glyphs from a profile or font job.
@@ -96,7 +77,7 @@ end
 ---@param orientation? integer Native tile orientation flags.
 ---@param image Image Rendered tile image.
 ---@return table metadata Metadata record for the paint tile.
-function M.paintMeta(id, glyph, fg, bg, orientation, image)
+local function paintMeta(id, glyph, fg, bg, orientation, image)
   return {
     schemaVersion = orientation and orientation ~= 0 and 2 or 1,
     fontProfileId = id,
@@ -168,7 +149,7 @@ function M.binding(sprite, profileId)
     end
   end
   if version == 2 then
-    result.paint, paintCount = sharedPaint(sprite)
+    result.paint, paintCount = Base.sharedPaintTileset(sprite)
     U.check(not paintCount, "Document has more than one shared paint tileset")
   end
   U.check(
@@ -364,7 +345,7 @@ local function mergeMasks(sprite, id, job)
           )
           Base.setMeta(
             tile,
-            M.paintMeta(
+            paintMeta(
               id,
               glyph,
               metadata.foregroundRGBA,
@@ -434,12 +415,10 @@ function M.install(sprite, job, allowClipping, variants)
     local paint
     if version == 2 then
       local duplicate
-      paint, duplicate = sharedPaint(sprite)
+      paint, duplicate = Base.sharedPaintTileset(sprite)
       U.check(not duplicate, "Document has more than one shared paint tileset")
       if not paint then
-        paint = sprite:newTileset(Grid({ 0, 0, geometry.cellWidth, geometry.cellHeight }), 1)
-        paint.name = "Asemode paint"
-        Base.setMeta(paint, { schemaVersion = 2, role = "paint" })
+        paint = Base.createSharedPaint(sprite, geometry.cellWidth, geometry.cellHeight)
       end
       for i, variant in ipairs(variants or {}) do
         if reused then
@@ -460,7 +439,7 @@ function M.install(sprite, job, allowClipping, variants)
           tile.image = variant.image
           Base.setMeta(
             tile,
-            M.paintMeta(
+            paintMeta(
               id,
               variant.glyphKey,
               variant.foregroundRGBA,
@@ -488,7 +467,7 @@ function M.install(sprite, job, allowClipping, variants)
         tile.image = variant.image
         Base.setMeta(
           tile,
-          M.paintMeta(
+          paintMeta(
             id,
             variant.glyphKey,
             variant.foregroundRGBA,
@@ -673,7 +652,7 @@ function M.variant(sprite, id, glyph, fg, bg, orientation)
     tile.image = image
     Base.setMeta(
       tile,
-      M.paintMeta(id, glyph, fg, bg, orientation ~= 0 and orientation or nil, tile.image)
+      paintMeta(id, glyph, fg, bg, orientation ~= 0 and orientation or nil, tile.image)
     )
   end)
   -- Sprite change events can invalidate the cache during the transaction. Reuse
@@ -685,167 +664,6 @@ function M.variant(sprite, id, glyph, fg, bg, orientation)
   state.paintVariants[index.paint] = paintVariants
   index.variants = variants
   return tile.index
-end
-
----Compact shared paint to tiles used by cels and saved stamps.
----@param sprite Sprite Managed Schema v2 document.
----@return table<integer, integer> tileMap Old shared paint index to compact index.
-function M.compactSharedPaint(sprite)
-  if Base.schemaVersion(sprite) ~= 2 then
-    return {}
-  end
-  local paint, duplicate = sharedPaint(sprite)
-  U.check(paint and not duplicate, "Document has no unique shared paint tileset")
-  local Model = require("src.document.model")
-  local layers, usedTiles, usedProfiles = Model.layers(sprite), {}, {}
-  for _, layer in ipairs(layers) do
-    if Model.layerManaged(layer) and Base.meta(layer).schemaVersion == 2 then
-      local layerMeta = Base.meta(layer)
-      usedProfiles[layerMeta.fontProfileId] = true
-      for _, cel in ipairs(layer.cels) do
-        local celId = Base.meta(cel).fontProfileId or layerMeta.fontProfileId
-        usedProfiles[celId] = true
-        if cel.image.colorMode == ColorMode.TILEMAP then
-          for pixel in cel.image:pixels() do
-            local index = pc.tileI(pixel())
-            if index > 0 then
-              usedTiles[index] = true
-            end
-          end
-        end
-      end
-    end
-  end
-
-  for _, layer in ipairs(layers) do
-    if Model.layerManaged(layer) then
-      local raw = Base.meta(layer).stampStateJson
-      if type(raw) == "string" and #raw <= 32768 then
-        local ok, state = pcall(Json.parse, raw)
-        if ok and type(state) == "table" then
-          local byProfile = {}
-          if state.version == 2 and type(state.byProfile) == "table" then
-            byProfile = state.byProfile
-          elseif state.version == 1 then
-            byProfile[Base.meta(layer).fontProfileId] = state
-          end
-          for id, stamps in pairs(byProfile) do
-            if usedProfiles[id] and type(stamps) == "table" then
-              for _, stamp in ipairs({ stamps.primary, stamps.secondary }) do
-                if type(stamp) == "table" and type(stamp.glyph) == "string" then
-                  local indexed = pcall(function()
-                    local index = M.index(sprite, id)
-                    if index.glyphs[stamp.glyph] then
-                      usedTiles[M.variant(
-                        sprite,
-                        id,
-                        stamp.glyph,
-                        stamp.fg,
-                        stamp.bg,
-                        stamp.flags or 0
-                      )] =
-                        true
-                    end
-                  end)
-                  if not indexed then
-                    -- Invalid saved stamps are handled by StampState when the layer is activated.
-                  end
-                end
-              end
-            end
-          end
-        end
-      end
-    end
-  end
-
-  local tileMap, newPaint = {}, nil
-  newPaint =
-    sprite:newTileset(Grid({ 0, 0, paint.grid.tileSize.width, paint.grid.tileSize.height }), 1)
-  newPaint.name = "Asemode paint"
-  Base.setMeta(newPaint, { schemaVersion = 2, role = "paint" })
-  local oldIndices = {}
-  for index in pairs(usedTiles) do
-    oldIndices[#oldIndices + 1] = index
-  end
-  table.sort(oldIndices)
-  for _, oldIndex in ipairs(oldIndices) do
-    local oldTile = paint:tile(oldIndex)
-    U.check(oldTile, "Asemode cel references an invalid shared paint tile")
-    local countOk, bytesOk =
-      M.checkVariantBudget(#newPaint - 1, paint.grid.tileSize.width, paint.grid.tileSize.height)
-    U.check(countOk, "Shared paint tiles exceed the 65535 tile limit")
-    U.check(bytesOk, "Shared paint tiles exceed the 128 MiB limit")
-    local newTile = sprite:newTile(newPaint)
-    newTile.image = oldTile.image:clone()
-    Base.setMeta(newTile, Base.meta(oldTile))
-    tileMap[oldIndex] = newTile.index
-  end
-
-  local peerCounts, groups = {}, {}
-  for _, layer in ipairs(layers) do
-    for _, cel in ipairs(layer.cels) do
-      peerCounts[cel.image.id] = (peerCounts[cel.image.id] or 0) + 1
-      if Model.layerManaged(layer) and layer.tileset == paint then
-        local group = groups[cel.image.id]
-        if not group then
-          group = {}
-          groups[cel.image.id] = group
-        end
-        group[#group + 1] = cel
-      end
-    end
-  end
-  local previousSprite, previousLayer, previousFrame = app.sprite, app.layer, app.frame
-  for imageId, cels in pairs(groups) do
-    if #cels ~= peerCounts[imageId] then
-      for _, cel in ipairs(cels) do
-        app.sprite, app.layer, app.frame = sprite, cel.layer, cel.frame
-        local ok, result = pcall(function()
-          return app.command.UnlinkCel()
-        end)
-        U.check(ok and result ~= false, "Aseprite could not unlink a cel during paint compaction")
-      end
-    end
-    local image = Image(cels[1].image.width, cels[1].image.height, ColorMode.TILEMAP)
-    for pixel in cels[1].image:pixels() do
-      local value = pixel()
-      local oldIndex, flags = pc.tileI(value), pc.tileF(value)
-      if oldIndex > 0 then
-        local newIndex = tileMap[oldIndex]
-        U.check(newIndex, "Shared paint compaction omitted a used cel tile")
-        value = pc.tile(newIndex, flags)
-      end
-      image:drawPixel(pixel.x, pixel.y, value)
-    end
-    for _, cel in ipairs(cels) do
-      cel.image = image
-    end
-  end
-  if previousSprite then
-    app.sprite = previousSprite
-    if previousLayer then
-      app.layer = previousLayer
-    end
-    if previousFrame then
-      app.frame = previousFrame
-    end
-  end
-
-  for _, layer in ipairs(layers) do
-    if Model.layerManaged(layer) and layer.tileset == paint then
-      layer.tileset = newPaint
-    end
-  end
-  sprite:deleteTileset(paint)
-
-  for _, entry in ipairs(M.profiles(sprite)) do
-    if not usedProfiles[entry.id] then
-      sprite:deleteTileset(entry.masks)
-    end
-  end
-  M.invalidate()
-  return tileMap
 end
 
 ---Create a native tile value with an orientation appropriate to cell shape.

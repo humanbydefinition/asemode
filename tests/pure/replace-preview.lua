@@ -55,6 +55,9 @@ return function(test)
       meta = function(v)
         return v.meta
       end,
+      celProfileId = function(_, l)
+        return l.meta.fontProfileId, false
+      end,
     }
     package.loaded["src.document.profile"] = {
       index = function()
@@ -265,6 +268,9 @@ return function(test)
       meta = function(v)
         return v.meta
       end,
+      celProfileId = function(_, l)
+        return l.meta.fontProfileId, false
+      end,
     }
     package.loaded["src.document.profile"] = {
       index = function()
@@ -418,6 +424,9 @@ return function(test)
       meta = function(v)
         return v.meta
       end,
+      celProfileId = function(_, l)
+        return l.meta.fontProfileId, false
+      end,
     }
     package.loaded["src.document.profile"] = {
       index = function()
@@ -552,6 +561,9 @@ return function(test)
     package.loaded["src.document.model"] = {
       meta = function(value)
         return value.meta
+      end,
+      celProfileId = function(_, l)
+        return l.meta.fontProfileId, false
       end,
     }
     package.loaded["src.document.profile"] = {
@@ -835,6 +847,9 @@ return function(test)
       package.loaded["src.document.model"] = {
         meta = function(value)
           return value.meta
+        end,
+        celProfileId = function(_, l)
+          return l.meta.fontProfileId, false
         end,
       }
       package.loaded["src.document.profile"] = {

@@ -1,29 +1,33 @@
 return function(test)
   test("import cell size follows the selected source or destination geometry", function()
-    local geometry = require("src.ui.import_cell_size")
+    local PortableImport = require("src.document.portable_import")
     local layers = {
       { grid = { cols = 8, rows = 4, cellWidth = 9, cellHeight = 16 } },
       { grid = { cols = 8, rows = 260, cellWidth = 16, cellHeight = 256 } },
     }
-    local normal = geometry.resolve(layers, { 1 })
+    local normal = PortableImport.resolveCellSize(layers, { 1 })
     assert(normal.source == "document" and normal.width == 9 and normal.height == 16)
     assert(not normal.needsChoice)
-    local mixed = geometry.resolve(layers, { 1, 2 })
+    local mixed = PortableImport.resolveCellSize(layers, { 1, 2 })
     assert(mixed.mixed and mixed.needsChoice and mixed.width == 9)
-    local limited = geometry.resolve(layers, { 2 })
+    local limited = PortableImport.resolveCellSize(layers, { 2 })
     assert(limited.unsupported and limited.needsChoice and limited.height == 252)
-    local destination = geometry.resolve(layers, { 1, 2 }, { cellWidth = 12, cellHeight = 12 })
+    local destination = PortableImport.resolveCellSize(
+      layers,
+      { 1, 2 },
+      { cellWidth = 12, cellHeight = 12 }
+    )
     assert(
       destination.source == "destination"
         and destination.width == 12
         and not destination.needsChoice
     )
-    local supported = geometry.resolve(layers, { 2 }, nil)
+    local supported = PortableImport.resolveCellSize(layers, { 2 }, nil)
     assert(supported.width == 16)
     layers[2].grid.rows = 4
-    supported = geometry.resolve(layers, { 2 })
+    supported = PortableImport.resolveCellSize(layers, { 2 })
     assert(not supported.needsChoice and supported.height == 256)
-    local blank = geometry.resolve({}, {}, nil, 32, 24)
+    local blank = PortableImport.resolveCellSize({}, {}, nil, 32, 24)
     assert(blank.source == "blank" and blank.width == 8 and blank.height == 8)
   end)
 
@@ -111,6 +115,8 @@ return function(test)
         return { layers = {} }
       end,
     }
+    local realPortableImport = require("src.document.portable_import")
+    import.resolveCellSize = realPortableImport.resolveCellSize
     package.loaded["src.document.portable_import"] = import
     package.loaded["src.document.portable_export"] = {}
     package.loaded["src.document.model"] = {}

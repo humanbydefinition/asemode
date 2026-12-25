@@ -1,5 +1,5 @@
 local U = require("src.core.util")
-local Settings = require("src.core.settings")
+local Settings = require("src.session.settings")
 local Controls = require("src.ui.controls")
 local M = {}
 

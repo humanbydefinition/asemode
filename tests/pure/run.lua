@@ -1,4 +1,4 @@
-local JSON = require("src.portable.json")
+local JSON = require("src.core.json")
 local Codec = require("src.portable.codec")
 local Binary = require("src.core.binary")
 local Identity = require("src.fonts.identity")
@@ -51,9 +51,6 @@ test("shared utilities validate and serialize values", function()
   assert(U.key("A", "fg", "bg", 0) == "A\0fgbg:0")
   assert(U.frameNumber(3) == 3 and U.frameNumber({ frameNumber = 4 }) == 4)
   assert(U.cleanError("file.lua:12: failed") == "failed")
-  local encoded = U.prettyJson({ text = 'a\n"b', values = { 1, 2 } })
-  local decoded = JSON.parse(encoded)
-  assert(decoded.text == 'a\n"b' and decoded.values[2] == 2 and encoded:sub(-1) == "\n")
 end)
 
 test("filesystem mock resolves both path separator styles", function()
@@ -203,7 +200,7 @@ end)
 
 test("uninstalled bundled fonts are omitted from the catalog and saved defaults", function()
   local Library = require("src.fonts.library")
-  local Settings = require("src.core.settings")
+  local Settings = require("src.session.settings")
   local library = Library.new({})
   local optionalRegistry
   for _, entry in ipairs(require("src.fonts.bundled")) do
@@ -327,38 +324,44 @@ test("font names and repertoire", function()
 end)
 
 test("Unicode names load on demand and handle unpopulated planes gracefully", function()
-  local oldApp = app
-  local checked = {}
-  app = {
-    fs = {
-      filePath = require("tests.pure.filesystem").filePath,
-      joinPath = require("tests.pure.filesystem").joinPath,
-      isFile = function(path)
-        local plane = path:match("plane_(%x+)%.lua$")
-        checked[plane] = (checked[plane] or 0) + 1
-        return plane == "00" or plane == "01"
-      end,
-    },
-  }
+  local oldOpen, oldLoadfile = io.open, loadfile
+  local loaded = {}
+  rawset(io, "open", function()
+    error("Unicode name lookups must not call io.open", 2)
+  end)
+  rawset(_G, "loadfile", function(path, mode)
+    local plane = type(path) == "string" and path:match("plane_(%x+)%.lua$")
+    if plane then
+      loaded[plane] = (loaded[plane] or 0) + 1
+    end
+    return oldLoadfile(path, mode)
+  end)
   package.loaded["src.unicode.names"] = nil
-  local UnicodeNames = require("src.unicode.names")
-  -- Plane 0 (BMP): populated plane
-  assert(UnicodeNames.name(0x0041) == "LATIN CAPITAL LETTER A")
-  -- Plane 1 (SMP): populated plane
-  assert(UnicodeNames.name(0x1f600) == "GRINNING FACE")
-  -- Plane 4: unpopulated plane (returns reserved range label)
-  assert(UnicodeNames.name(0x40000) == "<reserved-40000>")
-  -- Plane 15: private use area (falls back to range label)
-  assert(UnicodeNames.name(0xf0000) == "<private-use-F0000>")
-  assert(UnicodeNames.name(0xf0001) == "<private-use-F0001>" and checked["0f"] == 1)
-  -- Out-of-range codepoints
-  assert(UnicodeNames.name(-1) == nil)
-  assert(UnicodeNames.name(0x110000) == nil)
-  -- Searching / matching
-  assert(UnicodeNames.matches(0x0041, "capital"))
-  assert(not UnicodeNames.matches(0x0041, "xyz123"))
+  local ok, err = xpcall(function()
+    local UnicodeNames = require("src.unicode.names")
+    -- Plane 0 (BMP): populated plane loaded once on demand
+    assert(UnicodeNames.name(0x0041) == "LATIN CAPITAL LETTER A")
+    assert(UnicodeNames.name(0x0042) == "LATIN CAPITAL LETTER B" and loaded["00"] == 1)
+    -- Plane 1 (SMP): populated plane loaded once on demand
+    assert(UnicodeNames.name(0x1f600) == "GRINNING FACE" and loaded["01"] == 1)
+    -- Plane 4: unpopulated plane skips disk load and returns reserved range label
+    assert(UnicodeNames.name(0x40000) == "<reserved-40000>" and loaded["04"] == nil)
+    -- Plane 15: private use area skips disk load and falls back to range label
+    assert(UnicodeNames.name(0xf0000) == "<private-use-F0000>")
+    assert(UnicodeNames.name(0xf0001) == "<private-use-F0001>" and loaded["0f"] == nil)
+    -- Out-of-range codepoints
+    assert(UnicodeNames.name(-1) == nil)
+    assert(UnicodeNames.name(0x110000) == nil)
+    -- Searching / matching
+    assert(UnicodeNames.matches(0x0041, "capital"))
+    assert(not UnicodeNames.matches(0x0041, "xyz123"))
+  end, debug.traceback)
   package.loaded["src.unicode.names"] = nil
-  app = oldApp
+  rawset(_G, "loadfile", oldLoadfile)
+  rawset(io, "open", oldOpen)
+  if not ok then
+    error(err, 0)
+  end
 end)
 
 test("task completion cancellation errors and re-entry", function()
@@ -386,7 +389,7 @@ test("task completion cancellation errors and re-entry", function()
 end)
 
 test("new sprite defaults validate and resolve stable font identity", function()
-  local Settings = require("src.core.settings")
+  local Settings = require("src.session.settings")
   local prefs = {}
   local has_user = true
   local library = {
@@ -405,7 +408,11 @@ test("new sprite defaults validate and resolve stable font identity", function()
       and defaults.size == 8
       and defaults.backgroundColor == "#ffffff00"
   )
-  Settings.save(prefs, 100, 30, 12, { id = "user-abc", kind = "user" }, "#11223344")
+  assert(Settings.update(prefs, library, "columns", 100))
+  assert(Settings.update(prefs, library, "rows", 30))
+  assert(Settings.update(prefs, library, "size", 12))
+  assert(Settings.update(prefs, library, "font", { id = "user-abc", kind = "user" }))
+  assert(Settings.update(prefs, library, "backgroundColor", "#11223344"))
   local saved, missing = Settings.read(prefs, library)
   assert(
     saved.columns == 100
@@ -419,12 +426,8 @@ test("new sprite defaults validate and resolve stable font identity", function()
   assert(Settings.read(prefs, library).backgroundColor == "#aabbccdd")
   assert(not Settings.update(prefs, library, "backgroundColor", "invalid"))
   assert(Settings.read(prefs, library).backgroundColor == "#aabbccdd")
-  fails(function()
-    Settings.save(prefs, 0, 30, 12, { id = "atascii", kind = "bundled" })
-  end)
-  fails(function()
-    Settings.save(prefs, 40, 30, 12, { id = "atascii", kind = "bundled" }, "not-a-color")
-  end)
+  assert(not Settings.update(prefs, library, "columns", 0))
+  assert(not Settings.update(prefs, library, "backgroundColor", "not-a-color"))
   assert(prefs.newSpriteDefaults.columns == 100)
   has_user = false
   saved, missing = Settings.read(prefs, library)
@@ -738,8 +741,8 @@ test("settings panel suppresses range errors and auto-corrects minimums and on c
     assert(prefs.glyphViews.recentOrientation == true and prefs.glyphViews.usedColors == true)
 
     -- Clear recent history opens a confirmation dialog without closing Settings.
-    local Settings = require("src.core.settings")
-    local RecentHistory = require("src.core.recent_history")
+    local Settings = require("src.session.settings")
+    local RecentHistory = require("src.session.recent_history")
     RecentHistory.recordMany(
       prefs,
       { { glyph = "A", flags = 0, fg = "#ffffffff", bg = "#000000ff" } }
@@ -847,5 +850,9 @@ require("tests.pure.import-panels")(test)
 require("tests.pure.clipped-fonts")(test)
 require("tests.pure.portable-files")(test)
 require("tests.pure.import-layer-names")(test)
+require("tests.pure.document-migration")(test)
+require("tests.pure.drawing-lifecycle")(test)
+require("tests.pure.panel-lifecycle")(test)
+require("tests.pure.scrollable-list")(test)
 
 print("ASEMODE_PURE_OK " .. count)

@@ -1,5 +1,6 @@
-local Metrics = require("src.core.metrics")
+local Metrics = require("src.fonts.metrics")
 local Render = require("src.fonts.render")
+local Specimen = require("src.fonts.specimen")
 local Theme = require("src.ui.theme")
 local ImportPreviewDeck = require("src.ui.import_preview_deck")
 local M = {}
@@ -76,15 +77,7 @@ function M.new()
       cacheMask(key, false)
       return nil
     end
-    local pc = app and app.pixelColor
-    if pc and (inkR ~= 255 or inkG ~= 255 or inkB ~= 255) then
-      for pixel in mask:pixels() do
-        local a = pc.rgbaA(pixel())
-        if a > 0 then
-          pixel(pc.rgba(inkR, inkG, inkB, a))
-        end
-      end
-    end
+    Specimen.tintMask(mask, inkR, inkG, inkB)
     cacheMask(key, mask)
     return mask
   end
@@ -94,75 +87,28 @@ function M.new()
   ---@return table? overflow `{ image, left, top, right, bottom }` or nil.
   local function getOverflow(glyph)
     local p = self.profile
-    if
-      not (
-        p
-        and glyph
-        and self.clippedSet[glyph.codePoint]
-        and glyph.contours
-        and #glyph.contours > 0
-      )
-    then
-      return nil
-    end
-    local pc = app and app.pixelColor
-    if not (pc and (type(Image) == "function" or type(Image) == "table")) then
+    if not (p and glyph and self.clippedSet[glyph.codePoint]) then
       return nil
     end
     local cached = self.overflowCache[glyph.codePoint]
     if cached ~= nil then
       return cached ~= false and cached or nil
     end
-    local x = p.originX + (glyph.offsetX or 0)
-    local padLeft =
-      math.min(OVERFLOW_PAD_LIMIT, math.max(0, math.ceil(-(x + glyph.xMin * p.scale))))
-    local padRight =
-      math.min(OVERFLOW_PAD_LIMIT, math.max(0, math.ceil(x + glyph.xMax * p.scale - p.cellWidth)))
-    local padTop =
-      math.min(OVERFLOW_PAD_LIMIT, math.max(0, math.ceil(glyph.yMax * p.scale - p.baseline)))
-    local padBottom = math.min(
-      OVERFLOW_PAD_LIMIT,
-      math.max(0, math.ceil(p.baseline - glyph.yMin * p.scale - p.cellHeight))
-    )
-    if padLeft + padRight + padTop + padBottom == 0 then
-      self.overflowCache[glyph.codePoint] = false
-      return nil
-    end
-    local width = p.cellWidth + padLeft + padRight
-    local height = p.cellHeight + padTop + padBottom
-    local ok, raster = pcall(Render.mask, glyph, {
-      cellWidth = width,
-      cellHeight = height,
-      originX = p.originX + padLeft,
-      baseline = p.baseline + padTop,
-      scale = p.scale,
+    local overflowImg, padding = Specimen.renderOverflow(glyph, p, {
+      padLimit = OVERFLOW_PAD_LIMIT,
+      maxAlpha = 220,
+      skipEmpty = true,
     })
-    if not ok or not raster then
+    if not overflowImg or not padding then
       self.overflowCache[glyph.codePoint] = false
       return nil
-    end
-    local overflowImg = Image(width, height, ColorMode.RGB)
-    for y = 0, height - 1 do
-      for xPixel = 0, width - 1 do
-        if
-          xPixel < padLeft
-          or xPixel >= padLeft + p.cellWidth
-          or y < padTop
-          or y >= padTop + p.cellHeight
-        then
-          local alpha = pc.rgbaA(raster:getPixel(xPixel, y))
-          if alpha > 0 then
-            overflowImg:drawPixel(xPixel, y, pc.rgba(255, 193, 72, math.min(220, alpha)))
-          end
-        end
-      end
     end
     local record = {
       image = overflowImg,
-      left = padLeft,
-      top = padTop,
-      right = padRight,
-      bottom = padBottom,
+      left = padding.left,
+      top = padding.top,
+      right = padding.right,
+      bottom = padding.bottom,
     }
     self.overflowCache[glyph.codePoint] = record
     return record
@@ -581,83 +527,7 @@ function M.new()
     clearCaches()
   end
 
-  ---Hit-test pointer coordinates in the glyph atlas.
-  ---@param x number Pointer X.
-  ---@param y number Pointer Y.
-  ---@return table? hit Glyph descriptor or nil.
-  function self:hitTest(x, y)
-    return adapter:hitTest(x, y, deck.drawRect)
-  end
-
-  ---Handle mouse movement across the preview deck.
-  ---@param ev table Mouse event.
-  ---@return boolean dirty True when canvas needs repaint.
-  function self:handleMouseMove(ev)
-    local dirty = deck:handleMouseMove(ev)
-    syncState()
-    return dirty
-  end
-
-  ---Handle mouse press on toolbar buttons or viewport.
-  ---@param ev table Mouse event.
-  ---@return boolean dirty True when canvas needs repaint.
-  function self:handleMouseDown(ev)
-    local dirty = deck:handleMouseDown(ev)
-    syncState()
-    return dirty
-  end
-
-  ---Handle mouse release on toolbar buttons or viewport.
-  ---@param ev table Mouse event.
-  ---@return boolean dirty True when canvas needs repaint.
-  function self:handleMouseUp(ev)
-    local dirty = deck:handleMouseUp(ev)
-    syncState()
-    return dirty
-  end
-
-  ---Handle mouse wheel zoom inside the viewport.
-  ---@param ev table Wheel event.
-  ---@return boolean dirty True when canvas needs repaint.
-  function self:handleWheel(ev)
-    local dirty = deck:handleWheel(ev)
-    syncState()
-    return dirty
-  end
-
-  ---Handle trackpad pinch zoom inside the viewport.
-  ---@param ev table Touch event.
-  ---@return boolean dirty True when canvas needs repaint.
-  function self:handleTouchMagnify(ev)
-    local dirty = deck:handleTouchMagnify(ev)
-    syncState()
-    return dirty
-  end
-
-  ---Handle double-click zoom toggle inside the viewport.
-  ---@param ev table Mouse event.
-  ---@return boolean dirty True when canvas needs repaint.
-  function self:handleDoubleClick(ev)
-    local dirty = deck:handleDoubleClick(ev)
-    syncState()
-    return dirty
-  end
-
-  ---Handle keyboard shortcuts inside the viewport.
-  ---@param ev table Key event.
-  ---@return boolean dirty True when canvas needs repaint.
-  function self:handleKeyDown(ev)
-    local dirty = deck:handleKeyDown(ev)
-    syncState()
-    return dirty
-  end
-
-  ---Paint the Canvas-First Loupe Deck for the font importer.
-  ---@param gc GraphicsContext Canvas graphics context.
-  function self:paint(gc)
-    deck:paint(gc)
-    syncState()
-  end
+  ImportPreviewDeck.delegate(self, adapter, deck, syncState)
 
   return self
 end
