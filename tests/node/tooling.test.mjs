@@ -8,11 +8,62 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { readArchive, checkRelease } from '../../scripts/check/extension-archive.mjs';
 import { pruneArchives } from '../../scripts/build/package.mjs';
+import { parsePlaysciiMap } from '../../scripts/build/playscii-map.mjs';
+import { loadAndVerifyTileset } from '../../scripts/build/tileset-resources.mjs';
 
 test('extension uses Asemode as its identity and display name', () => {
 	const manifest = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
 	assert.equal(manifest.name, 'asemode');
 	assert.equal(manifest.displayName, 'Asemode');
+});
+
+test('Playscii maps use the same positions and private-use keys as the Lua importer', () => {
+	const reserved = String.fromCodePoint(0xf0002);
+	const map = parsePlaysciiMap(
+		`\uFEFF// description\r\nSheet name.PNG\r// grid follows\r3, 2\n  \n !${reserved}\n// end\n`
+	);
+	assert.deepEqual(map, {
+		columns: 3,
+		rows: 2,
+		count: 6,
+		characters: [
+			' ',
+			String.fromCodePoint(0xf0001),
+			String.fromCodePoint(0x100000),
+			'!',
+			reserved,
+			String.fromCodePoint(0xf0005),
+		],
+	});
+	assert.equal(parsePlaysciiMap('a.png'), null);
+	assert.deepEqual(parsePlaysciiMap('sheet.png\n2,2\nA⁉️\n\nBC').characters, ['A', '⁉', 'B', 'C']);
+	assert.throws(() => parsePlaysciiMap('sheet.png\n2,2\nA⁉️'), /complete mapping row/);
+	assert.throws(() => parsePlaysciiMap('sheet.png\n2,2\nABCDE'), /exceeds the declared tile count/);
+});
+
+test('bundled tileset build uses the Playscii grid and checks explicit layout overrides', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'asemode-playscii-'));
+	try {
+		const png = readFileSync(new URL('../../assets/tilesets/UrsaFont.png', import.meta.url));
+		writeFileSync(join(dir, 'sheet.png'), png);
+		writeFileSync(join(dir, 'sheet.char'), 'original-name.png\n2,2\n!!');
+		const entry = {
+			id: 'playscii-test',
+			name: 'Playscii test',
+			image: 'sheet.png',
+			charMap: 'sheet.char',
+			author: 'Test',
+			authorUrl: 'https://example.com/',
+			sourceUrl: 'https://example.com/',
+		};
+		const asset = loadAndVerifyTileset(dir, entry, null, '.');
+		assert.equal(asset.tileWidth, 64);
+		assert.equal(asset.tileHeight, 64);
+		assert.deepEqual(asset.characters, ['!', ...[0xf0001, 0xf0002, 0xf0003].map((cp) => String.fromCodePoint(cp))]);
+		assert.throws(() => loadAndVerifyTileset(dir, { ...entry, rows: 4 }, null, '.'), /declares a 2 × 2 grid/);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
 });
 
 test('archive cleanup retains the current release and unrelated files', () => {

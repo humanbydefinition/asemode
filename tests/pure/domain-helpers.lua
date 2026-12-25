@@ -254,6 +254,11 @@ return function(test)
       "AsemodeKeyboardShortcuts",
       "AsemodeCredits",
     }, ","))
+    for _, event in ipairs(events) do
+      if event.id == "AsemodeFont" then
+        assert(event.title == "Fonts & Tilesets..")
+      end
+    end
     events[8].onclick()
     events[9].onclick()
     assert(actions[1] == "first" and actions[2] == "second")

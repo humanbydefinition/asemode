@@ -210,6 +210,66 @@ return function(test)
     Rectangle = oldRectangle
   end)
 
+  test("font preview paints embedded previews with custom outline and baseline options", function()
+    local oldRectangle = Rectangle
+    Rectangle = function(x, y, width, height)
+      return { x = x, y = y, width = width, height = height }
+    end
+    local borders, themeRects, baselines = {}, {}, 0
+    local gc = {
+      width = 512,
+      height = 305,
+      theme = {
+        color = {
+          editor_face = "surface",
+          selected = "selection",
+          button_selected_text = "text",
+        },
+      },
+    }
+    function gc:drawThemeRect(id, rect)
+      themeRects[#themeRects + 1] = { id = id, rect = rect }
+    end
+    function gc:strokeRect(rect)
+      borders[#borders + 1] = { color = self.color, rect = rect }
+    end
+    function gc:drawImage() end
+    function gc:fillRect(rect)
+      if self.color == "text" then
+        baselines = baselines + 1
+      end
+    end
+    local clean = {
+      cellWidth = 8,
+      cellHeight = 8,
+      baseline = 6,
+      clippedGlyphs = 0,
+      originX = 0,
+      scale = 1,
+    }
+    Preview.paint(gc, { profile = clean, masks = { {} } }, { { index = 1 } }, nil, {
+      x = 20,
+      y = 30,
+      width = 200,
+      height = 100,
+      maxScale = 5,
+      compact = true,
+      outlineColor = "muted",
+      showBaseline = false,
+    })
+    assert(themeRects[1].id == "sunken_normal")
+    assert(
+      themeRects[1].rect.x == 20
+        and themeRects[1].rect.y == 30
+        and themeRects[1].rect.width == 200
+        and themeRects[1].rect.height == 100
+    )
+    assert(#borders == 1 and borders[1].color == "muted")
+    assert(borders[1].rect.x > 20 and borders[1].rect.y > 30)
+    assert(baselines == 0, "embedded fitted previews can hide baseline ticks")
+    Rectangle = oldRectangle
+  end)
+
   test("font preview skips missing and blank outlines and accepts bitmap glyphs", function()
     local job = {
       profile = profile,

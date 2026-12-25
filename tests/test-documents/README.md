@@ -13,23 +13,25 @@ Open these documents manually in Aseprite to inspect the import dialogs and resu
 
 1. Open **Asemode > Import Textmode JSON..** in Aseprite.
 2. Select a file from `tests/test-documents/` and click **Read document**.
-3. If the document is accepted, choose **New sprite**, ATASCII at size 8, and an 8 × 8 cell size in **Import Textmode Layers**, unless the case below specifies otherwise. If a source font is unavailable, choose the default font or a font override. An invalid font ID requires an explicit override for each affected source layer.
-4. If the document has more than two source entries, use the page controls to review their selections and font overrides. Your choices remain set when you change pages.
-5. Click **Prepare import..**. Check the review warnings, then click **Import** to inspect the resulting sprite. Errors detected during reading appear before the options panel opens.
+3. If the document is accepted, choose **New sprite** and **ATASCII** in **Import Textmode Layers**, unless the case below specifies otherwise. The import uses the document cell size when it is supported and consistent across the selected layers. If a source font is unavailable, choose the default font or a font override. An invalid font ID requires an explicit override for each affected source layer.
+4. Open **Frame and layer overrides** to choose a frame and layer by number. Inclusion and font overrides are saved for each snapshot as you navigate.
+5. Check the warnings in the import dialog. Open **Show warning details** for frame and layer entries, acknowledge changes if asked, then click **Import**. Errors detected during reading appear before the options panel opens.
 
-The review shows applicable warnings once per import. Warning codes below identify the corresponding diagnostics in the automated tests; they are not necessarily displayed in the dialog.
+The dialog updates warnings when import choices change. Warning codes below identify the corresponding diagnostics in the automated tests; they are not necessarily displayed in the dialog.
 
 ## Frames and Layers
 
 | File | Purpose and expected result |
 | :--- | :--- |
-| [`many-frames-and-layers.textmode.json`](many-frames-and-layers.textmode.json) | Exercises an import with 24 frames and 12 layers per frame. Choose a new sprite with 8 × 8 cells. The review should show 24 frames, 12 layers, and an 8 × 4 grid; the resulting canvas is 64 × 32 pixels. Each 100 ms frame changes the visible letters, and each layer contributes one colored character. |
+| [`many-frames-and-layers.textmode.json`](many-frames-and-layers.textmode.json) | Exercises an import with 24 frames and 12 layers per frame. Choose a new sprite with 8 × 8 cells. The dialog should show 24 frames, 12 layers, and an 8 × 4 grid; the resulting canvas is 64 × 32 pixels. Each 100 ms frame changes the visible letters, and each layer contributes one colored character. |
+| [`many-frames-and-layers-missing-fonts-tilesets.textmode.json`](many-frames-and-layers-missing-fonts-tilesets.textmode.json) | Exercises an import with 32 frames and 25 layers per frame. Each layer uses a 4 × 2 grid with 8 × 8 cells, giving a 32 × 16 px canvas. The layers mix bundled and optional fonts, fabricated unknown font and tileset identities, the UrsaFont tileset identity in remap and native modes, and one layer with no descriptor. Every layer has missing characters, including U+10FFFF. The import dialog should show 32 frames, 25 layers, and an 8 × 8 cell size. Choose ATASCII as the default font for unavailable fonts and tilesets. Each 100 ms frame changes visible characters and colors. |
 
 ## Warning and Recovery Cases
 
 | File | Purpose and expected result |
 | :--- | :--- |
 | [`arbitrary-cell-rotations.textmode.json`](arbitrary-cell-rotations.textmode.json) | Exercises `CELL_ROTATION_ROUNDED`. Eight angles are rounded to quarter turns, while horizontal and vertical flips remain applied. See [Rotation Mapping](#rotation-mapping). |
+| [`all-warnings.textmode.json`](all-warnings.textmode.json) | Exercises every import warning in one document. Import it into a 1×1 Asemode sprite with 4×8 px cells using **Add layers to active sprite** and the bundled ATASCII font. See [All Warnings](#all-warnings). |
 | [`combined-warnings.textmode.json`](combined-warnings.textmode.json) | Combines seven warnings in a valid two-frame document: different cell metrics, layer presentation, opacity, layer name, missing glyph, cell rotation, and a blend-mode change. Choose 8 × 8 cells to see all seven. Import creates two Aseprite layers. |
 | [`presentation-warnings.textmode.json`](presentation-warnings.textmode.json) | With an 8 × 8 destination cell size, reports `CELL_METRICS_CHANGED`, `LAYER_PRESENTATION_DISCARDED`, `OPACITY_QUANTIZED`, and `LAYER_LABEL_CHANGED`. The source uses 9 × 8 cells, a layer offset and rotation, opacity 0.5, and a control character in its layer name. If the cell size remains 9 × 8, the cell-size warning does not appear. |
 | [`missing-glyph.textmode.json`](missing-glyph.textmode.json) | Reports `MISSING_GLYPHS_AS_SPACES` for U+10FFFF with ATASCII. The cell appears as a space, but its Unicode value is retained in the imported data. |
@@ -39,12 +41,28 @@ The review shows applicable warnings once per import. Warning codes below identi
 | [`two-layers-known-font.textmode.json`](two-layers-known-font.textmode.json) | Contains two layers with the artwork's font identity. If the exact font is unavailable, choose substitutes. |
 | [`two-layers-mixed-fonts.textmode.json`](two-layers-mixed-fonts.textmode.json) | Contains two layers with different font identities, including a fabricated one. Choose substitutes for any unavailable fonts. |
 | [`invalid-font-id.textmode.json`](invalid-font-id.textmode.json) | Uses a malformed string font ID. The importer lets you explicitly choose a font for the affected layer; the strict portable decoder rejects the ID. |
+| [`oversized-cells.textmode.json`](oversized-cells.textmode.json) | Requests a 1×1 layer with 512×512 px cells. Importing it as a new sprite with ATASCII reports `Font masks exceed 128 MiB; reduce cell size or choose fewer characters` and offers **Choose smaller cells...** recovery. |
 
 ### Other Warnings and Limits
 
-- **Font clipping**: Choose a cell size smaller than the glyphs, such as 1 × 1 with ATASCII at size 8. The review offers a font preview and requires clipping confirmation before import.
-- **Stale destination**: Prepare an import into an existing sprite. Change its destination, frame, canvas, or insertion layer before confirming the review. The import must be prepared again if the captured destination is no longer valid.
-- **Resource and size limits**: These depend on the selected font, cell dimensions, and destination. This directory does not include very large test files.
+- **Font clipping**: Import a document with cells narrower than the selected font’s outlines, such as 4 × 8 cells with ATASCII. The warning section offers a font preview and **Fit to cells**. Review any remaining clipping before import.
+- **Stale destination**: Choose an existing sprite and let the import check finish. Change its destination, frame, canvas, or insertion layer before clicking **Import**. The import must be prepared again if the captured destination is no longer valid.
+- **Resource and size limits**: These depend on the selected font, cell dimensions, and destination. [`oversized-cells.textmode.json`](oversized-cells.textmode.json) is a small file that requests a 1×1 grid with 512×512 px cells. Importing it as a new sprite with ATASCII shows the **Import needs changes** preflight card with **Inspect notices >** and **Choose smaller cells...**. Choosing smaller cells opens the editable cell width and height fields so the import can be prepared again.
+
+### All Warnings
+
+[`all-warnings.textmode.json`](all-warnings.textmode.json) triggers the complete set of import warnings when its destination is small enough to hide source cells:
+
+1. Create an Asemode sprite containing one cell with 4×8 px cell dimensions (use **Grid..** to change the cell dimensions if needed).
+2. Import `all-warnings.textmode.json`, choose **Add layers to active sprite**, and keep the bundled ATASCII font.
+3. The import panel should report **11 import notices**. **Show warning details** displays:
+   - the document format migration;
+   - missing characters for both frames and layers;
+   - font clipping;
+   - mixed cell sizes, layer presentation, opacity, layer name, hidden cells, and rounded cell rotations;
+   - the font or blend-mode change that splits the source layer into two layer variants.
+
+The file uses a two-frame 4.0.0 document, a 2×2 source grid with 9×8 px cells, non-default layer presentation and blend modes, and one missing glyph. The 1×1 destination supplies the hidden-cell and 4×8 clipping conditions.
 
 Font identities describe specific font bytes. A valid identity does not guarantee that the font is installed or contains every character. IDs made of zeroes are fabricated and do not refer to bundled fonts.
 
