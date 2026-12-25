@@ -1,8 +1,11 @@
 -- Suite: Modal Alerts & Native Operation Guards
 local U = require("src.core.util")
+local Loader = require("src.fonts.loader")
+local Edit = require("src.document.edit")
+local Profile = require("src.document.profile")
 
 return function(ctx)
-  local harness, controller = ctx.harness, ctx.controller
+  local harness, controller, fixtures = ctx.harness, ctx.controller, ctx.fixtures
 
   controller:start()
   harness:captureAlert("alert-error-preserved", function()
@@ -16,6 +19,21 @@ return function(ctx)
       harness:emitBeforeCommand(spec.command, spec.params or {})
     end, 1)
   end
+
+  -- LinkCels guard when selected cels use different Asemode fonts.
+  app.command.NewFrame({ content = "cellinked" })
+  local secondFrame = #fixtures.sprite.frames
+  local celJob = Loader.bundled("bescii"):finish()
+  local celProfileId = Profile.install(fixtures.sprite, celJob, true)
+  Edit.replaceCelFont(fixtures.sprite, fixtures.layer, secondFrame, celProfileId)
+  app.range.frames = { 1, secondFrame }
+  harness:captureAlert("alert-native-link-cels", function()
+    harness:emitBeforeCommand("LinkCels", {})
+  end, 1)
+  app.range:clear()
+  fixtures.sprite:deleteFrame(secondFrame)
+  app.frame = fixtures.sprite.frames[1]
+  Profile.invalidate()
 
   controller.tasks.active = { blocksDrawing = true }
   harness:captureAlert("alert-rotate-error", function()

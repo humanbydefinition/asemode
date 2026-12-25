@@ -28,11 +28,6 @@ return function(ctx)
   end, 2)
   fixtures.cel.image:putPixel(0, 0, fixtures.tileA)
 
-  local exportDlg = harness:open(function()
-    controller.document:export()
-  end)
-  exportDlg:capture("export"):close()
-
   local gridCell = harness:open(function()
     controller.document:regrid()
   end, { tab = "cell" })
