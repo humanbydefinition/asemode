@@ -230,6 +230,7 @@ function M.new()
       text = text,
       decimals = decimals,
       enabled = options.enabled ~= false,
+      visible = options.visible,
       onchange = handleNumberChange,
     })
       :samerow()
@@ -237,6 +238,7 @@ function M.new()
         id = id .. "Increase",
         text = "+",
         enabled = options.enabled ~= false,
+        visible = options.visible,
         hexpand = buttonHexpand,
         onclick = function()
           changeValue(1, options.step or 1)
@@ -247,6 +249,7 @@ function M.new()
         id = id .. "Decrease",
         text = "-",
         enabled = options.enabled ~= false,
+        visible = options.visible,
         hexpand = buttonHexpand,
         onclick = function()
           changeValue(-1, options.step or 1)

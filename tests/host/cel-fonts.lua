@@ -160,11 +160,37 @@ assert(
 )
 app.layer = layer
 local replacementId = Profile.install(sprite, secondJob, true)
-Edit.replaceFont(sprite, layer, replacementId)
+Edit.replaceFont(sprite, layer, replacementId, {
+  glyph = "A",
+  bgGlyph = "B",
+  fg = "#00ff00ff",
+  bg = "#112233ff",
+  secondaryFg = "#00ff00ff",
+  secondaryBg = "#112233ff",
+  flags = 0,
+  bgFlags = 0,
+})
 for _, cel in ipairs(layer.cels) do
   assert(Model.celProfileId(sprite, layer, cel) == replacementId)
   assert(Model.meta(cel).fontProfileId == nil, "layer replacement must clear cel overrides")
 end
+local replacedMessages = {}
+local savedPrint = print
+print = function(message)
+  replacedMessages[#replacedMessages + 1] = message
+end
+app.sprite, app.layer, app.frame = sprite, layer, sprite.frames[1]
+controller.drawing:invalidateStamps()
+controller.drawing:ensureActive()
+print = savedPrint
+local replacedSnap = controller.drawing:snapshot()
+assert(
+  not replacedSnap.missingPrimary and not replacedSnap.missingSecondary,
+  "replaced font stamps must survive compaction and restore cleanly"
+)
+assert(replacedSnap.glyph == "A" and replacedSnap.bgGlyph == "B")
+assert(replacedSnap.fg == "#00ff00ff" and replacedSnap.bg == "#112233ff")
+assert(#replacedMessages == 0, "font replacement restore must not print to Console")
 assert(#Validate.run(sprite) == 0)
 sprite:close()
 

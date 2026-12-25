@@ -124,6 +124,8 @@ function M.new(options)
     defaultPage = DEFAULT_VISIBLE_ROWS,
   })
   local self = {
+    library = library,
+    geometry = options.geometry,
     entries = {},
     filtered = {},
     filter = "all",
@@ -155,6 +157,12 @@ function M.new(options)
 
   local function entryKey(entry)
     return entry and (entry.kind .. ":" .. entry.id) or nil
+  end
+
+  ---Update the target document grid geometry displayed in the details pane.
+  ---@param geometry table? Active document grid geometry, or nil when unmanaged.
+  function self:setGeometry(geometry)
+    self.geometry = geometry
   end
 
   ---Store a rendered specimen in the bounded cache.
@@ -642,8 +650,8 @@ function M.new(options)
         if count then
           detailParts[#detailParts + 1] = tostring(count) .. " tiles"
         end
-        if options.geometry then
-          local g = options.geometry
+        if self.geometry then
+          local g = self.geometry
           if entry.tileWidth == g.cellWidth and entry.tileHeight == g.cellHeight then
             detailParts[#detailParts + 1] = "matches grid"
           else
@@ -660,9 +668,9 @@ function M.new(options)
         if count then
           detailParts[#detailParts + 1] = tostring(count) .. " glyphs"
         end
-        if options.geometry then
+        if self.geometry then
           detailParts[#detailParts + 1] =
-            string.format("grid %d×%d px", options.geometry.cellWidth, options.geometry.cellHeight)
+            string.format("grid %d×%d px", self.geometry.cellWidth, self.geometry.cellHeight)
         end
       end
       local detailText = Theme.fitText(gc, table.concat(detailParts, " · "), mw)

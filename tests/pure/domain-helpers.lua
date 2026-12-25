@@ -415,7 +415,6 @@ return function(test)
       "AsemodeCopyCells",
       "AsemodePasteCells",
       "AsemodeFont",
-      "AsemodeResetCelFont",
       "AsemodeRegrid",
       "AsemodeExport",
       "AsemodeSettings",

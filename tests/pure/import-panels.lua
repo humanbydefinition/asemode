@@ -166,6 +166,9 @@ return function(test)
           end
           function browser:setFilter() end
           function browser:setSearch() end
+          function browser:setGeometry(g)
+            self.geometry = g
+          end
           function browser:setTilesetColorMode() end
           function browser:clearCache() end
           function browser:paint() end
@@ -341,10 +344,15 @@ return function(test)
 
       library.error = nil
       app.sprite, app.layer = { isValid = true }, {}
-      workflow:importFont()
-      local managerWithTarget = dialogs[#dialogs]
       local dialogCount = #dialogs
       local focusCount = #focused
+      workflow:importFont()
+      assert(#dialogs == dialogCount, "open library dialog must sync in place instead of reopening")
+      assert(#focused == focusCount + 1 and focused[#focused] == "fonts")
+      local managerWithTarget = manager
+      assert(not managerWithTarget.closed)
+      assert(managerWithTarget.buttonsById.addLayer.enabled == true)
+      focusCount = #focused
       workflow:addLayer()
       assert(#dialogs == dialogCount, "same library context must reuse one dialog")
       assert(#focused == focusCount + 1 and focused[#focused] == "fonts")
@@ -353,31 +361,14 @@ return function(test)
       for _, id in ipairs({ "uploadFont", "uploadTileset", "manageUserFonts", "replaceLayerFont" }) do
         assert(managerWithTarget.buttonsById[id])
       end
-      local function signature(d)
-        local parts = {}
-        for id, control in pairs(d.controls) do
-          parts[#parts + 1] = table.concat({
-            id,
-            tostring(control.text),
-            tostring(control.label),
-            tostring(control.enabled),
-            tostring(control.visible),
-            control.options and table.concat(control.options, "|") or "",
-          }, "\0")
-        end
-        table.sort(parts)
-        return table.concat(parts, "\n")
-      end
-      local firstSignature = signature(managerWithTarget)
       app.layer = {}
+      focusCount = #focused
       workflow:addLayer()
-      local reopened = dialogs[#dialogs]
-      assert(reopened ~= managerWithTarget and managerWithTarget.closed)
-      assert(reopened.title == "Fonts & Tilesets" and reopened.singleton == "fonts")
       assert(
-        signature(reopened) == firstSignature,
-        "reopened library panels must keep the same controls"
+        #dialogs == dialogCount and not managerWithTarget.closed,
+        "layer switch must refresh the existing library dialog in place"
       )
+      assert(#focused == focusCount + 1 and focused[#focused] == "fonts")
 
       app.sprite, app.layer = nil, nil
       dialogCount = #dialogs

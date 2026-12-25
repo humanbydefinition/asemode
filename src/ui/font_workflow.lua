@@ -26,9 +26,39 @@ local TILESET_COLOR_OPTIONS = {
   "Native tile colors (RGBA)",
 }
 
-local OPTION_LABEL_WIDTH_GRID = 50
 local OPTION_LABEL_WIDTH_FULL = 66
 local FONT_METRICS_LABEL_WIDTH = 36
+local MAX_SCOPE_LAYER_CHARS = 20
+local LIBRARY_POLL_INTERVAL = 0.2
+
+---Truncate a layer name to a character budget using ASCII ellipsis.
+---@param name string? Raw layer name.
+---@param maxChars integer Maximum character count including `"..."`.
+---@return string? truncated Formatted layer name, or nil when empty.
+local function truncateLayerName(name, maxChars)
+  if type(name) ~= "string" then
+    return nil
+  end
+  local clean = name:gsub("[%z\1-\31]", " "):gsub("^%s+", ""):gsub("%s+$", "")
+  if clean == "" then
+    return nil
+  end
+  if not utf8.len(clean) then
+    if #clean <= maxChars then
+      return clean
+    end
+    return clean:sub(1, math.max(1, maxChars - 3)):gsub("%s+$", "") .. "..."
+  end
+  local chars = U.characters(clean)
+  if #chars <= maxChars then
+    return clean
+  end
+  local cut = math.max(1, maxChars - 3)
+  while cut > 1 and chars[cut] == " " do
+    cut = cut - 1
+  end
+  return table.concat(chars, "", 1, cut) .. "..."
+end
 
 ---Choose the default library entry according to saved settings.
 ---@param entries table[] Catalog entries.
@@ -260,8 +290,10 @@ function M.new(deps)
         )
       )
     end
-    if scope and scope.label then
-      addInfo("Scope", scope.label)
+    if scope then
+      if scope.label then
+        addInfo("Scope", scope.label)
+      end
       if scope.linked then
         addInfo("Linked cel", "Selected cel will be unlinked")
       end
@@ -368,17 +400,21 @@ function M.new(deps)
     app.sprite, app.layer = sprite, layer
     self.drawing:ensureActive()
     self.drawing:flush()
+    local preferredStamps = self.drawing:snapshot()
     app.transaction("Replace Textmode Font", function()
       local id = Profile.install(sprite, job, allowClipping)
       if frames then
-        Edit.replaceCelsFont(sprite, layer, frames, id)
+        Edit.replaceCelsFont(sprite, layer, frames, id, preferredStamps)
       else
-        Edit.replaceFont(sprite, layer, id)
+        Edit.replaceFont(sprite, layer, id, preferredStamps)
       end
     end)
     self.drawing:invalidateStamps()
     self.drawing:ensureActive()
-    self.drawing:prepareBoth()
+    local restored = self.drawing:snapshot()
+    if restored.missingPrimary or restored.missingSecondary then
+      self.drawing:prepareBoth()
+    end
     if committed then
       committed()
     end
@@ -456,6 +492,33 @@ function M.new(deps)
       }
     end
     self:runJobs({ job }, function()
+      local scope
+      if replacing then
+        local multiFrame = target ~= nil and target.frames ~= nil and #target.frames > 1
+        local scopeLabel
+        if multiFrame then
+          if replacementFrames then
+            scopeLabel = #replacementFrames == 1 and ("Frame " .. replacementFrames[1])
+              or (tostring(#replacementFrames) .. " selected cels")
+          else
+            scopeLabel = "Entire layer (" .. tostring(#target.frames) .. " frames)"
+          end
+          local layerName = truncateLayerName(layer and layer.name, MAX_SCOPE_LAYER_CHARS)
+          if layerName then
+            scopeLabel = layerName .. " · " .. scopeLabel
+          end
+        end
+        scope = {
+          label = scopeLabel,
+          linked = hasLinkedCelOutsideScope(target, layer, replacementFrames or (function()
+            local all = {}
+            for _, cel in ipairs(layer.cels or {}) do
+              all[#all + 1] = U.frameNumber(cel.frame)
+            end
+            return all
+          end)()),
+        }
+      end
       self:preview(job, function(_, allowClipping)
         if staged then
           library:checkStage(staged)
@@ -476,20 +539,7 @@ function M.new(deps)
             pcall(dlg.close, dlg)
           end
         end
-      end, target, nil, replacing and {
-        label = replacementFrames
-            and (#replacementFrames == 1 and ("Frame " .. replacementFrames[1] .. " (cel)") or (tostring(
-              #replacementFrames
-            ) .. " selected cels"))
-          or ("Entire layer (" .. tostring(target.frames and #target.frames or 1) .. " frames)"),
-        linked = hasLinkedCelOutsideScope(target, layer, replacementFrames or (function()
-          local all = {}
-          for _, cel in ipairs(layer.cels or {}) do
-            all[#all + 1] = U.frameNumber(cel.frame)
-          end
-          return all
-        end)()),
-      } or nil)
+      end, target, nil, scope)
     end)
   end
 
@@ -537,79 +587,157 @@ function M.new(deps)
     })
   end
 
-  -- Both entry points share one library dialog, target capture, sizing, preview, and commit.
+  -- Both entry points share one reactive library dialog for browsing, adding, and replacing.
   local libraryKey = "fonts"
   local activeLibrary
 
-  ---Compare captured grid geometry without sharing mutable table identity.
-  ---@param left? table Captured geometry.
-  ---@param right? table Current geometry.
-  ---@return boolean equal True when both geometries match.
-  local function sameGrid(left, right)
-    if left == nil or right == nil then
-      return left == right
+  ---Check whether a candidate sprite can receive Asemode layers without throwing.
+  ---@param candidate Sprite? Candidate sprite.
+  ---@return boolean eligible True when the sprite is valid and eligible.
+  local function isSpriteEligible(candidate)
+    if not (candidate and candidate.isValid) then
+      return false
     end
-    return left.cellWidth == right.cellWidth
-      and left.cellHeight == right.cellHeight
-      and left.originX == right.originX
-      and left.originY == right.originY
+    if type(Model.eligible) == "function" then
+      return Model.eligible(candidate)
+    end
+    return pcall(Model.requireEligible, candidate)
+  end
+
+  ---Resolve the current live Aseprite host context for the library dialog.
+  ---@return table host Snapshot of live sprite, grid, layer, frame, and timeline range state.
+  local function resolveHostContext()
+    local sprite = app and app.sprite or nil
+    if sprite and not sprite.isValid then
+      sprite = nil
+    end
+    local eligible = isSpriteEligible(sprite)
+    local managed = false
+    local g = nil
+    if eligible then
+      local okManaged, isManaged = pcall(Model.managed, sprite)
+      managed = okManaged and isManaged == true
+      if managed then
+        local okGeom, geom = pcall(Model.geometry, sprite)
+        if okGeom and type(geom) == "table" then
+          g = U.copy(geom)
+        else
+          managed = false
+        end
+      end
+    end
+    local layer = eligible and app.layer or nil
+    local canReplace = false
+    if eligible and layer then
+      local okText, isText = pcall(Model.textLayer, sprite, layer)
+      canReplace = okText and isText == true
+    end
+    local frameCount = sprite and sprite.frames and #sprite.frames or 0
+    local frameNumber = canReplace and resolveFrameNumber(app.frame) or nil
+    local activeCelProfileId = nil
+    local currentProfile = nil
+    local selectedFrames, replaceWholeLayer = {}, true
+    if canReplace then
+      local okProfile, pid = pcall(Model.celProfileId, sprite, layer, frameNumber)
+      if okProfile and pid then
+        activeCelProfileId = pid
+        local okIndex, idx = pcall(Profile.index, sprite, pid)
+        if okIndex and idx then
+          currentProfile = idx.profile
+        end
+      end
+      selectedFrames, replaceWholeLayer = selectedFramesOnLayer(layer, sprite)
+    end
+    local gridKey = g
+        and table.concat({
+          tostring(g.cellWidth),
+          tostring(g.cellHeight),
+          tostring(g.originX),
+          tostring(g.originY),
+        }, ":")
+      or ""
+    local key = table.concat({
+      tostring(sprite),
+      tostring(eligible),
+      tostring(managed),
+      gridKey,
+      tostring(layer),
+      tostring(canReplace),
+      tostring(frameCount),
+      tostring(frameNumber),
+      tostring(activeCelProfileId),
+      table.concat(selectedFrames, ","),
+      tostring(replaceWholeLayer),
+    }, "|")
+    return {
+      sprite = sprite,
+      eligible = eligible,
+      managed = managed,
+      g = g,
+      layer = layer,
+      canReplace = canReplace,
+      frameCount = frameCount,
+      frameNumber = frameNumber,
+      activeCelProfileId = activeCelProfileId,
+      currentProfile = currentProfile,
+      selectedFrames = selectedFrames,
+      replaceWholeLayer = replaceWholeLayer,
+      key = key,
+    }
   end
 
   ---Open the Asemode Studio Browser for fonts and tilesets.
   ---@param options table Panel options (`requireTarget`).
   local function openLibrary(options)
     local requireTarget = options.requireTarget == true
-    local target = app.sprite
-    if target then
+    if requireTarget then
+      local target = app.sprite
+      U.check(target, "Open an RGB sprite first")
       Model.requireEligible(target)
     end
-    if requireTarget then
-      U.check(target, "Open an RGB sprite first")
-    end
-    local g = target and Model.managed(target) and U.copy(Model.geometry(target)) or nil
-    local sprite, layer = target, target and app.layer or nil
-    local canReplace = target and Model.textLayer(target, layer) or false
-    local activeFrameNumber = canReplace and resolveFrameNumber(app.frame) or nil
-    local activeCelProfileId, activeCelOverride
-    local selectedFrames = {}
-    if canReplace then
-      activeCelProfileId, activeCelOverride = Model.celProfileId(sprite, layer, activeFrameNumber)
-      selectedFrames = selectedFramesOnLayer(layer)
-    end
-    local selectedFramesKey = table.concat(selectedFrames, ",")
     if activeLibrary and deps.isDialogOpen and not deps.isDialogOpen(activeLibrary.dialog) then
+      activeLibrary.cleanup()
       activeLibrary = nil
     end
     if activeLibrary then
-      if
-        activeLibrary.target == target
-        and activeLibrary.layer == layer
-        and activeLibrary.canReplace == canReplace
-        and activeLibrary.frameNumber == activeFrameNumber
-        and activeLibrary.activeCelProfileId == activeCelProfileId
-        and activeLibrary.selectedFramesKey == selectedFramesKey
-        and sameGrid(activeLibrary.g, g)
-      then
-        if deps.focusDialog then
-          deps.focusDialog(libraryKey)
-        end
-        return
+      activeLibrary.sync()
+      if deps.focusDialog then
+        deps.focusDialog(libraryKey)
       end
-      local previous = activeLibrary
-      activeLibrary = nil
-      previous.dialog:close()
+      return
     elseif deps.focusDialog and deps.focusDialog(libraryKey) then
       return
     end
-    local context = target and { geometry = g, unmanaged = not g, anchor = layer } or nil
-    local currentProfile = canReplace and Profile.index(sprite, activeCelProfileId).profile or nil
+
+    local host = resolveHostContext()
     local d = deps.dialog("Fonts & Tilesets", { singleton = libraryKey })
 
     local browser
     local syncedLabel
     local dialogShown = false
+    local closed = false
+    local sizeEditedByUser = false
+    local syncingSize = false
+    local lastHasGrid = host.g ~= nil
+    local lastSizeHintHeight = nil
+    local siteListener, spriteListener, observedSprite, pollTimer
     local modifyIfChanged, modifyState = Controls.createModifyCache(d)
     local controlEnabled = modifyState.enabled
+
+    ---Format the replace button label for the active timeline selection.
+    ---@return string label Action button label.
+    local function replaceButtonLabel()
+      if not host.canReplace or host.frameCount <= 1 then
+        return "Replace font.."
+      end
+      if host.replaceWholeLayer then
+        return "Replace layer.."
+      end
+      if #host.selectedFrames > 1 then
+        return "Replace " .. #host.selectedFrames .. " cels.."
+      end
+      return "Replace font.."
+    end
 
     ---Resolve the currently selected library entry, honoring programmatic test overrides.
     ---@return table? entry Selected catalog entry.
@@ -624,8 +752,14 @@ function M.new(deps)
 
     ---Sync context-sensitive footer controls for the currently selected font or tileset.
     local function syncContextControls()
+      if closed then
+        return
+      end
       local entry = browser:selected()
       local isTileset = entry and entry.assetKind == "tileset" or false
+      local hasGrid = host.g ~= nil
+      local gridModeChanged = hasGrid ~= lastHasGrid
+      lastHasGrid = hasGrid
       syncedLabel = entry and entry.label or nil
       if type(d.data) == "table" then
         pcall(function()
@@ -634,18 +768,21 @@ function M.new(deps)
       end
 
       local prevBounds = dialogShown and d.bounds or nil
+      if type(prevBounds) ~= "table" and type(prevBounds) ~= "userdata" then
+        prevBounds = nil
+      end
       local layoutChanged = false
 
       -- Vector font options (hidden for tilesets)
-      if g then
-        layoutChanged = modifyIfChanged("fontSizingLabel", not isTileset) or layoutChanged
-        layoutChanged = modifyIfChanged("fontSizing", not isTileset) or layoutChanged
-      end
-      local sizeEnabled = (not isTileset) and ((not g) or d.data.fontSizing == "Custom")
+      local showFontSizing = hasGrid and not isTileset
+      layoutChanged = modifyIfChanged("fontSizingLabel", showFontSizing) or layoutChanged
+      layoutChanged = modifyIfChanged("fontSizing", showFontSizing) or layoutChanged
+      local sizeEnabled = (not isTileset) and ((not hasGrid) or d.data.fontSizing == "Custom")
       layoutChanged = modifyIfChanged("sizeLabel", not isTileset) or layoutChanged
       layoutChanged = modifyIfChanged("size", not isTileset, sizeEnabled) or layoutChanged
       layoutChanged = modifyIfChanged("sizeIncrease", not isTileset, sizeEnabled) or layoutChanged
       layoutChanged = modifyIfChanged("sizeDecrease", not isTileset, sizeEnabled) or layoutChanged
+
       -- Tileset options (shown only for tilesets)
       if isTileset then
         local desiredColor = (entry.defaultColorMode == "native") and TILESET_COLOR_OPTIONS[2]
@@ -659,46 +796,160 @@ function M.new(deps)
         else
           layoutChanged = modifyIfChanged("tilesetColorMode", true) or layoutChanged
         end
-        if g then
-          layoutChanged = modifyIfChanged("tilesetColorModeSpacer", true) or layoutChanged
-        end
+        layoutChanged = modifyIfChanged("tilesetColorModeSpacer", hasGrid) or layoutChanged
       else
         layoutChanged = modifyIfChanged("tilesetColorModeLabel", false) or layoutChanged
         layoutChanged = modifyIfChanged("tilesetColorMode", false) or layoutChanged
-        if g then
-          layoutChanged = modifyIfChanged("tilesetColorModeSpacer", false) or layoutChanged
-        end
+        layoutChanged = modifyIfChanged("tilesetColorModeSpacer", false) or layoutChanged
       end
 
-      modifyIfChanged("addLayer", nil, target ~= nil and entry ~= nil)
-      local multiFrame = target ~= nil and target.frames ~= nil and #target.frames > 1
-      modifyIfChanged("replaceCelFont", multiFrame, canReplace and entry ~= nil, {
-        text = #selectedFrames > 1 and ("Set " .. #selectedFrames .. " cels..") or "Set cel font..",
+      -- Cell dimension options (shown only when no managed document grid exists)
+      local showCellOptions = not hasGrid
+      local customCells = showCellOptions and d.data.cellSizing == "Custom"
+      layoutChanged = modifyIfChanged("cellSizingLabel", showCellOptions) or layoutChanged
+      layoutChanged = modifyIfChanged("cellSizing", showCellOptions) or layoutChanged
+      layoutChanged = modifyIfChanged("cellWidthLabel", showCellOptions) or layoutChanged
+      layoutChanged = modifyIfChanged("cellWidth", showCellOptions, customCells) or layoutChanged
+      layoutChanged = modifyIfChanged("cellWidthIncrease", showCellOptions, customCells)
+        or layoutChanged
+      layoutChanged = modifyIfChanged("cellWidthDecrease", showCellOptions, customCells)
+        or layoutChanged
+      layoutChanged = modifyIfChanged("cellHeightLabel", showCellOptions) or layoutChanged
+      layoutChanged = modifyIfChanged("cellHeight", showCellOptions, customCells) or layoutChanged
+      layoutChanged = modifyIfChanged("cellHeightIncrease", showCellOptions, customCells)
+        or layoutChanged
+      layoutChanged = modifyIfChanged("cellHeightDecrease", showCellOptions, customCells)
+        or layoutChanged
+
+      modifyIfChanged("addLayer", nil, host.eligible and entry ~= nil)
+      modifyIfChanged("replaceLayerFont", true, host.canReplace and entry ~= nil, {
+        text = replaceButtonLabel(),
       })
-      modifyIfChanged("replaceLayerFont", true, canReplace and entry ~= nil, {
-        text = multiFrame and "Replace layer.." or "Replace font..",
-      })
-      modifyIfChanged("resetCelFont", multiFrame, canReplace and activeCelOverride == true)
       local hasLibError = library.error ~= nil
       layoutChanged = modifyIfChanged("libraryErrorIcon", hasLibError) or layoutChanged
       layoutChanged = modifyIfChanged("libraryError", hasLibError) or layoutChanged
 
       if dialogShown and layoutChanged and prevBounds then
         local hint = d.sizeHint
+        if type(hint) ~= "table" and type(hint) ~= "userdata" then
+          hint = nil
+        end
         local width = prevBounds.width
         local height = prevBounds.height
         if hint then
           width = math.max(width, hint.width)
-          height = math.max(height, hint.height)
+          if gridModeChanged and lastSizeHintHeight then
+            local extraHeight = math.max(0, prevBounds.height - lastSizeHintHeight)
+            height = hint.height + extraHeight
+          else
+            height = math.max(height, hint.height)
+          end
+          lastSizeHintHeight = hint.height
         end
         d.bounds = Rectangle(prevBounds.x, prevBounds.y, width, height)
       end
       d:repaint()
     end
 
+    local syncHostContext
+
+    ---Detach any active sprite change listener.
+    local function detachSpriteEvents()
+      if observedSprite and spriteListener then
+        pcall(function()
+          if
+            observedSprite.isValid ~= false
+            and observedSprite.events
+            and observedSprite.events.off
+          then
+            observedSprite.events:off(spriteListener)
+          end
+        end)
+      end
+      observedSprite, spriteListener = nil, nil
+    end
+
+    ---Observe change events on the currently active sprite.
+    ---@param candidate Sprite? Active sprite.
+    local function bindSpriteEvents(candidate)
+      if observedSprite == candidate then
+        return
+      end
+      detachSpriteEvents()
+      if candidate and candidate.isValid and candidate.events and candidate.events.on then
+        local ok, id = pcall(candidate.events.on, candidate.events, "change", function()
+          syncHostContext()
+        end)
+        if ok and id then
+          observedSprite, spriteListener = candidate, id
+        end
+      end
+    end
+
+    ---Stop listeners and polling timer when the library dialog closes.
+    local function cleanupReactivity()
+      if closed then
+        return
+      end
+      closed = true
+      if siteListener and app and app.events and app.events.off then
+        pcall(app.events.off, app.events, siteListener)
+      end
+      siteListener = nil
+      detachSpriteEvents()
+      if pollTimer then
+        pcall(function()
+          pollTimer:stop()
+        end)
+        pollTimer = nil
+      end
+    end
+
+    ---Re-read live Aseprite context and update controls when anything changed.
+    syncHostContext = function()
+      if closed then
+        return
+      end
+      if deps.isDialogOpen and not deps.isDialogOpen(d) then
+        cleanupReactivity()
+        if activeLibrary and activeLibrary.dialog == d then
+          activeLibrary = nil
+        end
+        return
+      end
+      local nextHost = resolveHostContext()
+      bindSpriteEvents(nextHost.sprite)
+      if nextHost.key == host.key then
+        return
+      end
+      local previousProfileId = host.activeCelProfileId
+      host = nextHost
+      if browser.setGeometry then
+        browser:setGeometry(host.g)
+      end
+      if
+        not sizeEditedByUser
+        and host.activeCelProfileId ~= previousProfileId
+        and host.currentProfile
+        and host.currentProfile.pixelSize
+      then
+        syncingSize = true
+        pcall(function()
+          d:modify({ id = "size", text = tostring(host.currentProfile.pixelSize) })
+        end)
+        syncingSize = false
+      end
+      syncContextControls()
+    end
+
     ---Toggle numeric cell dimension inputs based on sizing mode.
     local function updateCellInputs()
-      local enabled = d.data.cellSizing == "Custom"
+      local enabled = host.g == nil and d.data.cellSizing == "Custom"
+      for _, id in ipairs({ "cellWidth", "cellHeight" }) do
+        for _, suffix in ipairs({ "", "Increase", "Decrease" }) do
+          controlEnabled[id .. suffix] = enabled
+        end
+      end
       deps.controls:setNumericEnabled(d, { "cellWidth", "cellHeight" }, enabled)
     end
 
@@ -712,17 +963,35 @@ function M.new(deps)
 
     local startImport = deps.guard(function(action)
       local data = d.data
-      validateTargetGrid(target, g)
-      local replacing = action ~= "add"
+      if host.sprite and host.sprite == app.sprite and host.g then
+        validateTargetGrid(host.sprite, host.g)
+      end
+      syncHostContext()
+      local resolvedAction = action
+      if action == "replace" then
+        resolvedAction = host.replaceWholeLayer and "replaceLayer" or "replaceCel"
+      end
+      local replacing = resolvedAction ~= "add"
+      local sprite = host.sprite
+      local layer = host.layer
+      local g = host.g
+      local canReplace = host.canReplace
+      local selectedFrames = host.selectedFrames
+      local currentProfile = host.currentProfile
+      local context = sprite and { geometry = g, unmanaged = not g, anchor = layer } or nil
       if replacing then
         U.check(
           canReplace and documentHasLayer(sprite, layer),
           "Select an Asemode layer to replace"
         )
+      else
+        U.check(sprite, "Open an RGB sprite first")
+        Model.requireEligible(sprite)
       end
+      validateTargetGrid(sprite, g)
       local selected = U.check(selectedLibraryEntry(), "Choose a library font or tileset")
       local geometry = replacing and Model.geometry(sprite) or g
-      local replacementFrames = action == "replaceCel" and selectedFrames or nil
+      local replacementFrames = resolvedAction == "replaceCel" and selectedFrames or nil
       local required = replacing and Edit.characters(sprite, layer, replacementFrames) or nil
       local options = {
         cellWidth = geometry and geometry.cellWidth or nil,
@@ -737,7 +1006,7 @@ function M.new(deps)
         end
       elseif geometry and data.fontSizing == "Fit to cells" then
         options.pixelSize = replacing
-            and (action == "replaceCel" and currentProfile.pixelSize or Profile.index(
+            and (resolvedAction == "replaceCel" and currentProfile and currentProfile.pixelSize or Profile.index(
               sprite,
               Model.meta(layer).fontProfileId
             ).profile.pixelSize)
@@ -755,7 +1024,7 @@ function M.new(deps)
         g,
         context,
         canReplace,
-        action,
+        resolvedAction,
         job,
         nil,
         { d },
@@ -765,7 +1034,7 @@ function M.new(deps)
 
     browser = FontBrowser.new({
       library = library,
-      geometry = g,
+      geometry = host.g,
       onSelect = function()
         syncContextControls()
       end,
@@ -773,7 +1042,8 @@ function M.new(deps)
         openLibraryLink(linkKey)
       end),
       onActivate = function()
-        if target ~= nil then
+        syncHostContext()
+        if host.eligible then
           startImport("add")
         end
       end,
@@ -790,6 +1060,7 @@ function M.new(deps)
     self.libraryViews[#self.libraryViews + 1] = view
     if deps.onDialogClose then
       deps.onDialogClose(d, function()
+        cleanupReactivity()
         if activeLibrary and activeLibrary.dialog == d then
           activeLibrary = nil
         end
@@ -857,32 +1128,40 @@ function M.new(deps)
     d:newrow()
     FontBrowser.attachCanvas(d, "fontBrowser", browser, { guard = deps.guard })
 
-    -- Row 3: Context-Aware Options (Vector Font vs Tileset — flush edge-to-edge)
-    local optionLabelWidth = g and OPTION_LABEL_WIDTH_GRID or OPTION_LABEL_WIDTH_FULL
-    if g then
-      d:newrow()
-      Controls.addAlignedLabel(d, "fontSizingLabel", "Font sizing", optionLabelWidth)
-      d:samerow():combobox({
-        id = "fontSizing",
-        options = { "Fit to cells", "Custom" },
-        option = "Fit to cells",
-        hexpand = true,
-        onchange = function()
-          local enabled = d.data.fontSizing == "Custom"
-          controlEnabled.size = enabled
-          controlEnabled.sizeIncrease = enabled
-          controlEnabled.sizeDecrease = enabled
-          deps.controls:setNumericEnabled(d, { "size" }, enabled)
-        end,
-      })
-    end
+    -- Row 3: Context-Aware Options (all declared up front so host transitions update in place)
+    local initialHasGrid = host.g ~= nil
+    local optionLabelWidth = OPTION_LABEL_WIDTH_FULL
+    d:newrow()
+    Controls.addAlignedLabel(d, "fontSizingLabel", "Font sizing", optionLabelWidth, initialHasGrid)
+    d:samerow():combobox({
+      id = "fontSizing",
+      options = { "Fit to cells", "Custom" },
+      option = "Fit to cells",
+      hexpand = true,
+      visible = initialHasGrid,
+      onchange = function()
+        local enabled = d.data.fontSizing == "Custom"
+        controlEnabled.size = enabled
+        controlEnabled.sizeIncrease = enabled
+        controlEnabled.sizeDecrease = enabled
+        deps.controls:setNumericEnabled(d, { "size" }, enabled)
+      end,
+    })
     d:newrow()
     Controls.addAlignedLabel(d, "sizeLabel", "Font size", optionLabelWidth)
     d:samerow()
     deps.controls:addFontSizeInput(
       d,
-      currentProfile and tostring(currentProfile.pixelSize) or "8",
-      { enabled = not g, noLabel = true }
+      host.currentProfile and tostring(host.currentProfile.pixelSize) or "8",
+      {
+        enabled = not initialHasGrid,
+        noLabel = true,
+        onchange = function()
+          if not syncingSize then
+            sizeEditedByUser = true
+          end
+        end,
+      }
     )
     d:newrow()
     Controls.addAlignedLabel(d, "tilesetColorModeLabel", "Color mode", optionLabelWidth, false)
@@ -898,86 +1177,81 @@ function M.new(deps)
         d:repaint()
       end,
     })
-    if g then
-      -- Reserve the font panel's second input row so switching to a tileset does not shrink the dialog.
-      d:newrow():canvas({
-        id = "tilesetColorModeSpacer",
-        width = 1,
-        height = 16,
-        hexpand = false,
-        vexpand = false,
-        visible = false,
-      })
-    end
-    if not g then
-      d:newrow()
-      Controls.addAlignedLabel(d, "cellSizingLabel", "Cell dimensions", optionLabelWidth)
-      d:samerow():combobox({
-        id = "cellSizing",
-        options = { "Automatic", "Custom" },
-        option = "Automatic",
-        hexpand = true,
-        onchange = updateCellInputs,
-      })
-      d:newrow()
-      Controls.addAlignedLabel(d, "cellWidthLabel", "Cell width (px)", optionLabelWidth)
-      d:samerow()
-      deps.controls:addNumericInput(
-        d,
-        "cellWidth",
-        "Cell width (pixels)",
-        "8",
-        { min = 1, max = 128, enabled = false, noLabel = true }
-      )
-      d:newrow()
-      Controls.addAlignedLabel(d, "cellHeightLabel", "Cell height (px)", optionLabelWidth)
-      d:samerow()
-      deps.controls:addNumericInput(
-        d,
-        "cellHeight",
-        "Cell height (pixels)",
-        "8",
-        { min = 1, max = 128, enabled = false, noLabel = true }
-      )
-    end
+    -- Reserve the font panel's second input row so switching to a tileset does not shrink the dialog.
+    d:newrow():canvas({
+      id = "tilesetColorModeSpacer",
+      width = 1,
+      height = 16,
+      hexpand = false,
+      vexpand = false,
+      visible = false,
+    })
+    d:newrow()
+    Controls.addAlignedLabel(
+      d,
+      "cellSizingLabel",
+      "Cell dimensions",
+      optionLabelWidth,
+      not initialHasGrid
+    )
+    d:samerow():combobox({
+      id = "cellSizing",
+      options = { "Automatic", "Custom" },
+      option = "Automatic",
+      hexpand = true,
+      visible = not initialHasGrid,
+      onchange = updateCellInputs,
+    })
+    d:newrow()
+    Controls.addAlignedLabel(
+      d,
+      "cellWidthLabel",
+      "Cell width (px)",
+      optionLabelWidth,
+      not initialHasGrid
+    )
+    d:samerow()
+    deps.controls:addNumericInput(d, "cellWidth", "Cell width (pixels)", "8", {
+      min = 1,
+      max = 128,
+      enabled = false,
+      visible = not initialHasGrid,
+      noLabel = true,
+    })
+    d:newrow()
+    Controls.addAlignedLabel(
+      d,
+      "cellHeightLabel",
+      "Cell height (px)",
+      optionLabelWidth,
+      not initialHasGrid
+    )
+    d:samerow()
+    deps.controls:addNumericInput(d, "cellHeight", "Cell height (pixels)", "8", {
+      min = 1,
+      max = 128,
+      enabled = false,
+      visible = not initialHasGrid,
+      noLabel = true,
+    })
 
     -- Row 4: Action Footer
     d:newrow():button({
       id = "addLayer",
       text = "Add layer..",
-      enabled = target ~= nil,
+      enabled = host.eligible,
       focus = true,
       onclick = function()
         startImport("add")
       end,
     })
     d:samerow():button({
-      id = "replaceCelFont",
-      text = #selectedFrames > 1 and ("Set " .. #selectedFrames .. " cels..") or "Set cel font..",
-      enabled = canReplace,
-      visible = target ~= nil and target.frames ~= nil and #target.frames > 1,
-      onclick = function()
-        startImport("replaceCel")
-      end,
-    })
-    d:samerow():button({
       id = "replaceLayerFont",
-      text = target ~= nil and target.frames ~= nil and #target.frames > 1 and "Replace layer.."
-        or "Replace font..",
-      enabled = canReplace,
+      text = replaceButtonLabel(),
+      enabled = host.canReplace,
       onclick = function()
-        startImport("replaceLayer")
+        startImport("replace")
       end,
-    })
-    d:samerow():button({
-      id = "resetCelFont",
-      text = "Reset cel",
-      enabled = canReplace and activeCelOverride == true,
-      visible = target ~= nil and target.frames ~= nil and #target.frames > 1,
-      onclick = deps.guard(function()
-        self:resetCelFont()
-        d:close()
-      end),
     })
     d:newrow()
     Controls.addWarningIcon(d, "libraryErrorIcon", nil, library.error ~= nil):samerow():label({
@@ -988,15 +1262,37 @@ function M.new(deps)
 
     refreshBrowser(defaultCatalogEntry(library:catalog()))
     d:show({ wait = false })
+    local initialHint = d.sizeHint
+    if type(initialHint) == "table" or type(initialHint) == "userdata" then
+      lastSizeHintHeight = initialHint.height
+    end
+    if app and app.events and app.events.on then
+      local ok, id = pcall(app.events.on, app.events, "sitechange", function()
+        syncHostContext()
+      end)
+      if ok and id then
+        siteListener = id
+      end
+    end
+    bindSpriteEvents(host.sprite)
+    if type(Timer) == "function" then
+      local ok, timer = pcall(Timer, {
+        interval = LIBRARY_POLL_INTERVAL,
+        ontick = function()
+          syncHostContext()
+        end,
+      })
+      if ok and timer then
+        pollTimer = timer
+        pcall(function()
+          pollTimer:start()
+        end)
+      end
+    end
     activeLibrary = {
       dialog = d,
-      target = target,
-      layer = layer,
-      g = g,
-      canReplace = canReplace,
-      frameNumber = activeFrameNumber,
-      activeCelProfileId = activeCelProfileId,
-      selectedFramesKey = selectedFramesKey,
+      sync = syncHostContext,
+      cleanup = cleanupReactivity,
     }
     dialogShown = true
     d:repaint()
@@ -1010,21 +1306,6 @@ function M.new(deps)
   ---Open the font and tileset library workspace to add a text layer.
   function self:addLayer()
     openLibrary({ requireTarget = true })
-  end
-
-  ---Reset the active cel font to the layer default.
-  function self:resetCelFont()
-    local sprite, layer = app.sprite, app.layer
-    U.check(Model.textLayer(sprite, layer), "Select an Asemode layer")
-    local frame = U.frameNumber(app.frame)
-    local _, isOverride = Model.celProfileId(sprite, layer, frame)
-    U.check(isOverride, "The active cel uses the layer font")
-    self.drawing:flush()
-    Edit.resetCelFont(sprite, layer, frame)
-    self.drawing:invalidateStamps()
-    self.drawing:ensureActive()
-    self.drawing:prepareBoth()
-    deps.invalidate()
   end
 
   return self

@@ -485,9 +485,9 @@ function M.new(plugin, options)
     self.replaceSelectionEnabled = replaceEnabled
     self.copySelectionEnabled = self.document:canCopyCells()
     self.pasteSelectionEnabled = replaceEnabled and self.document:canPasteCells() or false
-    local profileId, isCelOverride
+    local profileId
     if sprite then
-      profileId, isCelOverride = Model.celProfileId(sprite, layer, app.frame)
+      profileId = Model.celProfileId(sprite, layer, app.frame)
     end
     local index = sprite and Profile.index(sprite, profileId) or nil
     self.browser:setProfile(index)
@@ -566,9 +566,8 @@ function M.new(plugin, options)
     if sprite then
       local geometry = Model.geometry(sprite)
       self.documentFontName = string.format(
-        "%s%s · %d×%d cells",
+        "%s · %d×%d cells",
         self.browser:profileName(),
-        isCelOverride and " (cel)" or "",
         geometry.cellWidth,
         geometry.cellHeight
       )

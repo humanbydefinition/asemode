@@ -116,20 +116,6 @@ function init(plugin)
       end,
     },
     {
-      "AsemodeResetCelFont",
-      "Reset Cel Font to Layer",
-      function()
-        controller.font:resetCelFont()
-      end,
-      function()
-        if not Model.textLayer(app.sprite, app.layer) then
-          return false
-        end
-        local _, isOverride = Model.celProfileId(app.sprite, app.layer, app.frame)
-        return isOverride == true
-      end,
-    },
-    {
       "AsemodeRegrid",
       "Grid..",
       function()

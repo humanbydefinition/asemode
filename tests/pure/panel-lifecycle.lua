@@ -347,7 +347,7 @@ return function(test)
 
           isOverride = true
           controller:refresh()
-          assert(controller.documentFontName == "BESCII (cel) · 8×8 cells")
+          assert(controller.documentFontName == "BESCII · 8×8 cells")
 
           controller:close()
           assert(controller.panel == nil)

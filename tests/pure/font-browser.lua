@@ -658,21 +658,23 @@ return function(test)
         assert(lastOptions.colorMode == "native")
         assert(lastOptions.fit == nil)
 
-        -- Unmanaged / no-sprite layout aligns Font size + Cell dimensions/width/height labels identically
+        -- Unmanaged / no-sprite layout updates in place and aligns all option labels identically
         app.sprite, app.layer = nil, nil
         workflow:importFont(false)
-        local dNoGrid = lastDialog
-        assert(dNoGrid.controls.tilesetColorModeSpacer == nil)
-        local fullWidth = dNoGrid.controls.cellHeightLabel.width
+        assert(d.modified.tilesetColorModeSpacer.visible == false)
+        assert(d.modified.fontSizing.visible == false)
+        assert(d.modified.cellSizing.visible == true)
+        local fullWidth = d.controls.cellHeightLabel.width
         assert(type(fullWidth) == "number" and fullWidth >= 64)
         for _, labelId in ipairs({
+          "fontSizingLabel",
           "sizeLabel",
           "tilesetColorModeLabel",
           "cellSizingLabel",
           "cellWidthLabel",
           "cellHeightLabel",
         }) do
-          local ctrl = dNoGrid.controls[labelId]
+          local ctrl = d.controls[labelId]
           assert(ctrl and ctrl.width == fullWidth, "mismatched label width for " .. labelId)
           assert(ctrl.hexpand == false and ctrl.vexpand == false)
           assert(ctrl.onkeydown == nil and ctrl.onkeyup == nil)

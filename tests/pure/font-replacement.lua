@@ -178,6 +178,7 @@ return function(test)
     end,
   }
   local layerSignature = "unchanged"
+  local lastReplaceCall
   local realEdit = dofile("src/document/edit.lua")
   package.loaded["src.document.edit"] = {
     characters = function()
@@ -187,7 +188,11 @@ return function(test)
       return layerSignature
     end,
     replaceFont = function()
+      lastReplaceCall = { kind = "layer" }
       layer.meta.fontProfileId = "new"
+    end,
+    replaceCelsFont = function(_, _, frames)
+      lastReplaceCall = { kind = "cels", frames = frames }
     end,
     hasLayer = realEdit.hasLayer,
     selectedFrames = realEdit.selectedFrames,
@@ -262,7 +267,15 @@ return function(test)
             self.data[arg.id] = arg.option
           end
           if name == "modify" then
-            self.modified[arg.id] = arg
+            local entry = self.modified[arg.id] or {}
+            local control = self.controls[arg.id]
+            for k, v in pairs(arg) do
+              entry[k] = v
+              if control then
+                control[k] = v
+              end
+            end
+            self.modified[arg.id] = entry
           end
           return self
         end
@@ -314,6 +327,9 @@ return function(test)
       addFontSizeInput = function(_, d)
         return d
       end,
+      addNumericInput = function(_, d)
+        return d
+      end,
     },
     tasks = {
       isActive = function()
@@ -331,7 +347,7 @@ return function(test)
   test("font sizing defaults to fit and preserves the custom value", function()
     workflow:importFont(false)
     local d = libraryDialog
-    assert(d.controls.replaceCelFont.visible == false and d.controls.resetCelFont.visible == false)
+    assert(d.controls.replaceCelFont == nil and d.controls.resetCelFont == nil)
     assert(d.controls.replaceLayerFont.text == "Replace font..")
     d.data.size = "13"
     d.data.fontSizing = "Custom"
@@ -343,11 +359,19 @@ return function(test)
     buttons["Replace font.."]()
     assert(lastOptions.fit and lastOptions.pixelSize == 8)
     assert(lastOptions.cellWidth == 8 and lastOptions.cellHeight == 8)
+    for _, spec in ipairs(lastDialog.labels) do
+      assert(
+        not (type(spec.text) == "string" and spec.text:find("Entire layer", 1, true)),
+        "single-frame font replacement preview must omit the Scope row"
+      )
+    end
+    lastDialog:close()
   end)
-  test("multi-frame font workflow scopes selected cels and refreshes on frame changes", function()
-    local oldRangeType, oldRange, oldFrame, oldFrames, oldCelProfileId =
-      RangeType, app.range, app.frame, sprite.frames, model.celProfileId
-    RangeType = { CELS = 3 }
+  test("multi-frame font workflow derives replacement scope from timeline selection", function()
+    local oldRangeType, oldRange, oldFrame, oldFrames, oldCelProfileId, oldLayerName =
+      RangeType, app.range, app.frame, sprite.frames, model.celProfileId, layer.name
+    RangeType = { EMPTY = 0, LAYERS = 1, FRAMES = 2, CELS = 3 }
+    layer.name = "base"
     sprite.frames = {
       { frameNumber = 1 },
       { frameNumber = 2 },
@@ -366,22 +390,121 @@ return function(test)
       return number == 1 and "cel-profile" or "old", number == 1
     end
 
+    -- Multi-cel selection in Timeline replaces those cels.
     workflow:importFont(false)
     local firstDialog = libraryDialog
-    assert(firstDialog.controls.replaceCelFont.visible)
-    assert(firstDialog.controls.replaceCelFont.text == "Set 2 cels..")
-    assert(firstDialog.controls.replaceLayerFont.text == "Replace layer..")
-    assert(firstDialog.controls.resetCelFont.enabled)
+    assert(firstDialog.controls.replaceCelFont == nil and firstDialog.controls.resetCelFont == nil)
+    assert(firstDialog.controls.replaceLayerFont.text == "Replace 2 cels..")
+    lastReplaceCall = nil
+    firstDialog.controls.replaceLayerFont.onclick()
+    local foundMultiScope = false
+    for _, spec in ipairs(lastDialog.labels) do
+      foundMultiScope = foundMultiScope or spec.text == "base · 2 selected cels"
+    end
+    assert(foundMultiScope, "expected multi-cel scope label with layer name in metrics preview")
+    buttons["Use font"]()
+    assert(
+      lastReplaceCall
+        and lastReplaceCall.kind == "cels"
+        and #lastReplaceCall.frames == 2
+        and lastReplaceCall.frames[1] == 1
+        and lastReplaceCall.frames[2] == 2
+    )
 
+    -- Single active cel includes the layer name without a (cel) suffix.
     app.frame = sprite.frames[3]
+    app.range = { type = RangeType.EMPTY }
     workflow:importFont(false)
-    assert(firstDialog.closed, "opening the manager on another frame must refresh its context")
-    assert(libraryDialog ~= firstDialog)
+    local celDialog = libraryDialog
+    assert(celDialog ~= firstDialog)
+    assert(celDialog.controls.replaceLayerFont.text == "Replace font..")
+    lastReplaceCall = nil
+    celDialog.controls.replaceLayerFont.onclick()
+    local foundSingleScope = false
+    for _, spec in ipairs(lastDialog.labels) do
+      foundSingleScope = foundSingleScope or spec.text == "base · Frame 3"
+    end
+    assert(foundSingleScope, "expected base · Frame 3 scope label without (cel) suffix")
+    buttons["Use font"]()
+    assert(
+      lastReplaceCall
+        and lastReplaceCall.kind == "cels"
+        and #lastReplaceCall.frames == 1
+        and lastReplaceCall.frames[1] == 3
+    )
 
+    -- Long layer names are truncated with ASCII three dots ("...") and trimmed spaces.
+    layer.name = "foreground overlay title layer"
+    workflow:importFont(false)
+    libraryDialog.controls.replaceLayerFont.onclick()
+    local foundTruncatedScope = false
+    for _, spec in ipairs(lastDialog.labels) do
+      if spec.text == "foreground overla... · Frame 3" then
+        foundTruncatedScope = true
+      end
+      assert(
+        not (type(spec.text) == "string" and spec.text:find("\226\128\166", 1, true)),
+        "scope label must use ASCII three dots instead of Unicode ellipsis"
+      )
+    end
+    assert(foundTruncatedScope, "expected truncated layer name with ASCII '...' in scope label")
+    lastDialog:close()
     libraryDialog:close()
+
+    layer.name = "foreground layer  extra"
+    workflow:importFont(false)
+    libraryDialog.controls.replaceLayerFont.onclick()
+    local foundTrimmedScope = false
+    for _, spec in ipairs(lastDialog.labels) do
+      foundTrimmedScope = foundTrimmedScope or spec.text == "foreground layer... · Frame 3"
+    end
+    assert(foundTrimmedScope, "expected trailing spaces before '...' to be trimmed")
+    lastDialog:close()
+    libraryDialog:close()
+
+    layer.name = "base"
+
+    -- Selecting the layer in Timeline replaces the entire layer.
+    app.range = { type = RangeType.LAYERS, layers = { layer } }
+    workflow:importFont(false)
+    local layerDialog = libraryDialog
+    assert(layerDialog.controls.replaceLayerFont.text == "Replace layer..")
+    lastReplaceCall = nil
+    layerDialog.controls.replaceLayerFont.onclick()
+    local foundLayerScope = false
+    for _, spec in ipairs(lastDialog.labels) do
+      foundLayerScope = foundLayerScope or spec.text == "base · Entire layer (3 frames)"
+    end
+    assert(foundLayerScope, "expected entire layer scope label with layer name in metrics preview")
+    buttons["Use font"]()
+    assert(lastReplaceCall and lastReplaceCall.kind == "layer")
+
+    -- Selecting a frame subset vs all frames in Timeline updates scope accordingly.
+    app.range = { type = RangeType.FRAMES, frames = { sprite.frames[1], sprite.frames[3] } }
+    workflow:importFont(false)
+    local subsetDialog = libraryDialog
+    assert(subsetDialog.controls.replaceLayerFont.text == "Replace 2 cels..")
+
+    app.frame = sprite.frames[2]
+    workflow:importFont(false)
+    assert(
+      not subsetDialog.closed and libraryDialog == subsetDialog,
+      "opening the manager on another frame must refresh in place without recreating the dialog"
+    )
+    libraryDialog:close()
+
+    app.range = {
+      type = RangeType.FRAMES,
+      frames = { sprite.frames[1], sprite.frames[2], sprite.frames[3] },
+    }
+    workflow:importFont(false)
+    assert(libraryDialog.controls.replaceLayerFont.text == "Replace layer..")
+    libraryDialog:close()
+
     sprite.frames = oldFrames
     app.range, app.frame = oldRange, oldFrame
     model.celProfileId = oldCelProfileId
+    layer.name = oldLayerName
     RangeType = oldRangeType
   end)
   test("font replacement rejects a stale preview", function()
@@ -422,12 +545,12 @@ return function(test)
   end)
   test("font preview shows cel scope and linked-cel unlink notices", function()
     workflow:preview(job, function() end, nil, nil, {
-      label = "Frame 3 (cel)",
+      label = "Frame 3",
       linked = true,
     })
     local foundScope, foundLinked
     for _, spec in ipairs(lastDialog.labels) do
-      foundScope = foundScope or spec.text == "Frame 3 (cel)"
+      foundScope = foundScope or spec.text == "Frame 3"
       foundLinked = foundLinked or spec.text == "Selected cel will be unlinked"
     end
     assert(foundScope and foundLinked)
@@ -1559,8 +1682,362 @@ return function(test)
     local snap = drawing:snapshot()
     assert(snap.missingPrimary, "missing rectangular-cell variant was not reported")
     assert(not rebuilt, "missing rectangular-cell variant was rebuilt during restore")
-    assert(#messages == 1, "missing stamp warning was not logged")
+    assert(
+      #messages == 0,
+      "missing stamp must not open the Aseprite Console via print(): "
+        .. table.concat(messages, "; ")
+    )
   end)
+
+  test(
+    "native-color tileset restore uses transparent default background without console logs",
+    function()
+      local StampState = require("src.document.stamp_state")
+      local U = require("src.core.util")
+
+      StampState.replaceProfiles(layer, {})
+      local oldIndex = profile.index
+      profile.index = function(...)
+        local idx = oldIndex(...)
+        idx.profile = {
+          kind = "tileset",
+          colorMode = "native",
+          pixelSize = 8,
+          cellWidth = 8,
+          cellHeight = 8,
+        }
+        idx.variants = {
+          [U.key("0", "#ffffffff", "#00000000", 0)] = 10,
+          [U.key("1", "#ffffffff", "#00000000", 0)] = 11,
+        }
+        return idx
+      end
+      local messages = {}
+      local previousPrint = print
+      print = function(message)
+        messages[#messages + 1] = message
+      end
+
+      drawing:invalidateStamps()
+      drawing:ensureActive()
+
+      print = previousPrint
+      profile.index = oldIndex
+
+      local snap = drawing:snapshot()
+      assert(not snap.missingPrimary and not snap.missingSecondary)
+      assert(snap.fg == "#ffffffff" and snap.bg == "#00000000")
+      assert(app.fgTile == 10 and app.bgTile == 11)
+      assert(#messages == 0, "native tileset restore logged unexpected messages")
+    end
+  )
+
+  test(
+    "Fonts & Tilesets reacts live to workspace, timeline, and eligibility changes and cleans up on close",
+    function()
+      local oldEvents, oldTimer, oldRangeType, oldRange, oldFrame, oldSprite, oldLayer =
+        app.events, Timer, RangeType, app.range, app.frame, app.sprite, app.layer
+      local oldManaged, oldTextLayer, oldEligible, oldGeometry, oldLayers =
+        model.managed, model.textLayer, model.eligible, model.geometry, model.layers
+
+      local function makeEventBus()
+        local listeners, nextId = {}, 0
+        return {
+          on = function(_, name, fn)
+            nextId = nextId + 1
+            listeners[nextId] = { name = name, fn = fn }
+            return nextId
+          end,
+          off = function(_, id)
+            listeners[id] = nil
+          end,
+          emit = function(_, name)
+            for _, entry in pairs(listeners) do
+              if entry.name == name then
+                entry.fn()
+              end
+            end
+          end,
+          count = function(_, name)
+            local total = 0
+            for _, entry in pairs(listeners) do
+              if not name or entry.name == name then
+                total = total + 1
+              end
+            end
+            return total
+          end,
+        }
+      end
+
+      local appBus = makeEventBus()
+      app.events = appBus
+      RangeType = { EMPTY = 0, LAYERS = 1, FRAMES = 2, CELS = 3 }
+
+      local timers = {}
+      Timer = function(spec)
+        local t = {
+          interval = spec.interval,
+          ontick = spec.ontick,
+          running = false,
+        }
+        function t:start()
+          self.running = true
+        end
+        function t:stop()
+          self.running = false
+        end
+        timers[#timers + 1] = t
+        return t
+      end
+
+      local spriteA = {
+        width = 8,
+        height = 8,
+        isValid = true,
+        eligible = true,
+        managed = true,
+        grid = { cellWidth = 8, cellHeight = 8, originX = 0, originY = 0 },
+        frames = { { frameNumber = 1 } },
+        events = makeEventBus(),
+      }
+      local textLayerA = {
+        name = "base",
+        sprite = spriteA,
+        meta = { fontProfileId = "old" },
+        isText = true,
+        cels = {},
+      }
+      local pixelLayerA = {
+        name = "paint",
+        sprite = spriteA,
+        meta = {},
+        isText = false,
+        cels = {},
+      }
+      local spriteB = {
+        width = 8,
+        height = 16,
+        isValid = true,
+        eligible = true,
+        managed = true,
+        grid = { cellWidth = 8, cellHeight = 16, originX = 0, originY = 0 },
+        frames = { { frameNumber = 1 }, { frameNumber = 2 } },
+        events = makeEventBus(),
+      }
+      local textLayerB = {
+        name = "tall",
+        sprite = spriteB,
+        meta = { fontProfileId = "old" },
+        isText = true,
+        cels = {},
+      }
+      local indexedSprite = {
+        width = 8,
+        height = 8,
+        isValid = true,
+        eligible = false,
+        managed = false,
+        frames = { { frameNumber = 1 } },
+        events = makeEventBus(),
+      }
+
+      model.eligible = function(s)
+        return s ~= nil and s.isValid and s.eligible == true
+      end
+      model.managed = function(s)
+        return s ~= nil and s.managed == true
+      end
+      model.geometry = function(s)
+        return s.grid
+      end
+      model.textLayer = function(s, l)
+        return s ~= nil and l ~= nil and l.sprite == s and l.isText == true
+      end
+      model.layers = function(s)
+        if s == spriteA then
+          return { textLayerA, pixelLayerA }
+        elseif s == spriteB then
+          return { textLayerB }
+        end
+        return {}
+      end
+
+      local closeCallbacks = {}
+      local reactiveDialog
+      local reactiveWorkflow = require("src.ui.font_workflow").new({
+        library = library,
+        drawing = drawing,
+        dialog = function(title)
+          local d = dialog(title)
+          if title == "Fonts & Tilesets" then
+            reactiveDialog = d
+          end
+          return d
+        end,
+        guard = function(fn)
+          return fn
+        end,
+        controls = {
+          setNumericEnabled = require("src.ui.controls").new().setNumericEnabled,
+          addFontSizeInput = function(_, d)
+            return d
+          end,
+          addNumericInput = function(_, d)
+            return d
+          end,
+        },
+        tasks = {
+          isActive = function()
+            return false
+          end,
+          start = function(_, _, options)
+            options.complete()
+          end,
+        },
+        invalidate = function() end,
+        isDialogOpen = function(d)
+          return not d.closed
+        end,
+        onDialogClose = function(d, fn)
+          closeCallbacks[d] = fn
+        end,
+      })
+
+      local ok, err = pcall(function()
+        -- 1. Open with no sprite: action buttons disabled, cell dimensions shown.
+        app.sprite, app.layer, app.frame, app.range = nil, nil, nil, nil
+        reactiveWorkflow:importFont()
+        local d = reactiveDialog
+        assert(d.modified.addLayer.enabled == false)
+        assert(d.modified.replaceLayerFont.enabled == false)
+        assert(d.modified.fontSizing.visible == false)
+        assert(d.modified.cellSizing.visible == true)
+        assert(appBus:count("sitechange") == 1)
+        assert(#timers == 1 and timers[1].running)
+
+        -- 2. Open a single-frame managed Textmode sprite while panel stays open.
+        app.sprite, app.layer, app.frame = spriteA, textLayerA, spriteA.frames[1]
+        app.range = { type = RangeType.EMPTY }
+        appBus:emit("sitechange")
+        assert(d.modified.addLayer.enabled == true)
+        assert(d.modified.replaceLayerFont.enabled == true)
+        assert(d.modified.replaceLayerFont.text == "Replace font..")
+        assert(d.modified.fontSizing.visible == true)
+        assert(d.modified.cellSizing.visible == false)
+        assert(spriteA.events:count("change") == 1)
+
+        -- 3. Add a second frame while panel stays open; Replace font.. must target only frame 2.
+        spriteA.frames[2] = { frameNumber = 2 }
+        app.frame = spriteA.frames[2]
+        spriteA.events:emit("change")
+        assert(d.modified.replaceLayerFont.text == "Replace font..")
+        lastReplaceCall = nil
+        d.controls.replaceLayerFont.onclick()
+        buttons["Use font"]()
+        assert(
+          lastReplaceCall
+            and lastReplaceCall.kind == "cels"
+            and #lastReplaceCall.frames == 1
+            and lastReplaceCall.frames[1] == 2,
+          "adding frame 2 while open must scope replacement to the selected cel"
+        )
+        if closeCallbacks[d] then
+          closeCallbacks[d]()
+        end
+        assert(appBus:count("sitechange") == 0)
+        assert(spriteA.events:count("change") == 0)
+        assert(not timers[1].running)
+
+        spriteA.frames[3] = { frameNumber = 3 }
+        reactiveWorkflow:importFont()
+        d = reactiveDialog
+        local activeTimer = timers[#timers]
+        assert(activeTimer.running)
+
+        -- 4. Timeline range drag (no sitechange/change event) updates via timer poll.
+        app.range = {
+          type = RangeType.CELS,
+          cels = {
+            { layer = textLayerA, frame = spriteA.frames[1] },
+            { layer = textLayerA, frame = spriteA.frames[2] },
+          },
+        }
+        activeTimer.ontick()
+        assert(d.modified.replaceLayerFont.text == "Replace 2 cels..")
+
+        app.range = { type = RangeType.LAYERS, layers = { textLayerA } }
+        activeTimer.ontick()
+        assert(d.modified.replaceLayerFont.text == "Replace layer..")
+
+        -- 5. Click-time sync catches a Timeline change before the next timer tick.
+        app.range = { type = RangeType.EMPTY }
+        app.frame = spriteA.frames[1]
+        lastReplaceCall = nil
+        d.controls.replaceLayerFont.onclick()
+        lastDialog:close()
+        assert(d.modified.replaceLayerFont.text == "Replace font..")
+
+        -- 6. Layer switch to non-text layer disables replace while keeping Add layer.. enabled.
+        app.layer = pixelLayerA
+        appBus:emit("sitechange")
+        assert(d.modified.addLayer.enabled == true)
+        assert(d.modified.replaceLayerFont.enabled == false)
+
+        -- 7. Sprite switch rebinds sprite.events cleanly from spriteA to spriteB.
+        app.sprite, app.layer, app.frame = spriteB, textLayerB, spriteB.frames[1]
+        appBus:emit("sitechange")
+        assert(spriteA.events:count("change") == 0)
+        assert(spriteB.events:count("change") == 1)
+        assert(d.modified.addLayer.enabled == true)
+        assert(d.modified.replaceLayerFont.enabled == true)
+
+        -- 8. Ineligible sprite (e.g. Indexed/Grayscale) disables actions without throwing.
+        app.sprite, app.layer, app.frame = indexedSprite, nil, indexedSprite.frames[1]
+        appBus:emit("sitechange")
+        assert(d.modified.addLayer.enabled == false)
+        assert(d.modified.replaceLayerFont.enabled == false)
+        assert(d.modified.fontSizing.visible == false)
+        assert(d.modified.cellSizing.visible == true)
+
+        -- 9. Close dialog and verify all listeners and timer are cleaned up.
+        d:close()
+        if closeCallbacks[d] then
+          closeCallbacks[d]()
+        end
+        assert(appBus:count("sitechange") == 0, "sitechange listener leaked on close")
+        assert(spriteB.events:count("change") == 0, "sprite change listener leaked on close")
+        assert(indexedSprite.events:count("change") == 0, "indexed sprite listener leaked on close")
+        assert(not activeTimer.running, "poll timer leaked on close")
+
+        -- 10. Opening Fonts & Tilesets on an ineligible sprite stays open with buttons disabled,
+        -- while Add Textmode Layer.. still rejects it.
+        reactiveWorkflow:importFont()
+        d = reactiveDialog
+        assert(d.modified.addLayer.enabled == false)
+        assert(d.modified.replaceLayerFont.enabled == false)
+        d:close()
+        if closeCallbacks[d] then
+          closeCallbacks[d]()
+        end
+        local oldRequireEligible = model.requireEligible
+        model.requireEligible = function(s)
+          assert(s and s.eligible, "Textmode layers require an RGB/RGBA sprite")
+        end
+        local addOk, addErr = pcall(reactiveWorkflow.addLayer, reactiveWorkflow)
+        model.requireEligible = oldRequireEligible
+        assert(not addOk and tostring(addErr):find("RGB/RGBA", 1, true))
+      end)
+
+      app.events, Timer, RangeType = oldEvents, oldTimer, oldRangeType
+      app.range, app.frame, app.sprite, app.layer = oldRange, oldFrame, oldSprite, oldLayer
+      model.managed, model.textLayer, model.eligible, model.geometry, model.layers =
+        oldManaged, oldTextLayer, oldEligible, oldGeometry, oldLayers
+      if not ok then
+        error(err, 0)
+      end
+    end
+  )
 
   -- Teardown: restore loaded modules and globals
   for _, name in ipairs(modules) do

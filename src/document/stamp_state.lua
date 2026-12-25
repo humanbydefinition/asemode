@@ -216,15 +216,11 @@ end
 ---@param profileId string Font profile identifier.
 function M.reconcileLayer(sprite, layer, profileId)
   local saved, problem = M.read(layer, profileId)
-  if problem then
-    print("[Asemode] " .. problem .. "; select a stamp to replace it.")
-    return
-  end
-  if not saved then
+  if problem or not saved then
     return
   end
   for _, stamp in ipairs({ saved.primary, saved.secondary }) do
-    if not stamp.empty then
+    if stamp and not stamp.empty then
       Profile.orientedTile(sprite, profileId, stamp.glyph, stamp.fg, stamp.bg, stamp.flags)
     end
   end

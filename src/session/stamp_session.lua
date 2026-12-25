@@ -39,6 +39,20 @@ local function tipForeignTile(sprite, profileId)
   end
 end
 
+---Resolve default foreground and background stamp colors for a profile.
+---@param profile table? Font or tileset profile metadata.
+---@return string fg Default foreground RGBA color.
+---@return string bg Default background RGBA color.
+local function defaultStampColors(profile)
+  if type(Profile.defaultStampColors) == "function" then
+    return Profile.defaultStampColors(profile)
+  end
+  if profile and profile.kind == "tileset" and profile.colorMode == "native" then
+    return "#ffffffff", "#00000000"
+  end
+  return "#ffffffff", "#000000ff"
+end
+
 ---Find the baked or legacy square-cell paint tile index for a stamp.
 ---@param variants table<string, integer> Paint variant lookup table.
 ---@param square boolean Whether the font profile has square cells.
@@ -573,9 +587,6 @@ function M.new(deps)
     local frameNumber = frame and frame.frameNumber
     local key = profileKey(layer, profileId)
     local saved, problem = StampState.read(layer, profileId)
-    if problem then
-      print("[Asemode] " .. problem .. "; select a stamp to replace it.")
-    end
     local deferred = state.deferred[key]
     if deferred then
       saved = deferred.snapshot
@@ -583,6 +594,7 @@ function M.new(deps)
       local index = Profile.index(sprite, profileId)
       local variants = Profile.paintVariants(index)
       local square = index.profile ~= nil and index.profile.cellWidth == index.profile.cellHeight
+      local defaultFg, defaultBg = defaultStampColors(index.profile)
       local function carried(glyph, fg, bg, flags)
         if not glyph or not index.glyphs[glyph] then
           return nil
@@ -600,10 +612,9 @@ function M.new(deps)
         carriedPrimary = carried(state.glyph, state.fg, state.bg, state.flags)
       end
       saved = {
-        primary = carriedPrimary
-          or { glyph = primary, fg = "#ffffffff", bg = "#000000ff", flags = 0 },
+        primary = carriedPrimary or { glyph = primary, fg = defaultFg, bg = defaultBg, flags = 0 },
         secondary = carried(state.bgGlyph, state.secondaryFg, state.secondaryBg, state.bgFlags)
-          or { glyph = secondary, fg = "#ffffffff", bg = "#000000ff", flags = 0 },
+          or { glyph = secondary, fg = defaultFg, bg = defaultBg, flags = 0 },
       }
     end
     local primary, secondary = saved.primary, saved.secondary
@@ -636,7 +647,6 @@ function M.new(deps)
         missingSecondary = secondary and not exists(secondary) or false
         fgTile = not primary.empty and not missingPrimary and resolveTile(primary) or 0
         bgTile = secondary and not missingSecondary and resolveTile(secondary) or 0
-        print("[Asemode] A saved stamp is unavailable; select it again to recreate it.")
       end
       setNativeTile("fgTile", fgTile)
       setNativeTile("bgTile", bgTile)
@@ -724,7 +734,13 @@ function M.new(deps)
         end
       elseif not ok then
         state.primaryError = true
-        print("[Asemode primary tile error] " .. tostring(meta))
+        if app.isUIAvailable then
+          if app.tip then
+            app.tip("Select a valid glyph in the Asemode panel.")
+          end
+        else
+          print("[Asemode primary tile error] " .. tostring(meta))
+        end
       else
         state.primaryError = nil
         state.invalidSaved = nil
@@ -739,7 +755,13 @@ function M.new(deps)
       local ok, meta, flags = pcall(Profile.decode, layer, bgTile)
       if not ok then
         state.secondaryError = true
-        print("[Asemode secondary tile error] " .. tostring(meta))
+        if app.isUIAvailable then
+          if app.tip then
+            app.tip("Select a valid glyph in the Asemode panel.")
+          end
+        else
+          print("[Asemode secondary tile error] " .. tostring(meta))
+        end
       else
         state.secondaryError = nil
         state.invalidSaved = nil
