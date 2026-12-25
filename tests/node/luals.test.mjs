@@ -22,16 +22,25 @@ test('LuaLS CI configuration gates errors and selected diagnostics', () => {
 	try {
 		mkdirSync(join(dir, 'src', 'core'), { recursive: true });
 		writeFileSync(join(dir, '.luarc.ci.json'), config);
+		const bin = process.env.LUA_LANGUAGE_SERVER || 'lua-language-server';
 		/**
 		 * Run Lua Language Server against the temporary project.
 		 * @returns {import('node:child_process').SpawnSyncReturns<string>} Diagnostic process result.
 		 */
-		const run = () =>
-			spawnSync(
-				process.env.LUA_LANGUAGE_SERVER || 'lua-language-server',
+		const run = () => {
+			const result = spawnSync(
+				bin,
 				['--check=.', '--checklevel=Error', '--configpath=.luarc.ci.json', '--logpath=logs'],
 				{ cwd: dir, encoding: 'utf8' }
 			);
+			if (result.error?.code === 'ENOENT') {
+				throw new Error(
+					`Could not find lua-language-server ("${bin}") on PATH. Run with "mise exec --" or set LUA_LANGUAGE_SERVER.`,
+					{ cause: result.error }
+				);
+			}
+			return result;
+		};
 		for (const [code, source] of Object.entries(probes)) {
 			writeFileSync(join(dir, 'src', 'probe.lua'), source);
 			const result = run();

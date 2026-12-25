@@ -1,5 +1,6 @@
 local root = assert(app.params.root)
 package.path = root .. "/?.lua;" .. root .. "/?/init.lua;" .. package.path
+local H = require("tests.host.helpers.bootstrap")
 local Controller = require("src.ui.controller")
 local Model = require("src.document.model")
 local Profile = require("src.document.profile")
@@ -10,14 +11,12 @@ local Snapshot = require("src.document.snapshot")
 local controller = Controller.new({ preferences = {} })
 controller:start()
 local function job(chars, w, h, font, pixelSize)
-  return controller.library
-    :job({ kind = "bundled", id = font or "atascii" }, {
-      pixelSize = pixelSize or 8,
-      cellWidth = w,
-      cellHeight = h,
-      characters = chars,
-    })
-    :finish()
+  return H.bundledJob(controller, font or "atascii", {
+    pixelSize = pixelSize or 8,
+    cellWidth = w,
+    cellHeight = h,
+    characters = chars,
+  })
 end
 for _, size in ipairs({ { 8, 8 }, { 8, 16 } }) do
   local source, layer = Model.create(job("AB", size[1], size[2]), 4, 3, true, "transparent")
@@ -229,4 +228,4 @@ app.layer = regularLayer
 assert(not commands.AsemodeCopyCells.onenabled(), "copy enabled on a regular layer")
 gateSprite:close()
 exit(plugin)
-print("PASS Asemode cell clipboard")
+H.pass("cell-clipboard")

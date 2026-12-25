@@ -1,6 +1,7 @@
 -- Run in Aseprite batch mode with --script-param root=<repository>.
 local root = assert(app.params.root, "Pass the repository root as a script parameter")
 package.path = root .. "/?.lua;" .. root .. "/?/init.lua;" .. package.path
+local H = require("tests.host.helpers.bootstrap")
 local Controller = require("src.ui.controller")
 local Model = require("src.document.model")
 local Edit = require("src.document.edit")
@@ -14,14 +15,11 @@ local controller = Controller.new({ preferences = {} })
 controller:start()
 for _, dimensions in ipairs({ { 8, 8 }, { 8, 16 } }) do
   for _, angle in ipairs({ 90, 180, -90 }) do
-    local job = controller.library
-      :job({ kind = "bundled", id = "atascii" }, {
-        pixelSize = 8,
-        cellWidth = dimensions[1],
-        cellHeight = dimensions[2],
-        characters = "AB",
-      })
-      :finish()
+    local job = H.bundledJob(controller, "atascii", {
+      cellWidth = dimensions[1],
+      cellHeight = dimensions[2],
+      characters = "AB",
+    })
     local sprite, layer = Model.create(job, 4, 3, true, "transparent")
     app.sprite, app.layer = sprite, layer
     Edit.insert(sprite, layer, 1, "AB", 0, 0, "#ffffffff", "#000000ff")
@@ -43,14 +41,11 @@ for _, dimensions in ipairs({ { 8, 8 }, { 8, 16 } }) do
     )
     layer.cels[1].image = image
     sprite:newFrame()
-    local alternateJob = controller.library
-      :job({ kind = "bundled", id = "bescii" }, {
-        pixelSize = 8,
-        cellWidth = dimensions[1],
-        cellHeight = dimensions[2],
-        characters = "AB",
-      })
-      :finish()
+    local alternateJob = H.bundledJob(controller, "bescii", {
+      cellWidth = dimensions[1],
+      cellHeight = dimensions[2],
+      characters = "AB",
+    })
     local alternateId = Profile.install(sprite, alternateJob, true)
     Edit.replaceCelFont(sprite, layer, 2, alternateId)
     Edit.insert(sprite, layer, 2, "B", 1, 0, "#ffffffff", "#00000000")
@@ -134,5 +129,5 @@ app.sprite = regular
 app.command.Rotate({ ui = false, target = "sprite", angle = 90 })
 assert(regular.width == 3 and regular.height == 2, "regular sprite rotation was changed")
 regular:close()
-print("PASS regular sprite rotation")
 controller:close()
+H.pass("rotate-canvas")

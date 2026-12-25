@@ -1,6 +1,7 @@
 -- Run in Aseprite batch mode with --script-param root=<repository>.
 local root = assert(app.params.root)
 package.path = root .. "/?.lua;" .. root .. "/?/init.lua;" .. package.path
+local H = require("tests.host.helpers.bootstrap")
 local U = require("src.core.util")
 local Import = require("src.document.portable_import")
 local Model = require("src.document.model")
@@ -18,10 +19,7 @@ for _, fixture in ipairs({
 }) do
   local result = Import.read(U.read(root .. fixture))
   assert(result.ok, result.error and result.error.message)
-  local job = controller.library:job(
-    { kind = "bundled", id = "atascii" },
-    { pixelSize = 8, cellWidth = 8, cellHeight = 8 }
-  )
+  local job = H.bundledJob(controller, "atascii")
   local jobs, substitutes = {}, {}
   for _, frame in ipairs(result.document.frames) do
     for _ in ipairs(frame.layers) do
@@ -54,15 +52,9 @@ end
 local fontVariants =
   Import.read(U.read(root .. "/tests/test-documents/font-variants.textmode.json"))
 assert(fontVariants.ok, fontVariants.error and fontVariants.error.message)
-local function bundledJob(id)
-  return controller.library:job(
-    { kind = "bundled", id = id },
-    { pixelSize = 8, cellWidth = 8, cellHeight = 8 }
-  )
-end
 local fontVariantPlan = Import.prepareImport(
   fontVariants.document,
-  { jobs = { bundledJob("atascii"), bundledJob("bescii") } },
+  { jobs = { H.bundledJob(controller, "atascii"), H.bundledJob(controller, "bescii") } },
   { mode = "new" }
 )
 assert(not fontVariantPlan.layerVariantsSplit and #fontVariantPlan.layerVariants == 1)
@@ -112,7 +104,7 @@ for _, longId in ipairs({ string.rep("a", 1024), string.rep("😀", 512) }) do
   end
   local longPlan = Import.prepareImport(
     fontVariants.document,
-    { jobs = { bundledJob("atascii"), bundledJob("bescii") } },
+    { jobs = { H.bundledJob(controller, "atascii"), H.bundledJob(controller, "bescii") } },
     { mode = "new" }
   )
   local longOutput = Import.commitImport(longPlan, { allowClipping = true })
@@ -137,9 +129,7 @@ end
 local allWarnings = Import.read(U.read(root .. "/tests/test-documents/all-warnings.textmode.json"))
 assert(allWarnings.ok, allWarnings.error and allWarnings.error.message)
 assert(allWarnings.warnings[1].code == "DOCUMENT_VERSION_MIGRATED")
-local warningJob = controller.library
-  :job({ kind = "bundled", id = "atascii" }, { pixelSize = 8, cellWidth = 4, cellHeight = 8 })
-  :finish()
+local warningJob = H.bundledJob(controller, "atascii", { cellWidth = 4 })
 local targetSprite, targetLayer = Model.create(warningJob, 1, 1, true, "black")
 app.activeSprite, app.layer = targetSprite, targetLayer
 local warningJobs = {}
@@ -176,23 +166,20 @@ local warningImport = Import.commitImport(warningPlan, {
 })
 assert(#warningImport.layers >= 2, "all-warnings should produce split variant layers")
 local StampState = require("src.document.stamp_state")
-local previousPrint, messages = print, {}
-print = function(message)
-  messages[#messages + 1] = tostring(message)
-end
-for _, importedLayer in ipairs(warningImport.layers) do
-  local state = assert(StampState.read(importedLayer), "imported layer is missing default stamps")
-  assert(state.primary and state.primary.glyph, "imported layer has no primary stamp")
-  app.layer = importedLayer
-  controller.drawing:invalidateStamps()
-  controller.drawing:ensureActive()
-  local snapshot = controller.drawing:snapshot()
-  assert(
-    not snapshot.missingPrimary and not snapshot.missingSecondary,
-    "imported layer reported missing stamps: " .. table.concat(messages, "; ")
-  )
-end
-print = previousPrint
+local messages = H.capturePrint(function(captured)
+  for _, importedLayer in ipairs(warningImport.layers) do
+    local state = assert(StampState.read(importedLayer), "imported layer is missing default stamps")
+    assert(state.primary and state.primary.glyph, "imported layer has no primary stamp")
+    app.layer = importedLayer
+    controller.drawing:invalidateStamps()
+    controller.drawing:ensureActive()
+    local snapshot = controller.drawing:snapshot()
+    assert(
+      not snapshot.missingPrimary and not snapshot.missingSecondary,
+      "imported layer reported missing stamps: " .. table.concat(captured, "; ")
+    )
+  end
+end)
 assert(#messages == 0, "imported layer emitted stamp warnings: " .. table.concat(messages, "; "))
 local oversized = Import.read(U.read(root .. "/tests/test-documents/oversized-cells.textmode.json"))
 assert(oversized.ok, oversized.error and oversized.error.message)
@@ -209,9 +196,7 @@ assert(
 targetSprite:close()
 
 -- Compact and formatted export files round-trip through the production read and staging paths.
-local roundTripJob = controller.library
-  :job({ kind = "bundled", id = "atascii" }, { pixelSize = 8, cellWidth = 8, cellHeight = 8 })
-  :finish()
+local roundTripJob = H.bundledJob(controller, "atascii")
 local animSprite, animLayer, animProfileId = Model.create(roundTripJob, 2, 2, true, "transparent")
 local animLayer2 = Model.addLayer(animSprite, animProfileId, "Overlay")
 animLayer.name, animLayer2.name = "Text 1", "Credits"
@@ -313,14 +298,6 @@ local function assertSameSupported(left, right, label)
   end
 end
 
-local tempPrefix = app.fs.joinPath(app.fs.tempPath, "asemode-portable-" .. tostring(Uuid()))
-local compactPath = tempPrefix .. ".textmode"
-local formattedPath = tempPrefix .. ".textmode.json"
-U.write(compactPath, compactExport.text)
-U.write(formattedPath, formattedExport.text)
-assert(U.read(compactPath) == compactExport.text)
-assert(U.read(formattedPath) == formattedExport.text)
-
 local function importFile(path, substitutes)
   local parsed = Import.read(U.read(path))
   assert(parsed.ok, parsed.error and parsed.error.message)
@@ -348,16 +325,25 @@ local function importFile(path, substitutes)
   return imported, parsed, reexported
 end
 
-for _, path in ipairs({ compactPath, formattedPath }) do
-  local imported, parsed, reexported = importFile(path, false)
-  assert(#parsed.warnings == 0, "4.2 export must not warn about migration")
-  assertSameSupported(
-    compactExport.document,
-    reexported.document,
-    "reimport " .. path:match("%.[^/]+$")
-  )
-  imported.sprite:close()
-end
+H.withTempFile("asemode-portable", ".textmode", function(compactPath)
+  H.withTempFile("asemode-portable", ".textmode.json", function(formattedPath)
+    U.write(compactPath, compactExport.text)
+    U.write(formattedPath, formattedExport.text)
+    assert(U.read(compactPath) == compactExport.text)
+    assert(U.read(formattedPath) == formattedExport.text)
+
+    for _, path in ipairs({ compactPath, formattedPath }) do
+      local imported, parsed, reexported = importFile(path, false)
+      assert(#parsed.warnings == 0, "4.2 export must not warn about migration")
+      assertSameSupported(
+        compactExport.document,
+        reexported.document,
+        "reimport " .. path:match("%.[^/]+$")
+      )
+      imported.sprite:close()
+    end
+  end)
+end)
 
 -- Different snapshot names collapse to the first explicit name on one native layer.
 local namedLayer = JSON.parse(JSON.stringify(firstLayers[1]))
@@ -537,16 +523,14 @@ local tooSmall = Import.read(compactExport.text, { maxBytes = 1 })
 assert(not tooSmall.ok and tooSmall.error.code == "LIMIT_EXCEEDED")
 local badDocument = JSON.parse(compactExport.text)
 badDocument.frames[1].layers[1].cells.rows[1][1].transform.invert = true
-local badPath = tempPrefix .. ".invalid.textmode"
-U.write(badPath, JSON.stringify(badDocument))
-local badNative = Import.read(U.read(badPath))
-assert(not badNative.ok and badNative.error.code == "UNSUPPORTED_CELL_TRANSFORM")
-assert(badNative.error.path:match("%.transform%.invert$"))
+H.withTempFile("asemode-portable", ".invalid.textmode", function(badPath)
+  U.write(badPath, JSON.stringify(badDocument))
+  local badNative = Import.read(U.read(badPath))
+  assert(not badNative.ok and badNative.error.code == "UNSUPPORTED_CELL_TRANSFORM")
+  assert(badNative.error.path:match("%.transform%.invert$"))
+end)
 assert(app.sprite == activeBefore, "rejected import changed the active sprite")
 
-os.remove(compactPath)
-os.remove(formattedPath)
-os.remove(badPath)
 animSprite:close()
 controller:close()
-print("PASS portable import preparation, commit, export, and compact .textmode round trips")
+H.pass("portable-import")

@@ -335,7 +335,7 @@ const driverInput = {
 	decode: cases,
 	encode: [{ name: 'asemode-4.2-roundtrip', document: encodeDocument }],
 };
-const child = spawnSync(process.env.LUA_BIN || 'lua', ['tests/pure/cases.lua'], {
+const child = spawnSync(process.env.LUA_BIN || 'lua', ['tests/pure/portable/parity_driver.lua'], {
 	cwd: root,
 	input: JSON.stringify(driverInput),
 	encoding: 'utf8',

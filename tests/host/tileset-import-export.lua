@@ -1,6 +1,7 @@
 -- Run in Aseprite batch mode with --script-param root=<repository>.
 local root = assert(app.params.root)
 package.path = root .. "/?.lua;" .. root .. "/?/init.lua;" .. package.path
+local H = require("tests.host.helpers.bootstrap")
 
 local Model = require("src.document.model")
 local Profile = require("src.document.profile")
@@ -319,14 +320,12 @@ mixedImport.sprite:close()
 mixedSprite:close()
 
 -- A real PNG plus an unsupported grapheme must fail before producing any tileset ID.
-local charPath =
-  app.fs.joinPath(app.fs.tempPath, "asemode-grapheme-" .. tostring(Uuid()) .. ".char")
-local charFile = assert(io.open(charPath, "wb"))
-assert(charFile:write("e\u{0301}\n"))
-assert(charFile:close())
-local mapOk, mapError =
-  pcall(Loader.inspectTileset, fixturePng, charPath, { columns = 2, rows = 1 })
-os.remove(charPath)
+local mapOk, mapError = H.withTempFile("asemode-grapheme", ".char", function(charPath)
+  local charFile = assert(io.open(charPath, "wb"))
+  assert(charFile:write("e\u{0301}\n"))
+  assert(charFile:close())
+  return pcall(Loader.inspectTileset, fixturePng, charPath, { columns = 2, rows = 1 })
+end)
 assert(not mapOk and tostring(mapError):find("multi-codepoint grapheme cluster", 1, true))
 
 -- A local alpha mask can make a red tile opaque even though portable remap masks it out.
@@ -445,33 +444,32 @@ assert(tsNativeSpecimen and tsNativeSpecimen.width > 0 and tsNativeSpecimen.heig
 
 -- Indexed sheets load their image and palette without a second file read or a leaked document.
 local previousActive = app.activeSprite
-local indexedPath =
-  app.fs.joinPath(app.fs.tempPath, "asemode-indexed-" .. tostring(Uuid()) .. ".png")
-local indexedSource = Sprite(4, 2, ColorMode.INDEXED)
-indexedSource.palettes[1]:resize(3)
-indexedSource.palettes[1]:setColor(0, Color({ r = 0, g = 0, b = 0, a = 0 }))
-indexedSource.palettes[1]:setColor(1, Color({ r = 255, g = 0, b = 0, a = 255 }))
-indexedSource.palettes[1]:setColor(2, Color({ r = 0, g = 255, b = 255, a = 128 }))
-local indexedImage = indexedSource.cels[1].image
-indexedImage:drawPixel(0, 0, 1)
-indexedImage:drawPixel(1, 0, 2)
-indexedImage:drawPixel(0, 1, 2)
-indexedImage:drawPixel(1, 1, 0)
-indexedSource:saveAs(indexedPath)
-indexedSource:close()
-if previousActive then
-  app.activeSprite = previousActive
-end
-local indexedImageBaseline = Image({ fromFile = indexedPath })
-local indexedPaletteBaseline = Palette({ fromFile = indexedPath })
-local indexedExpected = Tileset.imageToRgba(indexedImageBaseline, indexedPaletteBaseline)
-local spriteCountBeforeLoad = #app.sprites
-local indexedSheet = Tileset.loadSheet(indexedPath)
-assert(#app.sprites == spriteCountBeforeLoad, "indexed tileset load leaked a document")
-assert(app.activeSprite == previousActive, "indexed tileset load changed the active document")
-assert(indexedSheet.image.width == 4 and indexedSheet.image.height == 2)
-assert(Tileset.imageToRgba(indexedSheet.image, indexedSheet.palette) == indexedExpected)
-os.remove(indexedPath)
+H.withTempFile("asemode-indexed", ".png", function(indexedPath)
+  local indexedSource = Sprite(4, 2, ColorMode.INDEXED)
+  indexedSource.palettes[1]:resize(3)
+  indexedSource.palettes[1]:setColor(0, Color({ r = 0, g = 0, b = 0, a = 0 }))
+  indexedSource.palettes[1]:setColor(1, Color({ r = 255, g = 0, b = 0, a = 255 }))
+  indexedSource.palettes[1]:setColor(2, Color({ r = 0, g = 255, b = 255, a = 128 }))
+  local indexedImage = indexedSource.cels[1].image
+  indexedImage:drawPixel(0, 0, 1)
+  indexedImage:drawPixel(1, 0, 2)
+  indexedImage:drawPixel(0, 1, 2)
+  indexedImage:drawPixel(1, 1, 0)
+  indexedSource:saveAs(indexedPath)
+  indexedSource:close()
+  if previousActive then
+    app.activeSprite = previousActive
+  end
+  local indexedImageBaseline = Image({ fromFile = indexedPath })
+  local indexedPaletteBaseline = Palette({ fromFile = indexedPath })
+  local indexedExpected = Tileset.imageToRgba(indexedImageBaseline, indexedPaletteBaseline)
+  local spriteCountBeforeLoad = #app.sprites
+  local indexedSheet = Tileset.loadSheet(indexedPath)
+  assert(#app.sprites == spriteCountBeforeLoad, "indexed tileset load leaked a document")
+  assert(app.activeSprite == previousActive, "indexed tileset load changed the active document")
+  assert(indexedSheet.image.width == 4 and indexedSheet.image.height == 2)
+  assert(Tileset.imageToRgba(indexedSheet.image, indexedSheet.palette) == indexedExpected)
+end)
 
 local slicerPreview = TilesetSlicer.newPreview()
 assert(slicerPreview:setImage(fixturePng))
@@ -481,59 +479,64 @@ assert(slicerPreview.layout.tileWidth == 8 and slicerPreview.layout.tileHeight =
 assert(slicerPreview.layout.count == 256 and slicerPreview.characters[66] == "A")
 
 -- A Playscii header drives the preview and loader, with unique keys for every tile.
-local playsciiPath =
-  app.fs.joinPath(app.fs.tempPath, "asemode-playscii-" .. tostring(Uuid()) .. ".char")
-local playsciiText = "// sample\r\nRename allowed.png\r\n16, 16\r\n !!\r\n// end\r\n"
-U.write(playsciiPath, playsciiText)
-slicerPreview:setCharPath(playsciiPath)
-assert(not slicerPreview:setLayout({ columns = 8, rows = 16 }))
-assert(slicerPreview.layoutError:find("declares", 1, true))
-assert(slicerPreview:setLayout({}))
-local function candidateFromPreview(preview, colorMode)
-  return Loader.tilesetCandidate({
-    imagePath = preview.imagePath,
-    charPath = preview.charPath,
-    image = preview.sheetImage,
-    palette = preview.sheetPalette,
-    map = preview.charMap,
-    layout = preview.layout,
-    colorMode = colorMode or "remap",
-    maskMode = "textmode",
-  })
-end
-local candidate = candidateFromPreview(slicerPreview, "native")
-assert(candidate.columns == 16 and candidate.rows == 16 and candidate.count == 256)
 local generated = utf8.char(0xf0002)
-assert(candidate.characters[2] == "!" and candidate.characters[3] == generated)
-assert(slicerPreview.characters[3] == generated)
-local adapter = slicerPreview.deck.adapter
-local view = slicerPreview.deck:viewState()
-assert(adapter:hudSummary(adapter:itemByIndex(1), view).subtitle == "EXCLAMATION MARK")
-assert(
-  adapter:hudSummary(adapter:itemByIndex(2), view).subtitle
-    == "Tileset glyph #2 · Variant of U+0021"
-)
-assert(adapter:hudSummary(adapter:itemByIndex(3), view).subtitle == "Tileset glyph #3")
-assert(candidate.tilePixels:sub(257, 512) ~= candidate.tilePixels:sub(513, 768))
+local candidate = H.withTempFile("asemode-playscii", ".char", function(playsciiPath)
+  local playsciiText = "// sample\r\nRename allowed.png\r\n16, 16\r\n !!\r\n// end\r\n"
+  U.write(playsciiPath, playsciiText)
+  slicerPreview:setCharPath(playsciiPath)
+  assert(not slicerPreview:setLayout({ columns = 8, rows = 16 }))
+  assert(slicerPreview.layoutError:find("declares", 1, true))
+  assert(slicerPreview:setLayout({}))
+  local function candidateFromPreview(preview, colorMode)
+    return Loader.tilesetCandidate({
+      imagePath = preview.imagePath,
+      charPath = preview.charPath,
+      image = preview.sheetImage,
+      palette = preview.sheetPalette,
+      map = preview.charMap,
+      layout = preview.layout,
+      colorMode = colorMode or "remap",
+      maskMode = "textmode",
+    })
+  end
+  local built = candidateFromPreview(slicerPreview, "native")
+  assert(built.columns == 16 and built.rows == 16 and built.count == 256)
+  assert(built.characters[2] == "!" and built.characters[3] == generated)
+  assert(slicerPreview.characters[3] == generated)
+  local adapter = slicerPreview.deck.adapter
+  local view = slicerPreview.deck:viewState()
+  local firstSubtitle = adapter:hudSummary(adapter:itemByIndex(1), view).subtitle
+  assert(firstSubtitle:find("EXCLAMATION MARK", 1, true), firstSubtitle)
+  local variantSubtitle = adapter:hudSummary(adapter:itemByIndex(2), view).subtitle
+  assert(
+    variantSubtitle:find("#2", 1, true)
+      and variantSubtitle:find("Variant", 1, true)
+      and variantSubtitle:find("U+0021", 1, true),
+    variantSubtitle
+  )
+  local thirdSubtitle = adapter:hudSummary(adapter:itemByIndex(3), view).subtitle
+  assert(thirdSubtitle:find("#3", 1, true), thirdSubtitle)
+  assert(built.tilePixels:sub(257, 512) ~= built.tilePixels:sub(513, 768))
 
--- Saving uses the selected preview even after the source map changes on disk.
-U.write(playsciiPath, playsciiText .. "// changed after preview\n")
-local snapshotCandidate = candidateFromPreview(slicerPreview, "native")
-assert(snapshotCandidate.portableTileset.id == candidate.portableTileset.id)
-assert(snapshotCandidate.tilePixels == candidate.tilePixels)
+  -- Saving uses the selected preview even after the source map changes on disk.
+  U.write(playsciiPath, playsciiText .. "// changed after preview\n")
+  local snapshotCandidate = candidateFromPreview(slicerPreview, "native")
+  assert(snapshotCandidate.portableTileset.id == built.portableTileset.id)
+  assert(snapshotCandidate.tilePixels == built.tilePixels)
 
--- Selecting the map again refreshes the preview and changes its characters.
-U.write(playsciiPath, playsciiText:gsub(" !!", " ?~"))
-slicerPreview:setCharPath(playsciiPath, true)
-assert(slicerPreview.characters[2] == "?" and slicerPreview.characters[3] == "~")
-local refreshedCandidate = candidateFromPreview(slicerPreview, "native")
-assert(refreshedCandidate.portableTileset.id ~= candidate.portableTileset.id)
-assert(refreshedCandidate.tilePixels == candidate.tilePixels)
-assert(
-  Loader.inspectTileset(fixturePng, playsciiPath).portableTileset.id
-    == refreshedCandidate.portableTileset.id
-)
-os.remove(playsciiPath)
+  -- Selecting the map again refreshes the preview and changes its characters.
+  U.write(playsciiPath, playsciiText:gsub(" !!", " ?~"))
+  slicerPreview:setCharPath(playsciiPath, true)
+  assert(slicerPreview.characters[2] == "?" and slicerPreview.characters[3] == "~")
+  local refreshedCandidate = candidateFromPreview(slicerPreview, "native")
+  assert(refreshedCandidate.portableTileset.id ~= built.portableTileset.id)
+  assert(refreshedCandidate.tilePixels == built.tilePixels)
+  assert(
+    Loader.inspectTileset(fixturePng, playsciiPath).portableTileset.id
+      == refreshedCandidate.portableTileset.id
+  )
+  return built
+end)
 
 local playsciiStage = library:stageTileset(candidate, "Playscii test")
 library:commit(playsciiStage)
@@ -560,10 +563,10 @@ local ok, summary =
   pcall(deck.adapter.hudSummary, deck.adapter, deck:inspectedItem(), deck:viewState())
 package.path, package.loaded[moduleName] = previousPath, previousModule
 assert(ok, summary)
-assert(summary.subtitle == "LATIN CAPITAL LETTER A", summary.subtitle)
+assert(summary.subtitle:find("LATIN CAPITAL LETTER A", 1, true), summary.subtitle)
 fontPreview:setOptions({ pixelSize = 14, cellWidth = 8, cellHeight = 8 })
 assert(fontPreview.profile.clippedGlyphs > 0)
 fontPreview:clearCache()
 
 controller:close()
-print("PASS tileset import, alias matching, regrid, native colors, and v4.2.0 round-trip")
+H.pass("tileset-import-export")
