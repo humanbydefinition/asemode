@@ -1,10 +1,11 @@
 local U = require("src.core.util")
+local Base = require("src.document.base")
 local Model = require("src.document.model")
 local Profile = require("src.document.profile")
 local Validate = require("src.document.validate")
 local Repertoire = require("src.fonts.repertoire")
 local Loader = require("src.fonts.loader")
-local Metrics = require("src.core.metrics")
+local Metrics = require("src.fonts.metrics")
 local M = {}
 
 ---Calculate the grid column and row coordinates of a selection's top-left bounds.
@@ -16,25 +17,6 @@ local function origin(selection, geometry)
   local bounds = selection.bounds
   return (bounds.x - geometry.originX) // geometry.cellWidth,
     (bounds.y - geometry.originY) // geometry.cellHeight
-end
-
----Check whether a grid cell's on-canvas center lies inside the active selection.
----@param sprite Sprite Document containing the cell.
----@param geometry table Grid geometry.
----@param col integer Grid column index.
----@param row integer Grid row index.
----@param selection Selection Aseprite selection.
----@return boolean selected True when the cell center is contained in the selection.
-local function isGridCellSelected(sprite, geometry, col, row, selection)
-  local x = geometry.originX + col * geometry.cellWidth
-  local y = geometry.originY + row * geometry.cellHeight
-  local left, top = math.max(0, x), math.max(0, y)
-  local right = math.min(sprite.width, x + geometry.cellWidth)
-  local bottom = math.min(sprite.height, y + geometry.cellHeight)
-  return right > left
-    and bottom > top
-    and not selection.isEmpty
-    and selection:contains((left + right) // 2, (top + bottom) // 2)
 end
 
 ---Check whether any on-canvas pixel inside a grid cell is contained in the selection mask.
@@ -128,7 +110,15 @@ function M.copy(sprite, layer, frame, selection)
   local result = { col = col, row = row, cells = {} }
   for gy = firstRow, lastRow do
     for gx = firstCol, lastCol do
-      if isGridCellSelected(sprite, g, gx, gy, selection) then
+      if
+        Base.isCellSelected(
+          sprite,
+          g,
+          g.originX + gx * g.cellWidth,
+          g.originY + gy * g.cellHeight,
+          selection
+        )
+      then
         result.cells[#result.cells + 1] = readCell(gx, gy)
       end
     end

@@ -18,7 +18,7 @@ end
 ---Convert point contours to move/line/quadratic segment contours.
 ---@param pointContours table[] Contours of { x, y, on } points.
 ---@return table[] contours Segment contours.
-function M.pointContoursToSegments(pointContours)
+local function pointContoursToSegments(pointContours)
   local contours = {}
   for _, contour in ipairs(pointContours) do
     if #contour > 0 then
@@ -271,7 +271,7 @@ function M.attach(font, tables)
     local glyph = {
       glyphIndex = gid,
       advance = points.advance,
-      contours = M.pointContoursToSegments(points.contours),
+      contours = pointContoursToSegments(points.contours),
       pointContours = points.contours,
       points = points.points,
       xMin = points.xMin,
@@ -282,37 +282,6 @@ function M.attach(font, tables)
     self.glyphCache[gid] = glyph
     return glyph
   end
-end
-
----Parse and validate a TrueType ("glyf") font from binary data.
----CFF-flavored OpenType fonts are handled by src.fonts.parser.
----@param data string Font file bytes.
----@return table font Parsed font metrics and glyph accessors.
-function M.parse(data)
-  U.check(type(data) == "string" and #data <= 16 * 1024 * 1024, "Font exceeds the 16 MiB limit")
-  local signature = data:sub(1, 4)
-  U.check(
-    signature == "\0\1\0\0" or signature == "true",
-    "Use a static TrueType (.ttf) font. CFF OpenType fonts are loaded through the SFNT parser."
-  )
-  local tables = Sfnt.directory(data)
-  for _, tag in ipairs({ "fvar", "CFF2", "COLR", "CBDT", "sbix", "SVG " }) do
-    U.check(
-      not tables[tag],
-      "Unsupported font table: " .. tag .. "; use a static monochrome TrueType font"
-    )
-  end
-  for _, tag in ipairs({ "head", "maxp", "hhea", "hmtx", "loca", "glyf", "cmap" }) do
-    U.check(tables[tag], "Missing font table: " .. tag)
-  end
-  U.check(not tables["CFF "], "CFF outline fonts are loaded through the SFNT parser")
-  local font = { glyphCache = {} }
-  Sfnt.metrics(font, tables)
-  Sfnt.cmap(font, tables)
-  M.attach(font, tables)
-  font.outlineKind = "glyf"
-  Sfnt.attachCharacters(font)
-  return font
 end
 
 return M

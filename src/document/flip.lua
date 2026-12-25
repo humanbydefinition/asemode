@@ -2,6 +2,7 @@ local U = require("src.core.util")
 local Edit = require("src.document.edit")
 local Model = require("src.document.model")
 local Profile = require("src.document.profile")
+local Remap = require("src.document.remap")
 local Validate = require("src.document.validate")
 local M = {}
 
@@ -46,28 +47,13 @@ function M.apply(sprite, orientation)
             horizontal and sprite.width - before.x - before.width or before.x,
             horizontal and before.y or sprite.height - before.y - before.height
           )
-          Profile.bindCel(cel, before.profileId, item.id)
-        end
-      end
-    end
-    local remaps = {}
-    for _, item in ipairs(layers) do
-      for _, cel in ipairs(item.layer.cels) do
-        local before = item.cels[cel.frameNumber]
-        if before then
-          remaps[#remaps + 1] = {
-            layer = item.layer,
-            cel = cel,
-            sourceId = before.profileId,
-            targetId = before.profileId,
-          }
         end
       end
     end
     local flag = horizontal and app.pixelColor.TILE_XFLIP or app.pixelColor.TILE_YFLIP
-    Edit.remapCels(sprite, remaps, function(flags)
+    Remap.restoreAndRemapCels(sprite, layers, function(flags)
       return flags ~ flag
-    end)
+    end, Edit.remapCels)
     Profile.invalidate()
     Validate.requireValid(sprite)
   end)

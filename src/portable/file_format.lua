@@ -34,21 +34,6 @@ end
 
 M.DEFAULT = "textmode"
 
----List the supported export file choices in display order.
----@return AsemodeFileFormatChoice[] list File format choice descriptors.
-function M.choices()
-  local result = {}
-  for index, choice in ipairs(choices) do
-    result[index] = {
-      value = choice.value,
-      label = choice.label,
-      suffix = choice.suffix,
-      pretty = choice.pretty,
-    }
-  end
-  return result
-end
-
 ---Resolve an internal file format value.
 ---@param value string Internal format value.
 ---@return AsemodeFileFormatChoice choice Matching choice descriptor.

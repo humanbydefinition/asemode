@@ -1,19 +1,8 @@
 local U = require("src.core.util")
+local Base = require("src.document.base")
 local Profile = require("src.document.profile")
-local Model = require("src.document.model")
 local M = {}
-
----Resolve the active Profile module or test mock.
----@return table profile Active profile module.
-local function currentProfile()
-  return package.loaded["src.document.profile"] or Profile
-end
-
----Resolve the active Model module or test mock.
----@return table model Active model module.
-local function currentModel()
-  return package.loaded["src.document.model"] or Model
-end
+local pc = app.pixelColor
 
 ---Build a stable key for cel wrappers returned by Aseprite properties.
 ---@param cel Cel Target cel.
@@ -27,55 +16,79 @@ local function celKey(cel)
   return tostring(layerId) .. "\0" .. tostring(cel.frameNumber)
 end
 
----Visit all leaf layers in a sprite.
----@param sprite Sprite Document to inspect.
----@param visit fun(layer: Layer) Layer visitor.
-local function visitLayers(sprite, visit)
-  local model = currentModel()
-  if type(model.layers) == "function" then
-    for _, layer in ipairs(model.layers(sprite)) do
-      visit(layer)
+---Run a callback while guaranteeing restoration of app.sprite, app.layer, and app.frame.
+---@param fn fun(): any Callback to execute.
+---@return any result Callback return value.
+function M.withRestoredSite(fn)
+  local previousSprite, previousLayer, previousFrame = app.sprite, app.layer, app.frame
+  local ok, result = pcall(fn)
+  if previousSprite then
+    app.sprite = previousSprite
+    if previousLayer then
+      app.layer = previousLayer
     end
-    return
-  end
-  local function walk(layers)
-    for _, layer in ipairs(layers or {}) do
-      if layer.isGroup then
-        walk(layer.layers)
-      else
-        visit(layer)
-      end
+    if previousFrame then
+      app.frame = previousFrame
     end
   end
-  walk(sprite and sprite.layers)
+  if not ok then
+    error(result, 0)
+  end
+  return result
 end
 
----Unlink one cel before replacing a subset of its shared image.
+---Separate one cel from its linked peers using Aseprite's native UnlinkCel command.
 ---@param sprite Sprite Active document.
 ---@param cel Cel Cel to unlink.
-local function unlinkCel(sprite, cel)
+---@param message? string Error message on failure.
+function M.unlinkCel(sprite, cel, message)
   U.check(app and app.command and app.command.UnlinkCel, "Aseprite cannot unlink this cel")
   app.sprite, app.layer, app.frame = sprite, cel.layer, cel.frame
   local ok, result = pcall(function()
     return app.command.UnlinkCel()
   end)
-  U.check(ok and result ~= false, "Aseprite could not unlink a cel before remapping it")
+  U.check(ok and result ~= false, message or "Aseprite could not unlink a cel before remapping it")
 end
 
----Collect every cel that shares the supplied image with a managed cel.
----@param sprite Sprite Document containing the cel.
----@param imageId any Shared image identifier.
----@return Cel[] peers Cels that share the image identifier.
-local function peersFor(sprite, imageId)
-  local peers = {}
-  visitLayers(sprite, function(layer)
+---Count how many cels across all leaf layers share each cel.image.id.
+---@param sprite Sprite Document to scan.
+---@return table<any, integer> counts Peer counts keyed by image id.
+---@return table<any, Cel[]> peersByImage Lists of cels keyed by image id.
+function M.peerCounts(sprite)
+  local counts, peersByImage = {}, {}
+  for _, layer in ipairs(Base.layers(sprite)) do
     for _, cel in ipairs(layer.cels or {}) do
-      if cel.image.id == imageId then
-        peers[#peers + 1] = cel
+      local id = cel.image.id
+      counts[id] = (counts[id] or 0) + 1
+      local list = peersByImage[id]
+      if not list then
+        list = {}
+        peersByImage[id] = list
       end
+      list[#list + 1] = cel
     end
-  end)
-  return peers
+  end
+  return counts, peersByImage
+end
+
+---Build a remapped tilemap image from a source image and an index table.
+---@param source Image Source tilemap image.
+---@param tileMap table<integer, integer> Old-to-new tile index lookup.
+---@param missingMessage? string Error message when a used index is absent from tileMap.
+---@return Image image Remapped tilemap image.
+function M.mapTileImage(source, tileMap, missingMessage)
+  local image = Image(source.width, source.height, ColorMode.TILEMAP)
+  for pixel in source:pixels() do
+    local value = pixel()
+    local index, flags = pc.tileI(value), pc.tileF(value)
+    if index > 0 then
+      local replacement = tileMap[index]
+      U.check(replacement, missingMessage or "An Asemode cel references a missing paint tile")
+      value = pc.tile(replacement, flags)
+    end
+    image:drawPixel(pixel.x, pixel.y, value)
+  end
+  return image
 end
 
 ---Remap tile values for selected cels while preserving safe linked groups.
@@ -83,7 +96,6 @@ end
 ---@param descriptors table[] Items `{ layer, cel, sourceId, targetId }`.
 ---@param flagsTransform? fun(flags: integer): integer Tile orientation transform.
 function M.cels(sprite, descriptors, flagsTransform)
-  local profile = currentProfile()
   local groups, selected = {}, {}
   for _, item in ipairs(descriptors) do
     local cel = item.cel or item.layer:cel(item.frameNumber)
@@ -108,8 +120,9 @@ function M.cels(sprite, descriptors, flagsTransform)
     }
   end
 
-  local previousSprite, previousLayer, previousFrame = app.sprite, app.layer, app.frame
-  local ok, problem = pcall(function()
+  local _, peersByImage = M.peerCounts(sprite)
+
+  M.withRestoredSite(function()
     local translations = {}
     ---Translate one tilemap image into a target profile's shared paint tileset.
     ---@param item table Cel remap item.
@@ -125,13 +138,13 @@ function M.cels(sprite, descriptors, flagsTransform)
       for pixel in image:pixels() do
         local value = pixel()
         if value ~= 0 and not values[value] then
-          local meta, flags = profile.decode(item.layer, value)
+          local meta, flags = Profile.decode(item.layer, value)
           if meta then
             U.check(
               not meta.fontProfileId or meta.fontProfileId == item.sourceId,
               "A cel contains a tile from a different font profile"
             )
-            values[value] = profile.orientedTile(
+            values[value] = Profile.orientedTile(
               sprite,
               item.targetId,
               meta.glyphKey,
@@ -149,9 +162,8 @@ function M.cels(sprite, descriptors, flagsTransform)
     end
 
     for _, group in pairs(groups) do
-      local peers = peersFor(sprite, group.imageId)
+      local peers = peersByImage[group.imageId] or {}
       if #peers == 0 then
-        peers = {}
         for _, item in ipairs(group.items) do
           peers[#peers + 1] = item.cel
         end
@@ -178,7 +190,7 @@ function M.cels(sprite, descriptors, flagsTransform)
       else
         if #peers > 1 then
           for _, item in ipairs(group.items) do
-            unlinkCel(sprite, item.cel)
+            M.unlinkCel(sprite, item.cel)
           end
         end
         for _, item in ipairs(group.items) do
@@ -187,18 +199,6 @@ function M.cels(sprite, descriptors, flagsTransform)
       end
     end
   end)
-  if previousSprite then
-    app.sprite = previousSprite
-    if previousLayer then
-      app.layer = previousLayer
-    end
-    if previousFrame then
-      app.frame = previousFrame
-    end
-  end
-  if not ok then
-    error(problem, 0)
-  end
 end
 
 ---Adapt layer remaps to the cel-granular operation.
@@ -206,23 +206,42 @@ end
 ---@param layers table[] Items `{ layer, id, targetId }`.
 ---@param flagsTransform? fun(flags: integer): integer Tile orientation transform.
 function M.layers(sprite, layers, flagsTransform)
-  local model = currentModel()
   local descriptors = {}
   for _, item in ipairs(layers) do
     for _, cel in ipairs(item.layer.cels) do
-      local sourceId = item.id
-      if type(model.celProfileId) == "function" then
-        sourceId = model.celProfileId(sprite, item.layer, cel)
-      end
       descriptors[#descriptors + 1] = {
         layer = item.layer,
         cel = cel,
-        sourceId = sourceId,
+        sourceId = Base.celProfileId(sprite, item.layer, cel),
         targetId = item.targetId,
       }
     end
   end
   M.cels(sprite, descriptors, flagsTransform)
+end
+
+---Restore saved cel profiles after a native canvas transform and remap tile orientations.
+---@param sprite Sprite Active sprite.
+---@param layers table[] Layer snapshots `{ layer, id, cels = { [frameNumber] = { profileId } } }`.
+---@param flagsTransform fun(flags: integer): integer Tile orientation transform.
+---@param remapFn? fun(sprite: Sprite, descriptors: table[], flagsTransform: fun(flags: integer): integer) Optional remap implementation.
+function M.restoreAndRemapCels(sprite, layers, flagsTransform, remapFn)
+  local remaps = {}
+  for _, item in ipairs(layers) do
+    for _, cel in ipairs(item.layer.cels) do
+      local before = item.cels[cel.frameNumber]
+      if before then
+        Profile.bindCel(cel, before.profileId, item.id)
+        remaps[#remaps + 1] = {
+          layer = item.layer,
+          cel = cel,
+          sourceId = before.profileId,
+          targetId = before.profileId,
+        }
+      end
+    end
+  end
+  (remapFn or M.cels)(sprite, remaps, flagsTransform)
 end
 
 return M

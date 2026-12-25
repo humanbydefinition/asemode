@@ -1,5 +1,5 @@
 local U = require("src.core.util")
-local JSON = require("src.portable.json")
+local JSON = require("src.core.json")
 local Codec = require("src.portable.codec")
 local Model = require("src.document.model")
 local Profile = require("src.document.profile")
@@ -54,28 +54,9 @@ function M.export(sprite, layer, frame, options)
     end
   end
   local assignedIds = {}
-  -- The codec counts astral code points double toward the 1024 limit.
-  local function truncateId(value, budget)
-    local positions, codepoints = {}, {}
-    for position, codepoint in utf8.codes(value) do
-      positions[#positions + 1] = position
-      codepoints[#codepoints + 1] = codepoint
-    end
-    local used, parts = 0, {}
-    for index, codepoint in ipairs(codepoints) do
-      local units = codepoint > 0xFFFF and 2 or 1
-      if used + units > budget then
-        break
-      end
-      used = used + units
-      local stop = (positions[index + 1] or (#value + 1)) - 1
-      parts[#parts + 1] = value:sub(positions[index], stop)
-    end
-    return table.concat(parts)
-  end
   local function variantId(baseId, suffix)
     local tail = "-" .. suffix
-    return truncateId(baseId, 1024 - #tail) .. tail
+    return Codec.truncateUtf16(baseId, 1024 - #tail) .. tail
   end
   for _, source in ipairs(layers) do
     if not exportIds[source] then
@@ -227,9 +208,7 @@ function M.export(sprite, layer, frame, options)
         if type(source.name) == "string" and source.name ~= "" then
           output.name = source.name
         end
-        local profileId = entry.profileId
-          or (Model.celProfileId and Model.celProfileId(sprite, source, cel))
-          or Model.meta(source).fontProfileId
+        local profileId = entry.profileId or Model.celProfileId(sprite, source, cel)
         local profile = Profile.index(sprite, profileId).profile
         local reference, refKind =
           Loader.reference(profile, options.resolveFont, options.checkpoint)

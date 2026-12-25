@@ -1,18 +1,13 @@
 local U = require("src.core.util")
 local Binary = require("src.core.binary")
+local Json = require("src.core.json")
 local Names = require("src.fonts.names")
 local Bundled = require("src.fonts.bundled")
-local okBundledTs, BundledTilesets = pcall(require, "src.fonts.bundled_tilesets")
-if not okBundledTs then
-  BundledTilesets = {}
-end
 local Loader = require("src.fonts.loader")
+local BundledTilesets = Loader.bundledTilesets
 local Identity = require("src.fonts.identity")
 local Resources = require("src.fonts.resources")
-local okTsRes, TilesetResources = pcall(require, "src.fonts.tileset_resources")
-if not okTsRes then
-  TilesetResources = {}
-end
+local TilesetResources = Loader.tilesetResources
 local Parser = require("src.fonts.parser")
 local Tileset = require("src.fonts.tileset")
 local Charmap = require("src.fonts.charmap")
@@ -167,10 +162,6 @@ function M.new(preferences)
             or r.defaultMaskMode == "alpha",
           "Invalid user tileset mask mode"
         )
-        -- Aseprite's JSON decoder returns numbers as floats.
-        r.tileWidth, r.tileHeight, r.count =
-          math.tointeger(tw), math.tointeger(th), math.tointeger(cnt)
-        r.columns, r.rows = math.tointeger(columns), math.tointeger(rows)
         count, total = count + 1, total + r.encodedLength
       end
     end
@@ -186,7 +177,7 @@ function M.new(preferences)
         type(raw) == "string" and #raw <= 48 * 1024 * 1024,
         "Invalid user font library payload"
       )
-      local payload = U.decode(raw)
+      local payload = Json.parse(raw)
       validate(payload)
       self.records = payload.fonts
       self.tilesetRecords = payload.tilesets or {}
@@ -337,8 +328,7 @@ function M.new(preferences)
         if curated then
           resource.author = curated
         else
-          local parser = package.loaded["src.fonts.parser"] or Parser
-          resource.author = parser.parse(resource.bytes).designer
+          resource.author = Parser.parse(resource.bytes).designer
         end
         resource.authorResolved = true
       end
@@ -349,9 +339,18 @@ function M.new(preferences)
 
   local function encodePayload(fontRecords, tilesetRecords)
     if next(tilesetRecords) ~= nil then
-      return json.encode({ schemaVersion = 2, fonts = fontRecords, tilesets = tilesetRecords })
+      local encodedTilesets = {}
+      for id, record in pairs(tilesetRecords) do
+        local copy = U.copy(record)
+        copy.characters = Json.array(copy.characters)
+        encodedTilesets[id] = copy
+      end
+      return Json.stringify(
+        { schemaVersion = 2, fonts = fontRecords, tilesets = encodedTilesets },
+        { pretty = false }
+      )
     end
-    return json.encode({ schemaVersion = 1, fonts = fontRecords })
+    return Json.stringify({ schemaVersion = 1, fonts = fontRecords }, { pretty = false })
   end
 
   ---Prepare a user font library update without persisting it.
@@ -645,24 +644,38 @@ function M.new(preferences)
     end
   end
 
+  ---Build one installed bundled or user-overridden font entry.
+  ---@param r table Bundled font registry entry.
+  ---@return table? entry Catalog/about entry, or nil when not installed.
+  ---@return string? matchedUserId Matched user font ID, if overridden.
+  local function resolveBundledFont(r)
+    local userId, saved = self:matchingUser(r)
+    if saved then
+      local e = U.copy(r)
+      e.assetKind = "sfnt"
+      e.kind, e.id, e.name = "user", userId, saved.displayName
+      e.sha256, e.available, e.userId = saved.sha256, true, userId
+      if saved.filename and saved.filename ~= "" then
+        e.file = saved.filename
+      end
+      e.outlineKind = sfntOutlineKind(saved.base64)
+      return e, userId
+    elseif bundledFontInstalled(r) then
+      local e = U.copy(r)
+      e.kind = "bundled"
+      e.assetKind = "sfnt"
+      e.label = e.name
+      return e, nil
+    end
+  end
+
   ---List installed bundled fonts with matching saved user fonts applied.
   ---@return table[] entries Installed bundled font entries.
   function self:installedBundledFonts()
     local entries = {}
     for _, r in ipairs(Bundled) do
-      local userId, saved = self:matchingUser(r)
-      if saved then
-        local e = U.copy(r)
-        e.kind, e.id, e.name = "user", userId, saved.displayName
-        e.sha256, e.available, e.userId = saved.sha256, true, userId
-        if saved.filename and saved.filename ~= "" then
-          e.file = saved.filename
-        end
-        e.outlineKind = sfntOutlineKind(saved.base64)
-        entries[#entries + 1] = e
-      elseif bundledFontInstalled(r) then
-        local e = U.copy(r)
-        e.kind = "bundled"
+      local e = resolveBundledFont(r)
+      if e then
         entries[#entries + 1] = e
       end
     end
@@ -674,23 +687,11 @@ function M.new(preferences)
   function self:catalog()
     local entries, users, matched = {}, {}, {}
     for _, r in ipairs(Bundled) do
-      local userId, saved = self:matchingUser(r)
-      if saved then
-        local e = U.copy(r)
-        e.assetKind = "sfnt"
-        e.kind, e.id, e.name = "user", userId, saved.displayName
-        e.sha256, e.available = saved.sha256, true
-        if saved.filename and saved.filename ~= "" then
-          e.file = saved.filename
+      local e, userId = resolveBundledFont(r)
+      if e then
+        if userId then
+          matched[userId] = true
         end
-        e.outlineKind = sfntOutlineKind(saved.base64)
-        matched[userId] = true
-        entries[#entries + 1] = e
-      elseif bundledFontInstalled(r) then
-        local e = U.copy(r)
-        e.kind = "bundled"
-        e.assetKind = "sfnt"
-        e.label = e.name
         entries[#entries + 1] = e
       end
     end

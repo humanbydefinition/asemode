@@ -57,54 +57,6 @@ function M.mask(glyph, profile)
         end
       end
       gc:closePath()
-    elseif #contour > 0 then
-      -- Legacy point contours: { x, y, on } with implied on-curve points.
-      local expanded = {}
-      for i, p in ipairs(contour) do
-        expanded[#expanded + 1] = p
-        local nextP = contour[i % #contour + 1]
-        if not p.on and not nextP.on then
-          expanded[#expanded + 1] = { x = (p.x + nextP.x) / 2, y = (p.y + nextP.y) / 2, on = true }
-        end
-      end
-      local start = 1
-      while start <= #expanded and not expanded[start].on do
-        start = start + 1
-      end
-      if start <= #expanded then
-        local ordered = {}
-        for j = 0, #expanded - 1 do
-          ordered[#ordered + 1] = expanded[(start + j - 1) % #expanded + 1]
-        end
-        ordered[#ordered + 1] = ordered[1]
-        local current = ordered[1]
-        gc:moveTo(point(current.x, current.y))
-        local i = 2
-        while i <= #ordered do
-          local p = ordered[i]
-          if p.on then
-            gc:lineTo(point(p.x, p.y))
-            current = p
-            i = i + 1
-          else
-            local finish = ordered[i + 1]
-            local x0, y0 = point(current.x, current.y)
-            local qx, qy = point(p.x, p.y)
-            local x1, y1 = point(finish.x, finish.y)
-            gc:cubicTo(
-              x0 + (qx - x0) * 2 / 3,
-              y0 + (qy - y0) * 2 / 3,
-              x1 + (qx - x1) * 2 / 3,
-              y1 + (qy - y1) * 2 / 3,
-              x1,
-              y1
-            )
-            current = finish
-            i = i + 2
-          end
-        end
-        gc:closePath()
-      end
     end
   end
   gc:fill()

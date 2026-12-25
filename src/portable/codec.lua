@@ -1,4 +1,4 @@
-local JSON = require("src.portable.json")
+local JSON = require("src.core.json")
 local M = { format = "textmode.document", version = "4.2.0", maxBytes = 64 * 1024 * 1024 }
 local SAFE = 9007199254740991
 local defaults = {
@@ -96,6 +96,29 @@ end
 local function boolean(value, path)
   need(type(value) == "boolean", "Expected a boolean", path)
   return value
+end
+
+---Truncate a UTF-8 string to at most `budget` UTF-16 code units.
+---@param value string Valid UTF-8 string.
+---@param budget integer Maximum UTF-16 code units to keep.
+---@return string truncated Truncated UTF-8 string.
+function M.truncateUtf16(value, budget)
+  local positions, codepoints = {}, {}
+  for position, codepoint in utf8.codes(value) do
+    positions[#positions + 1] = position
+    codepoints[#codepoints + 1] = codepoint
+  end
+  local used, parts = 0, {}
+  for index, codepoint in ipairs(codepoints) do
+    local units = codepoint > 0xFFFF and 2 or 1
+    if used + units > budget then
+      break
+    end
+    used = used + units
+    local stop = (positions[index + 1] or (#value + 1)) - 1
+    parts[#parts + 1] = value:sub(positions[index], stop)
+  end
+  return table.concat(parts)
 end
 
 ---Validate that a value is non-empty UTF-8 text within length limits.
@@ -445,68 +468,69 @@ local function canonical(root, budget, checkpoint, recoverFont)
       if includeName and value.name ~= nil then
         layer.name = checkWellFormedDisplayName(value.name, path .. ".name")
       end
-      if value.font ~= nil then
-        local sourceFont = record(value.font, path .. ".font")
-        local rawId = sourceFont.id
+      ---Validate a portable font or tileset reference object with optional recovery.
+      ---@param source table Raw reference record.
+      ---@param refPath string JSON path to the reference object.
+      ---@param kind 'font'|'tileset' Asset kind.
+      ---@param expectedLen integer Exact identity string length.
+      ---@param pattern string Lua pattern matching a valid identity.
+      ---@param expectedLabel string Error suffix for invalid identity.
+      ---@return table? ref Validated reference, or nil if recovered.
+      local function parseAssetRef(source, refPath, kind, expectedLen, pattern, expectedLabel)
+        local rawId = source.id
+        local validId = type(rawId) == "string" and #rawId == expectedLen and rawId:match(pattern)
         local recoverable = recoverFont
           and type(rawId) == "string"
           and #rawId <= 4096
-          and not (#rawId == 79 and rawId:match("^sfnt%-v1%-sha256:[0-9a-f]+$"))
+          and not validId
         local id
         if not recoverable then
-          id = text(rawId, path .. ".font.id", 79)
-          need(
-            #id == 79 and id:match("^sfnt%-v1%-sha256:[0-9a-f]+$"),
-            "Expected a complete sfnt-v1-sha256 identity",
-            path .. ".font.id"
-          )
+          id = text(rawId, refPath .. ".id", expectedLen)
+          need(validId, expectedLabel, refPath .. ".id")
         end
         local name
-        if sourceFont.name ~= nil then
-          name = checkWellFormedDisplayName(sourceFont.name, path .. ".font.name")
+        if source.name ~= nil then
+          name = checkWellFormedDisplayName(source.name, refPath .. ".name")
+        end
+        local colorMode
+        if kind == "tileset" then
+          colorMode = "remap"
+          if source.colorMode ~= nil then
+            local rawMode = text(source.colorMode, refPath .. ".colorMode", 32)
+            need(
+              rawMode == "remap" or rawMode == "native",
+              'Expected tileset colorMode to be "remap" or "native"',
+              refPath .. ".colorMode"
+            )
+            colorMode = rawMode
+          end
         end
         if recoverable then
-          recoverFont(rawId, sourceIndex, name, "font")
-        else
-          layer.font = { id = id, name = name }
+          recoverFont(rawId, sourceIndex, name, kind)
+          return nil
         end
+        return { id = id, name = name, colorMode = colorMode }
+      end
+      if value.font ~= nil then
+        layer.font = parseAssetRef(
+          record(value.font, path .. ".font"),
+          path .. ".font",
+          "font",
+          79,
+          "^sfnt%-v1%-sha256:[0-9a-f]+$",
+          "Expected a complete sfnt-v1-sha256 identity"
+        )
       end
       if includeTileset and value.tileset ~= nil then
         need(value.font == nil, "A layer cannot specify both font and tileset", path .. ".tileset")
-        local sourceTileset = record(value.tileset, path .. ".tileset")
-        local rawId = sourceTileset.id
-        local recoverable = recoverFont
-          and type(rawId) == "string"
-          and #rawId <= 4096
-          and not (#rawId == 82 and rawId:match("^tileset%-v1%-sha256:[0-9a-f]+$"))
-        local id
-        if not recoverable then
-          id = text(rawId, path .. ".tileset.id", 82)
-          need(
-            #id == 82 and id:match("^tileset%-v1%-sha256:[0-9a-f]+$"),
-            "Expected a complete tileset-v1-sha256 identity",
-            path .. ".tileset.id"
-          )
-        end
-        local name
-        if sourceTileset.name ~= nil then
-          name = checkWellFormedDisplayName(sourceTileset.name, path .. ".tileset.name")
-        end
-        local colorMode = "remap"
-        if sourceTileset.colorMode ~= nil then
-          local rawMode = text(sourceTileset.colorMode, path .. ".tileset.colorMode", 32)
-          need(
-            rawMode == "remap" or rawMode == "native",
-            'Expected tileset colorMode to be "remap" or "native"',
-            path .. ".tileset.colorMode"
-          )
-          colorMode = rawMode
-        end
-        if recoverable then
-          recoverFont(rawId, sourceIndex, name, "tileset")
-        else
-          layer.tileset = { id = id, name = name, colorMode = colorMode }
-        end
+        layer.tileset = parseAssetRef(
+          record(value.tileset, path .. ".tileset"),
+          path .. ".tileset",
+          "tileset",
+          82,
+          "^tileset%-v1%-sha256:[0-9a-f]+$",
+          "Expected a complete tileset-v1-sha256 identity"
+        )
       end
       local collection = record(value.cells, path .. ".cells")
       need(type(collection.encoding) == "string", "Expected a string", path .. ".cells.encoding")

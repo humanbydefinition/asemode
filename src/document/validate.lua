@@ -1,6 +1,5 @@
 local U = require("src.core.util")
 local Base = require("src.document.base")
-local Model = require("src.document.model")
 local Profile = require("src.document.profile")
 local Repertoire = require("src.fonts.repertoire")
 local Transforms = require("src.document.transforms")
@@ -30,13 +29,13 @@ local function run(sprite, onlyLayer, options, context)
     issue("Unsupported or missing Asemode schema version")
     return issues
   end
-  local ok, geometry = pcall(Model.geometry, sprite)
+  local ok, geometry = pcall(Base.geometry, sprite)
   if not ok then
     issue(tostring(geometry))
     return issues
   end
   local w, h = geometry.cellWidth, geometry.cellHeight
-  local covered, coverageError = pcall(Model.coverage, sprite, geometry)
+  local covered, coverageError = pcall(Base.coverage, sprite, geometry)
   if not covered then
     issue(tostring(coverageError))
   end
@@ -65,12 +64,12 @@ local function run(sprite, onlyLayer, options, context)
   local selectedIds, requiredTiles, requiredGlyphs = {}, {}, {}
   if onlyLayer then
     if scopedResources then
-      local id = Model.celProfileId(sprite, onlyLayer, frameNumber)
+      local id = Base.celProfileId(sprite, onlyLayer, frameNumber)
       if id then
         selectedIds[id] = true
       end
     else
-      selectedIds = Model.layerProfiles(sprite, onlyLayer)
+      selectedIds = Base.layerProfiles(sprite, onlyLayer)
     end
   else
     for _, entry in ipairs(entries) do
@@ -85,11 +84,11 @@ local function run(sprite, onlyLayer, options, context)
         if tileIndex > 0 then
           requiredTiles[tileIndex] = true
           local tile = onlyLayer.tileset:tile(tileIndex)
-          local tileMeta = tile and Model.meta(tile)
+          local tileMeta = tile and Base.meta(tile)
           if tileMeta and tileMeta.glyphKey then
             local profileId = tileMeta.fontProfileId
-              or Model.meta(onlyLayer.tileset).fontProfileId
-              or Model.meta(onlyLayer).fontProfileId
+              or Base.meta(onlyLayer.tileset).fontProfileId
+              or Base.meta(onlyLayer).fontProfileId
             requiredGlyphs[profileId] = requiredGlyphs[profileId] or {}
             requiredGlyphs[profileId][tileMeta.glyphKey] = true
           end
@@ -140,7 +139,7 @@ local function run(sprite, onlyLayer, options, context)
     if not tile then
       return "Tile reference is out of range"
     end
-    local meta = Model.meta(tile)
+    local meta = Base.meta(tile)
     local cacheKey = role .. "\0" .. tostring(profileId) .. "\0" .. tostring(tileIndex)
     local tileCache
     if context then
@@ -207,7 +206,7 @@ local function run(sprite, onlyLayer, options, context)
         if tileIndex % 32 == 0 and options.checkpoint then
           options.checkpoint()
         end
-        local meta = Model.meta(masks:tile(tileIndex))
+        local meta = Base.meta(masks:tile(tileIndex))
         if
           not scopedResources
           or (requiredGlyphs[profileId] and requiredGlyphs[profileId][meta.glyphKey])
@@ -240,10 +239,10 @@ local function run(sprite, onlyLayer, options, context)
     end
   end
 
-  local sharedPaint = version == 2 and Model.sharedPaintTileset(sprite) or nil
+  local sharedPaint = version == 2 and Base.sharedPaintTileset(sprite) or nil
   local sharedCount = 0
   for _, tileset in ipairs(sprite.tilesets) do
-    local meta = Model.meta(tileset)
+    local meta = Base.meta(tileset)
     if meta.role == "paint" then
       if version == 2 and meta.schemaVersion == 2 then
         sharedCount = sharedCount + 1
@@ -255,8 +254,8 @@ local function run(sprite, onlyLayer, options, context)
     end
   end
   local managedCount = 0
-  for _, layer in ipairs(Model.layers(sprite)) do
-    local layerMeta = Model.meta(layer)
+  for _, layer in ipairs(Base.layers(sprite)) do
+    local layerMeta = Base.meta(layer)
     local marked = layer.sprite == sprite and Base.supportedSchema(layerMeta.schemaVersion)
     if marked and not layer.isTilemap then
       issue("Managed text layer is no longer a tilemap", layer)
@@ -278,7 +277,7 @@ local function run(sprite, onlyLayer, options, context)
         issue("Layer is not bound to the shared paint tileset", layer)
       end
     elseif layer.isTilemap then
-      local binding = Model.meta(layer.tileset)
+      local binding = Base.meta(layer.tileset)
       if
         Base.supportedSchema(binding.schemaVersion)
         and (binding.role == "paint" or binding.role == "masks")
@@ -304,7 +303,7 @@ local function run(sprite, onlyLayer, options, context)
     for tileIndex = 1, #sharedPaint - 1 do
       if not scopedResources or requiredTiles[tileIndex] then
         local tile = sharedPaint:tile(tileIndex)
-        local tileMeta = Model.meta(tile)
+        local tileMeta = Base.meta(tile)
         local profileId = tileMeta.fontProfileId
         local good, index = false, nil
         if profileId then
@@ -325,11 +324,11 @@ local function run(sprite, onlyLayer, options, context)
   end
 
   local seenImages = {}
-  for _, layer in ipairs(Model.layers(sprite)) do
-    if Model.layerManaged(layer) then
-      local layerMeta = Model.meta(layer)
+  for _, layer in ipairs(Base.layers(sprite)) do
+    if Base.layerManaged(layer) then
+      local layerMeta = Base.meta(layer)
       for _, cel in ipairs(layer.cels) do
-        local celId = Model.celProfileId(sprite, layer, cel)
+        local celId = Base.celProfileId(sprite, layer, cel)
         local existing = seenImages[cel.image.id]
         if existing and existing.profileId ~= celId then
           issue("Linked cels use different font profiles in frame " .. cel.frameNumber, layer)
@@ -340,17 +339,17 @@ local function run(sprite, onlyLayer, options, context)
     end
   end
 
-  for _, layer in ipairs(Model.layers(sprite)) do
-    if Model.layerManaged(layer) and (not onlyLayer or layer == onlyLayer) then
-      local defaultId = Model.meta(layer).fontProfileId
+  for _, layer in ipairs(Base.layers(sprite)) do
+    if Base.layerManaged(layer) and (not onlyLayer or layer == onlyLayer) then
+      local defaultId = Base.meta(layer).fontProfileId
       for _, cel in ipairs(layer.cels) do
         if not frameNumber or cel.frameNumber == frameNumber then
-          local celId = Model.celProfileId(sprite, layer, cel)
-          if type(Model.meta(cel).fontProfileId) == "string" and not entriesById[celId] then
+          local celId = Base.celProfileId(sprite, layer, cel)
+          if type(Base.meta(cel).fontProfileId) == "string" and not entriesById[celId] then
             issue("Unknown cel font profile in frame " .. cel.frameNumber, layer)
           elseif
-            Model.meta(cel).fontProfileId ~= nil
-            and type(Model.meta(cel).fontProfileId) ~= "string"
+            Base.meta(cel).fontProfileId ~= nil
+            and type(Base.meta(cel).fontProfileId) ~= "string"
           then
             issue("Invalid cel font profile in frame " .. cel.frameNumber, layer)
           elseif not entriesById[celId] then
@@ -365,7 +364,7 @@ local function run(sprite, onlyLayer, options, context)
           if cel.image.colorMode ~= ColorMode.TILEMAP then
             issue("Cel is no longer a tilemap", layer)
           else
-            local baseCol, baseRow = Model.celOrigin(cel, geometry)
+            local baseCol, baseRow = Base.celOrigin(cel, geometry)
             for pixel in cel.image:pixels() do
               if pixel.x == 0 and options.checkpoint then
                 options.checkpoint()
@@ -374,9 +373,9 @@ local function run(sprite, onlyLayer, options, context)
               local tileIndex, flags = pc.tileI(value), pc.tileF(value)
               if tileIndex > 0 then
                 local tile = layer.tileset:tile(tileIndex)
-                local tileMeta = tile and Model.meta(tile)
+                local tileMeta = tile and Base.meta(tile)
                 local tileProfileId = version == 2 and tileMeta and tileMeta.fontProfileId
-                  or Model.meta(layer.tileset).fontProfileId
+                  or Base.meta(layer.tileset).fontProfileId
                 local col, row = baseCol + pixel.x, baseRow + pixel.y
                 if not tile or not tileMeta or not tileMeta.glyphKey or tileProfileId ~= celId then
                   local label = version == 1 and "Foreign tile" or "Foreign font tile"
