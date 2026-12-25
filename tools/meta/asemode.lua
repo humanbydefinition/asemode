@@ -2,18 +2,32 @@
 -- Describes values at module interfaces. These annotations are never loaded at runtime.
 ---@class AsemodeFontSource
 ---@field kind 'bundled'|'user'|'file'
+---@field assetKind? 'sfnt'|'tileset'
 ---@field id? string
 ---@field path? string
+---@field charPath? string
 ---@field sha256? string
+---@field tilesetId? string
 
 ---@class AsemodeFontProfile
----@field kind 'truetype'|'bitmap'
+---@field kind 'truetype'|'bitmap'|'tileset'
 ---@field outlineKind? 'glyf'|'cff'
+---@field colorMode? 'remap'|'native'
+---@field maskMode? 'textmode'|'luminance'|'alpha'
 ---@field name string
 ---@field source? AsemodeFontSource
 ---@field cellWidth integer
 ---@field cellHeight integer
+---@field naturalWidth? integer
+---@field naturalHeight? integer
+---@field tileWidth? integer
+---@field tileHeight? integer
+---@field columns? integer
+---@field rows? integer
+---@field count? integer
 ---@field clippedGlyphs integer
+---@field portableFont? table
+---@field portableTileset? table
 
 ---@class AsemodeFontJob
 ---@field profile AsemodeFontProfile
@@ -47,6 +61,7 @@
 ---@field layers table[] Staged data; owned by the import operation until commit or cancellation.
 ---@field layerVariants table[] Native layer groups in first-appearance order.
 ---@field layerVariantsSplit boolean Whether a source layer needs more than one native layer.
+---@field missingCharacters { cells: integer, frames: integer, layers: { frame: integer, layer: integer, cells: integer }[] }
 ---@field committed? boolean
 
 ---@class AsemodeValidationIssue

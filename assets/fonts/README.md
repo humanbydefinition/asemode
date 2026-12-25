@@ -7,7 +7,7 @@ This directory contains the TrueType font files and registry used to build Asemo
 [`registry.json`](registry.json) defines each font's ID, display name, file name, author, source URL, and distribution category. It is the source for the generated bundled catalog.
 
 - **Default fonts**: Eleven font files are committed to the repository and are available in standard builds.
-- **Optional fonts**: Seven font files are supplied locally and are ignored by Git. Official release builds require all seven. The registry records the expected SHA-256 of each optional source file.
+- **Optional fonts**: Seven font files are supplied locally and are ignored by Git. Official release builds require all seven. The registry records the expected SHA-256 of each optional source file. The runtime font catalog lists only fonts installed in the current build; absent optional fonts are omitted from the library.
 
 The [`licenses/`](licenses/) directory contains license files supplied with selected fonts. See [Third-Party Notices](../../THIRD_PARTY_NOTICES.md) for font sources and license terms. Each font has its own terms; the Asemode code license does not replace them.
 

@@ -1,9 +1,8 @@
 local M = {}
 local planes = {}
 local labelRanges = require("src.unicode.name-label-ranges")
--- Aseprite restores package.path after plugin initialization. Capture this
--- module's directory now so lazy lookups also work from dialog/timer callbacks.
-local dataDirectory = app.fs.joinPath(app.fs.filePath(debug.getinfo(1, "S").source:sub(2)), "names")
+-- Resolve Unicode data relative to this module so lookups work in dialog callbacks.
+local sourcePath = debug.getinfo(1, "S").source:sub(2)
 
 local function labelType(codepoint)
   local first, last = 1, #labelRanges
@@ -31,20 +30,22 @@ function M.name(codepoint)
   local plane = codepoint >> 16
   local names = planes[plane]
   if not names then
-    local path = app.fs.joinPath(dataDirectory, string.format("plane_%02x.lua", plane))
-    local chunk, err = loadfile(path, "t")
-    if chunk then
+    local fs = app and app.fs
+    if not fs then
+      return nil
+    end
+    local dataDirectory = fs.joinPath(fs.filePath(sourcePath), "names")
+    local path = fs.joinPath(dataDirectory, string.format("plane_%02x.lua", plane))
+    names = {}
+    if fs.isFile(path) then
+      local chunk, err = loadfile(path, "t")
+      if not chunk then
+        error("Cannot load Unicode name data: " .. tostring(err), 2)
+      end
       names = chunk()
       if type(names) ~= "table" then
         error("Invalid Unicode name data: " .. path, 2)
       end
-    else
-      local file = io.open(path, "rb")
-      if file then
-        file:close()
-        error("Cannot load Unicode name data: " .. tostring(err), 2)
-      end
-      names = {}
     end
     planes[plane] = names
   end

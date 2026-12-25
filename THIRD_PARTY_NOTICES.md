@@ -67,6 +67,14 @@ The generated character names, aliases, and code point labels in
 [`unicode-name`](https://www.npmjs.com/package/unicode-name) 1.2.1 by Jan Lelis (MIT). See
 [`scripts/build/generate-unicode-names.mjs`](https://github.com/humanbydefinition/Asemode/blob/main/scripts/build/generate-unicode-names.mjs) for the generator.
 
+## Unicode grapheme break properties
+
+The generated [grapheme break ranges](src/unicode/grapheme-break-ranges.lua)
+come from the [Unicode 17.0.0 Character Database](https://www.unicode.org/Public/17.0.0/ucd/auxiliary/GraphemeBreakProperty.txt)
+and are distributed under the [Unicode License v3](src/unicode/Unicode-LICENSE.txt).
+To regenerate the ranges, pass the Unicode property file to
+`node scripts/build/generate-grapheme-break.mjs <GraphemeBreakProperty.txt>`.
+
 ## TrueType/OpenType font parser
 
 [Typr.js](https://github.com/photopea/Typr.js) by Photopea was a reference for
