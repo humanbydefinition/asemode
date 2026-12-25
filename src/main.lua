@@ -71,7 +71,7 @@ function init(plugin)
     },
     {
       "AsemodeImport",
-      "Import Textmode JSON..",
+      "Import Textmode Document..",
       function()
         controller.portable:importDocument()
       end,

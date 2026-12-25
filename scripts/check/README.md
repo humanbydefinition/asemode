@@ -43,15 +43,16 @@ npm run test:lua
 
 ### 3. Portable Document Parity (`test-portable.mjs`)
 
-Asemode exchanges artwork with web tools across the `textmode.art` ecosystem using `.textmode.json` files:
+Asemode exchanges artwork with web tools across the `textmode.art` ecosystem using `.textmode` and `.textmode.json` Textmode Documents:
 
 ```sh
 npm run test:portable
 ```
 
-- Compares Asemode's Lua portable document reader against `@textmode/document` (v4.0.0).
-- Tests valid document fixtures, layer order, color conversions, transforms, and negative edge cases.
-- Validates that invalid documents and schema violations are rejected cleanly.
+- Compares Asemode's Lua portable document reader against `@textmode/document` for compact and formatted inputs.
+- Checks both compact and formatted 4.1.0 encoder output, decoded values across implementations, and byte-budget failures.
+- Tests valid document fixtures, layer order, color conversions, font and tileset references, transforms, and negative edge cases.
+- Validates that invalid documents and schema violations are rejected cleanly against schemas 4.0 and 4.1.
 
 ### 4. Font Verification (`test-font-resources.mjs` & `test-font-identities.mjs`)
 

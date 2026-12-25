@@ -74,17 +74,42 @@ function M.new(deps)
           split = true
         end
         source.count = source.count + 1
-        group = { font = entry.font, first = entry, entries = {} }
+        group = { font = entry.font, first = entry, entries = {}, name = entry.name }
         byBlend[entry.blendMode] = group
         plan.layerVariants[#plan.layerVariants + 1] = group
       end
       group.entries[#group.entries + 1] = entry
+      if entry.source.name ~= nil then
+        if not group.hasExplicitName then
+          group.name = entry.source.name
+          group.hasExplicitName = true
+          group.explicitNames = { [entry.source.name] = true }
+        else
+          group.explicitNames[entry.source.name] = true
+        end
+      end
       entry.variant = group
     end
     if #plan.layerVariants == 0 and plan.blankFont then
       plan.layerVariants[1] = { font = plan.blankFont, entries = {}, blank = true }
     end
     plan.layerVariantsSplit = split
+    for _, group in ipairs(plan.layerVariants) do
+      local distinctNames = 0
+      for _ in pairs(group.explicitNames or {}) do
+        distinctNames = distinctNames + 1
+      end
+      if distinctNames > 1 then
+        plan.layerNamesCollapsed = true
+      end
+    end
+    if plan.layerNamesCollapsed then
+      deps.diagnostic(
+        plan,
+        "LAYER_NAMES_COLLAPSED",
+        "Different frame layer names were combined into one native layer name."
+      )
+    end
     if plan.layerVariantsSplit then
       deps.diagnostic(plan, "LAYER_VARIANTS", "Some layers split for font or blend changes.")
     end
