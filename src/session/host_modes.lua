@@ -13,15 +13,21 @@ local function colorBarPreferences()
   return ok and colorBar or nil
 end
 
----Install layer-invariant host drawing-mode methods on a session.
----@param session table Target drawing session object.
----@param state table Internal session state table.
----@param isAsemodeLayer fun(sprite: Sprite?, layer: Layer?): boolean Predicate for Asemode layers.
-function M.install(session, state, isAsemodeLayer)
+---Create a manager for Aseprite's host tilemap/tileset/grid-snap drawing modes.
+---@param options table `{ withSuppression, isAsemodeLayer }` callbacks.
+---@return table modes Encapsulated host-mode manager.
+function M.new(options)
+  local hostModeContext = nil
+  local hostModePendingRestore = false
+  local spriteSnapContext = nil
+  local contextLayer = nil
+  local pendingMode = nil
+  local modes = {}
+
   ---Restore per-sprite grid snapping saved on entry to an Asemode layer.
   local function restoreSpriteSnap()
-    local savedSnap = state.spriteSnapContext
-    state.spriteSnapContext = nil
+    local savedSnap = spriteSnapContext
+    spriteSnapContext = nil
     if not savedSnap then
       return
     end
@@ -35,16 +41,28 @@ function M.install(session, state, isAsemodeLayer)
 
   ---Check whether the active site is an Asemode layer that requires tile mode protection.
   ---@return boolean protected True when the active layer belongs to Asemode.
-  function session:isManagedLayerActive()
-    return isAsemodeLayer(app.sprite, app.layer)
+  function modes:isManagedLayerActive()
+    return options.isAsemodeLayer(app.sprite, app.layer)
+  end
+
+  ---Check whether host modes are currently tracking an active Asemode context.
+  ---@return boolean active True when an Asemode context or saved snap exists.
+  function modes:hasActiveContext()
+    return contextLayer ~= nil or spriteSnapContext ~= nil
+  end
+
+  ---Schedule repeated mode enforcement ticks after a stamp preparation.
+  ---@param count integer Number of ticks to retry entering tile mode.
+  function modes:scheduleRetry(count)
+    pendingMode = count
   end
 
   ---Enforce Manual tileset mode and Tiles drawing mode without re-entering command guards.
-  function session:enforceTileMode()
+  function modes:enforceTileMode()
     if not (app.isUIAvailable and app.site and app.layer and app.layer.isTilemap) then
       return
     end
-    self:withSuppression(function()
+    options.withSuppression(function()
       local colorBar = colorBarPreferences()
       if colorBar and colorBar.show_color_and_tiles == false then
         colorBar.show_color_and_tiles = true
@@ -58,25 +76,14 @@ function M.install(session, state, isAsemodeLayer)
     end)
   end
 
-  ---Leave the active Asemode drawing context and schedule restoration of saved host settings.
-  ---@param forceGlobalRestore? boolean Restore global tile modes even on an Asemode layer (used on extension teardown).
-  function session:leaveDrawingContext(forceGlobalRestore)
-    state.pendingMode, state.contextLayer = nil, nil
-    restoreSpriteSnap()
-    if state.hostModeContext then
-      state.hostModePendingRestore = true
-      self:restoreHostModes(forceGlobalRestore)
-    end
-  end
-
   ---Restore saved ColorBar modes when off Asemode layers (or unconditionally on teardown).
   ---@param force? boolean Allow restoring while still on an Asemode layer.
-  function session:restoreHostModes(force)
-    local saved = state.hostModeContext
-    if not (saved and state.hostModePendingRestore and app.isUIAvailable) then
+  function modes:restore(force)
+    local saved = hostModeContext
+    if not (saved and hostModePendingRestore and app.isUIAvailable) then
       return
     end
-    if not force and isAsemodeLayer(app.sprite, app.layer) then
+    if not force and options.isAsemodeLayer(app.sprite, app.layer) then
       return
     end
     if saved.showColorAndTiles ~= nil then
@@ -89,11 +96,11 @@ function M.install(session, state, isAsemodeLayer)
     if not (app.site and app.layer and app.layer.isTilemap) then
       return
     end
-    state.hostModeContext = nil
-    state.hostModePendingRestore = false
+    hostModeContext = nil
+    hostModePendingRestore = false
     local mode = saved.tilesetMode == TilesetMode.MANUAL and "manual"
       or (saved.tilesetMode == TilesetMode.STACK and "stack" or "auto")
-    self:withSuppression(function()
+    options.withSuppression(function()
       if app.site.tilesetMode == TilesetMode.MANUAL and saved.tilesetMode ~= TilesetMode.MANUAL then
         app.command.TilesetMode({ mode = mode })
       end
@@ -107,37 +114,48 @@ function M.install(session, state, isAsemodeLayer)
     end)
   end
 
+  ---Leave the active Asemode drawing context and schedule restoration of saved host settings.
+  ---@param forceGlobalRestore? boolean Restore global tile modes even on an Asemode layer (used on extension teardown).
+  function modes:leave(forceGlobalRestore)
+    pendingMode, contextLayer = nil, nil
+    restoreSpriteSnap()
+    if hostModeContext then
+      hostModePendingRestore = true
+      self:restore(forceGlobalRestore)
+    end
+  end
+
   ---Enter tile drawing mode for the active Asemode layer and preserve pre-Asemode host settings.
-  function session:enter()
-    if not (app.isUIAvailable and app.site and isAsemodeLayer(app.sprite, app.layer)) then
+  function modes:enter()
+    if not (app.isUIAvailable and app.site and options.isAsemodeLayer(app.sprite, app.layer)) then
       return
     end
     local sprite, layer = app.sprite, app.layer
-    if state.spriteSnapContext and state.spriteSnapContext.sprite ~= sprite then
+    if spriteSnapContext and spriteSnapContext.sprite ~= sprite then
       restoreSpriteSnap()
     end
-    if not state.hostModeContext then
+    if not hostModeContext then
       local colorBar = colorBarPreferences()
       local showBoth = nil
       if colorBar ~= nil then
         showBoth = colorBar.show_color_and_tiles
       end
-      state.hostModeContext = {
+      hostModeContext = {
         tilemapMode = app.site.tilemapMode,
         tilesetMode = app.site.tilesetMode,
         showColorAndTiles = showBoth,
       }
-    elseif state.hostModeContext.showColorAndTiles == nil then
+    elseif hostModeContext.showColorAndTiles == nil then
       local colorBar = colorBarPreferences()
       if colorBar ~= nil then
-        state.hostModeContext.showColorAndTiles = colorBar.show_color_and_tiles
+        hostModeContext.showColorAndTiles = colorBar.show_color_and_tiles
       end
     end
-    state.hostModePendingRestore = false
+    hostModePendingRestore = false
     local preferences = app.preferences and app.preferences.document(sprite)
     if preferences and preferences.grid then
-      if not state.spriteSnapContext then
-        state.spriteSnapContext = {
+      if not spriteSnapContext then
+        spriteSnapContext = {
           sprite = sprite,
           snap = preferences.grid.snap,
         }
@@ -145,8 +163,53 @@ function M.install(session, state, isAsemodeLayer)
       preferences.grid.snap = false
     end
     self:enforceTileMode()
-    state.contextLayer = layer
+    contextLayer = layer
   end
+
+  ---Synchronize host drawing modes for one timer tick.
+  ---@param managed boolean Whether the active layer is an Asemode layer.
+  ---@param hasPendingColors boolean Whether a color change is waiting to settle.
+  function modes:syncTick(managed, hasPendingColors)
+    if managed then
+      if
+        not contextLayer
+        or contextLayer ~= app.layer
+        or (spriteSnapContext and spriteSnapContext.sprite ~= app.sprite)
+        or hostModePendingRestore
+      then
+        self:enter()
+      elseif
+        not hasPendingColors
+        and app.isUIAvailable
+        and app.site
+        and (
+          app.site.tilesetMode ~= TilesetMode.MANUAL
+          or app.site.tilemapMode ~= TilemapMode.TILES
+        )
+      then
+        self:enforceTileMode()
+      end
+    else
+      if self:hasActiveContext() then
+        self:leave(false)
+      end
+      self:restore(false)
+    end
+  end
+
+  ---Retry entering tile mode when a recent stamp preparation requested retries.
+  ---@param managed boolean Whether the active layer is an Asemode layer.
+  function modes:retryIfPending(managed)
+    if managed and pendingMode and pendingMode > 0 then
+      self:enter()
+      pendingMode = pendingMode - 1
+      if app.site and app.site.tilemapMode == TilemapMode.TILES then
+        pendingMode = nil
+      end
+    end
+  end
+
+  return modes
 end
 
 return M
