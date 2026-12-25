@@ -1,6 +1,7 @@
 -- Run in Aseprite batch mode with --script-param root=<repository>.
 local root = assert(app.params.root, "Pass the repository root as a script parameter")
 package.path = root .. "/?.lua;" .. root .. "/?/init.lua;" .. package.path
+local H = require("tests.host.helpers.bootstrap")
 local Controller = require("src.ui.controller")
 local Edit = require("src.document.edit")
 local Model = require("src.document.model")
@@ -9,14 +10,7 @@ local Validate = require("src.document.validate")
 
 local controller = Controller.new({ preferences = {} })
 controller:start()
-local job = controller.library
-  :job({ kind = "bundled", id = "atascii" }, {
-    pixelSize = 8,
-    cellWidth = 8,
-    cellHeight = 8,
-    characters = "AB",
-  })
-  :finish()
+local job = H.bundledJob(controller, "atascii", { characters = "AB" })
 local sprite, layer = Model.create(job, 4, 3, true, "transparent")
 app.sprite, app.layer = sprite, layer
 Edit.insert(sprite, layer, 1, "AB", 0, 0, "#ffffffff", "#000000ff")
@@ -48,21 +42,18 @@ end
 local before = tileBytes()
 local celBytes = layer:cel(1).image.bytes
 app.layer = layer
-local previousPrint, warning = print, nil
-print = function(message)
-  warning = message
-end
-app.command.PasteText({ ui = false, text = "A" })
-print = previousPrint
-assert(warning and warning:find("Insert Text", 1, true), "insert text warning was not shown")
+local insertLines = H.capturePrint(function()
+  app.command.PasteText({ ui = false, text = "A" })
+end)
+assert(
+  table.concat(insertLines, "\n"):find("Insert Text", 1, true),
+  "insert text warning was not shown"
+)
 assert(tileBytes() == before and layer:cel(1).image.bytes == celBytes)
-warning = nil
-print = function(message)
-  warning = message
-end
-app.command.Paste()
-print = previousPrint
-assert(warning and warning:find("Native Paste", 1, true), "paste warning was not shown")
+local pasteLines = H.capturePrint(function()
+  app.command.Paste()
+end)
+assert(table.concat(pasteLines, "\n"):find("Native Paste", 1, true), "paste warning was not shown")
 assert(tileBytes() == before and layer:cel(1).image.bytes == celBytes, "paste changed Asemode data")
 app.layer = normal
 local normalImage = Image(sprite.width, sprite.height, ColorMode.RGB)
@@ -105,7 +96,45 @@ for _, name in ipairs({
   assert(#Validate.run(sprite, layer) == 0, name .. " invalidated the text layer")
   print("PASS blocked filter " .. name)
 end
+-- Closing the panel must preserve tile-mode stamping without corrupting the document.
+app.layer = layer
+controller.drawing:prepareBoth()
+controller.drawing:panelClosed()
+app.useTool({
+  tool = "pencil",
+  tile = app.fgTile,
+  points = { Point(18, 2), Point(26, 2) },
+  layer = layer,
+  frame = 1,
+  tilemapMode = TilemapMode.TILES,
+  tilesetMode = TilesetMode.MANUAL,
+})
+local issues = Validate.run(sprite)
+assert(#issues == 0, "expected zero validation issues after closed-panel tile stamping")
 sprite:close()
+
+local linkSprite, linkLayer = Model.create(job, 2, 1, true, "transparent")
+app.sprite, app.layer = linkSprite, linkLayer
+Edit.insert(linkSprite, linkLayer, 1, "A", 0, 0, "#ffffffff", "#00000000")
+app.command.NewFrame({ content = "cellinked" })
+local otherJob = H.bundledJob(controller, "bescii", { characters = "AB" })
+local otherId = Profile.install(linkSprite, otherJob, true)
+Edit.replaceCelFont(linkSprite, linkLayer, 2, otherId)
+local linkPolicy = require("src.session.native_operations")
+local differentFonts = linkPolicy.classify("LinkCels", nil, {
+  sprite = linkSprite,
+  range = { cels = { linkLayer:cel(1), linkLayer:cel(2) } },
+})
+assert(differentFonts.action == "block", "LinkCels must block different cel profiles")
+Edit.resetCelFont(linkSprite, linkLayer, 2)
+local sameFont = linkPolicy.classify("LinkCels", nil, {
+  sprite = linkSprite,
+  range = { cels = { linkLayer:cel(1), linkLayer:cel(2) } },
+})
+assert(sameFont.action == "allow", "LinkCels should allow matching cel profiles")
+assert(#Validate.run(linkSprite) == 0)
+linkSprite:close()
+
 local plain = Sprite(8, 8, ColorMode.RGB)
 local image = plain.cels[1].image
 local pixel = app.pixelColor.rgba(40, 60, 80, 255)
@@ -146,4 +175,4 @@ for _, name in ipairs({
 end
 native:close()
 controller:close()
-print("PASS regular sprite filter and ordinary tilemap scope")
+H.pass("native-operations")

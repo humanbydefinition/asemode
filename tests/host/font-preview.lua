@@ -1,5 +1,6 @@
 local root = assert(app.params.root)
 package.path = root .. "/?.lua;" .. root .. "/?/init.lua;" .. package.path
+local H = require("tests.host.helpers.bootstrap")
 
 local Render = require("src.fonts.render")
 local Preview = require("src.ui.font_preview")
@@ -12,21 +13,20 @@ local glyph = {
   yMax = 8,
   contours = {
     {
-      { x = -2, y = -4, on = true },
-      { x = 10, y = -4, on = true },
-      { x = 10, y = 8, on = true },
-      { x = -2, y = 8, on = true },
+      { op = "M", x = -2, y = -4 },
+      { op = "L", x = 10, y = -4 },
+      { op = "L", x = 10, y = 8 },
+      { op = "L", x = -2, y = 8 },
     },
   },
 }
-for _, antialias in ipairs({ false, true }) do
+do
   local profile = {
     cellWidth = 8,
     cellHeight = 8,
     originX = 0,
     baseline = 6,
     scale = 1,
-    antialias = antialias,
   }
   local cell = Render.mask(glyph, profile)
   local sample = { { index = 1, clipped = true } }
@@ -45,4 +45,4 @@ for _, antialias in ipairs({ false, true }) do
     end
   end
 end
-print("PASS font preview overflow rasterization")
+H.pass("font-preview")

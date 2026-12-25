@@ -19,13 +19,14 @@ Automated screenshot generation requires:
 
 | File / Directory | Purpose |
 | :--- | :--- |
-| `catalog.json` | Single source of truth defining supported themes, gallery categories, Lua suites, and all 60 screenshot targets. Read natively by both Node.js and Lua. |
+| `catalog.json` | Single source of truth defining supported themes, gallery categories, Lua suites, and all 96 screenshot targets. Read natively by both Node.js and Lua. |
+| `titles.json` | Persisted runtime-introspected dialog, tab, loading, and alert titles from `src/ui/`, kept synchronized by both full and subset runs and verified in CI. |
 | `manifest.mjs` | Loads `catalog.json`, exports catalog metadata, and parses/validates CLI filter flags (`--suite`, `--only`, `--theme`). |
-| `generate.mjs` | Main Node.js orchestrator. Sets up isolated Aseprite profiles, pre-authorizes all `.lua` scripts, runs captures, and triggers publication. |
-| `publish.mjs` | Validates captured PNG files (including duplicate detection within each theme), updates `docs/images/screenshots/`, and renders the categorized gallery in `docs/SCREENSHOTS.md`. |
+| `generate.mjs` | Main Node.js orchestrator. Sets up isolated Aseprite profiles, pre-authorizes all `.lua` scripts across `scripts/screenshots/` and `src/`, scales capture timeouts dynamically, runs captures, and triggers publication. |
+| `publish.mjs` | Validates captured PNG files (including duplicate detection within each theme and unique resolved gallery headings), persists `titles.json`, updates `docs/images/screenshots/`, and renders the categorized gallery in `docs/SCREENSHOTS.md`. |
 | `capture.lua` | Concise Lua entrypoint executed inside Aseprite. Initializes the harness and fixtures, runs the requested suites, and verifies catalog completeness. |
-| `lib/harness.lua` | Host automation engine. Intercepts `Dialog`, `Timer`, `Task.new`, and `app.alert`, tracks open windows on a stack, and exposes the title-agnostic `DialogHandle` API. |
-| `lib/fixtures.lua` | Generates temporary TTF/JSON fixtures and resets the sample textmode sprite/layer state before each suite. |
+| `lib/harness.lua` | Host automation engine. Intercepts `Dialog`, `Timer`, `Task.new`, and `app.alert`, tracks open windows on a stack, and exposes the title-agnostic `DialogHandle` API (including checkbox/color updates, canvas events, label inspection, and deterministic wait helpers). |
+| `lib/fixtures.lua` | Generates temporary TTF, RGBA tileset PNG, and portable JSON fixtures and resets sprite, layer, user library, and recent-history state before each suite. |
 | `suites/*.lua` | Six modular domain story suites (`panel.lua`, `about_settings.lua`, `document_grid.lua`, `fonts.lua`, `portable.lua`, `alerts.lua`). |
 
 ## How It Works
@@ -50,15 +51,17 @@ All screenshot definitions live in `catalog.json`, organized into 6 categories (
 Instead of coupling scenarios to window header strings or button labels:
 
 - `harness:open(fn, opts)` intercepts the newly opened dialog on top of the window stack, applies optional `{ tab = "..." }` or `{ loading = ... }` options, and returns a fluent `DialogHandle`.
-- `dlg:set(field, value)` automatically updates file pickers, comboboxes, checkboxes, or text entries and invokes any registered `onchange` handler.
+- `dlg:set(field, value)` automatically updates file pickers, comboboxes, checkboxes, color pickers, or text entries and invokes any registered `onclick` or `onchange` handler.
 - `dlg:click(buttonId, opts)` and `dlg:clickAndOpen(buttonId, opts)` match buttons strictly by their semantic widget `id` in `src/ui/`, pause `TaskRunner` progress dialogs when `{ loading = ... }` is specified, and verify modal alerts when `{ alert = ... }` is specified.
+- `dlg:canvasClick()`, `dlg:canvasHover()`, `dlg:canvasKey()`, and `dlg:canvasWheel()` drive interactive canvas widgets (`fontBrowser`, `userBrowser`, `tsPreview`, `uploadSpecimen`, `warningList`), while `dlg:labelText()` and `harness:waitUntil()` synchronize with debounced async updates.
 
 ### 3. Validation and Atomic Publication (`publish.mjs`)
 
 Before updating repository assets on a full run, `publish.mjs` verifies the integrity of the captured image set:
 
-- **PNG, Uniqueness & Title Validation**: Confirms valid PNG file signatures (`0x89504E47`), proper `IHDR` chunks, positive width and height metrics, distinct SHA-256 contents within each theme, and consistent runtime-introspected `src/ui/` titles across themes.
-- **Atomic Deployment**: Stages changes in a temporary directory within `docs/images/`, swaps in the validated image set, and renders `docs/SCREENSHOTS.md` with a Table of Contents and categorized sections.
+- **PNG, Uniqueness & Title Validation**: Confirms valid PNG file signatures (`0x89504E47`), proper `IHDR` chunks, positive width and height metrics, distinct SHA-256 contents within each theme, consistent runtime-introspected `src/ui/` titles across themes, and unique resolved gallery headings.
+- **Atomic Deployment & Subset Sync**: Full runs stage changes in a temporary directory within `docs/images/`, swap in the validated image set, persist `titles.json`, and render `docs/SCREENSHOTS.md`. Filtered subset runs merge newly captured titles into `titles.json` and regenerate `docs/SCREENSHOTS.md` so headings never drift.
+- **CI Drift Guardrails**: `tests/node/screenshots.test.mjs` verifies that `docs/images/screenshots/{light,dark}/`, `titles.json`, `docs/SCREENSHOTS.md`, `docs/guide/*.md` image embeds, and every dialog window and loading task in `src/ui/` remain synchronized with `catalog.json`.
 
 ## Usage
 
@@ -83,7 +86,7 @@ npm run docs:screenshots -- --suite=fonts
 # Capture only specific screenshot IDs in the dark theme
 npm run docs:screenshots -- --only=font-upload,import-json --theme=dark
 
-# Capture all 16 modal alerts across both themes
+# Capture all 19 modal alerts across both themes
 npm run docs:screenshots -- --suite=alerts
 ```
 

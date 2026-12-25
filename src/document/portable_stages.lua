@@ -50,7 +50,7 @@ function M.new(deps)
     return totalSourceRows
   end
 
-  ---Build native layer groups in first-appearance order, splitting on font or blend changes.
+  ---Build native layer groups in first-appearance order, splitting only on blend changes.
   ---@param plan AsemodeImportPlan Staged import plan to update.
   ---@param target AsemodeImportTarget Import target descriptor.
   function stages:buildSplitLayerGroups(plan, target)
@@ -63,34 +63,59 @@ function M.new(deps)
         source = { fonts = {}, count = 0 }
         groupsById[entry.source.id] = source
       end
-      local byBlend = source.fonts[entry.font]
-      if not byBlend then
-        byBlend = {}
-        source.fonts[entry.font] = byBlend
-      end
-      local group = byBlend[entry.blendMode]
+      local group = source.byBlend and source.byBlend[entry.blendMode]
       if not group then
         if source.count > 0 then
           split = true
         end
         source.count = source.count + 1
-        group = { font = entry.font, first = entry, entries = {} }
-        byBlend[entry.blendMode] = group
+        group = {
+          font = entry.font,
+          fonts = {},
+          blendMode = entry.blendMode,
+          first = entry,
+          entries = {},
+          name = entry.name,
+        }
+        source.byBlend = source.byBlend or {}
+        source.byBlend[entry.blendMode] = group
         plan.layerVariants[#plan.layerVariants + 1] = group
       end
+      group.fonts[entry.font] = true
       group.entries[#group.entries + 1] = entry
+      if entry.source.name ~= nil then
+        if not group.hasExplicitName then
+          group.name = entry.source.name
+          group.hasExplicitName = true
+          group.explicitNames = { [entry.source.name] = true }
+        else
+          group.explicitNames[entry.source.name] = true
+        end
+      end
       entry.variant = group
     end
     if #plan.layerVariants == 0 and plan.blankFont then
       plan.layerVariants[1] = { font = plan.blankFont, entries = {}, blank = true }
     end
     plan.layerVariantsSplit = split
-    if plan.layerVariantsSplit then
+    for _, group in ipairs(plan.layerVariants) do
+      local distinctNames = 0
+      for _ in pairs(group.explicitNames or {}) do
+        distinctNames = distinctNames + 1
+      end
+      if distinctNames > 1 then
+        plan.layerNamesCollapsed = true
+      end
+    end
+    if plan.layerNamesCollapsed then
       deps.diagnostic(
         plan,
-        "LAYER_VARIANTS",
-        "Some source layers were split to preserve font or blend changes."
+        "LAYER_NAMES_COLLAPSED",
+        "Different frame layer names were combined into one native layer name."
       )
+    end
+    if plan.layerVariantsSplit then
+      deps.diagnostic(plan, "LAYER_VARIANTS", "Some layers split for blend mode changes.")
     end
     if target.mode == "new" then
       U.check(
@@ -121,11 +146,22 @@ function M.new(deps)
       doneMaskSteps = doneMaskSteps + math.max(before, #font.job.glyphs)
       for _, variant in ipairs(font.variants) do
         local mask = font.job.masks[font.glyphs[variant.glyphKey]]
-        if variant.orientation ~= 0 then
-          mask = deps.transforms.renderMask(mask, variant.orientation, checkpoint)
+        if deps.profile.renderVariantImage then
+          variant.image = deps.profile.renderVariantImage(
+            font.job.profile,
+            mask,
+            variant.foregroundRGBA,
+            variant.backgroundRGBA,
+            variant.orientation,
+            checkpoint
+          )
+        else
+          if variant.orientation ~= 0 then
+            mask = deps.transforms.renderMask(mask, variant.orientation, checkpoint)
+          end
+          variant.image =
+            deps.profile.colorize(mask, variant.foregroundRGBA, variant.backgroundRGBA, checkpoint)
         end
-        variant.image =
-          deps.profile.colorize(mask, variant.foregroundRGBA, variant.backgroundRGBA, checkpoint)
         doneMaskSteps = doneMaskSteps + 1
         checkpoint(
           "Colorizing cells...",

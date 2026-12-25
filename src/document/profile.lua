@@ -6,6 +6,16 @@ local M = {}
 local pc = app.pixelColor
 local cached
 
+---Return the cache belonging to a sprite.
+---@param sprite Sprite Document to inspect.
+---@return table state Profile and paint-variant caches for the sprite.
+local function cacheFor(sprite)
+  if not cached or cached.sprite ~= sprite then
+    cached = { sprite = sprite, profiles = {}, paintVariants = {} }
+  end
+  return cached
+end
+
 ---Choose readable primary and secondary glyphs from a profile or font job.
 ---@param indexOrGlyphs table Stored font profile index or list of glyph records.
 ---@param includeMissingSecond? boolean Whether to fall back to missing second glyph.
@@ -35,6 +45,17 @@ function M.defaultStamps(indexOrGlyphs, includeMissingSecond)
     or (includeMissingSecond and all[2])
     or primary
   return primary, secondary
+end
+
+---Return the default foreground and background RGBA colors for a font profile.
+---@param profile table? Font or tileset profile metadata.
+---@return string fg Foreground RGBA color.
+---@return string bg Background RGBA color.
+function M.defaultStampColors(profile)
+  if M.isNativeColor(profile) then
+    return "#ffffffff", "#00000000"
+  end
+  return "#ffffffff", "#000000ff"
 end
 
 ---Discard the cached font profile index.
@@ -67,7 +88,7 @@ end
 ---@param orientation? integer Native tile orientation flags.
 ---@param image Image Rendered tile image.
 ---@return table metadata Metadata record for the paint tile.
-function M.paintMeta(id, glyph, fg, bg, orientation, image)
+local function paintMeta(id, glyph, fg, bg, orientation, image)
   return {
     schemaVersion = orientation and orientation ~= 0 and 2 or 1,
     fontProfileId = id,
@@ -96,8 +117,23 @@ end
 function M.bindLayer(layer, targetId, targetIndex)
   layer.tileset = targetIndex.paint
   local metadata = Base.meta(layer)
+  metadata.schemaVersion = Base.schemaVersion(layer.sprite) or metadata.schemaVersion
   metadata.fontProfileId = targetId
   Base.setMeta(layer, metadata)
+end
+
+---Bind a cel to a profile while preserving other cel properties.
+---@param cel Cel Target cel.
+---@param targetId string Effective profile identifier.
+---@param layerDefaultId string Layer's default profile identifier.
+function M.bindCel(cel, targetId, layerDefaultId)
+  local metadata = Base.meta(cel)
+  if targetId == layerDefaultId then
+    metadata.fontProfileId = nil
+  else
+    metadata.fontProfileId = targetId
+  end
+  Base.setMeta(cel, metadata)
 end
 
 ---Resolve a font profile from its tileset metadata without reading tile entries.
@@ -105,25 +141,33 @@ end
 ---@param profileId string Font profile identifier.
 ---@return table binding Font profile and its mask and paint tilesets.
 function M.binding(sprite, profileId)
-  if cached and cached.sprite == sprite and cached.id == profileId then
-    return cached
+  local state = cacheFor(sprite)
+  if state.profiles[profileId] then
+    return state.profiles[profileId]
   end
   local result = { sprite = sprite, id = profileId }
+  local version = Base.schemaVersion(sprite)
+  local paintCount = 0
   for _, ts in ipairs(sprite.tilesets) do
     local meta = Base.meta(ts)
     if meta.schemaVersion == 1 and meta.fontProfileId == profileId then
       if meta.role == "masks" then
         result.masks = ts
         result.profile = U.decode(meta.profileJson)
-      elseif meta.role == "paint" then
+      elseif meta.role == "paint" and version == 1 then
         result.paint = ts
       end
     end
+  end
+  if version == 2 then
+    result.paint, paintCount = Base.sharedPaintTileset(sprite)
+    U.check(not paintCount, "Document has more than one shared paint tileset")
   end
   U.check(
     result.masks and result.paint and result.profile,
     "Font data is incomplete. Try undoing recent edits or restoring an earlier .aseprite file."
   )
+  state.profiles[profileId] = result
   return result
 end
 
@@ -132,10 +176,10 @@ end
 ---@param profileId string Font profile identifier.
 ---@return table index Cached font profile index.
 function M.index(sprite, profileId)
-  if cached and cached.sprite == sprite and cached.id == profileId then
-    return cached
-  end
   local result = M.binding(sprite, profileId)
+  if result.glyphs then
+    return result
+  end
   result.glyphs, result.order, result.supportedOrder, result.missingOrder = {}, {}, {}, {}
   for i = 1, #result.masks - 1 do
     local tile = result.masks:tile(i)
@@ -150,7 +194,6 @@ function M.index(sprite, profileId)
   table.sort(result.missingOrder, function(a, b)
     return utf8.codepoint(a) < utf8.codepoint(b)
   end)
-  cached = result
   return result
 end
 
@@ -159,22 +202,174 @@ end
 ---@return table variants Tile indices keyed by glyph, colors, and orientation.
 function M.paintVariants(index)
   if not index.variants then
-    local variants = {}
-    for i = 1, #index.paint - 1 do
-      local meta = Base.meta(index.paint:tile(i))
-      if meta.glyphKey and meta.foregroundRGBA and meta.backgroundRGBA then
-        variants[U.key(
-          meta.glyphKey,
-          meta.foregroundRGBA,
-          meta.backgroundRGBA,
-          meta.orientation or 0
-        )] =
-          i
+    local state = cacheFor(index.sprite)
+    local byProfile = state.paintVariants[index.paint]
+    if not byProfile then
+      byProfile = {}
+      for i = 1, #index.paint - 1 do
+        local meta = Base.meta(index.paint:tile(i))
+        local profileId = meta.fontProfileId
+        if profileId and meta.glyphKey and meta.foregroundRGBA and meta.backgroundRGBA then
+          local variants = byProfile[profileId]
+          if not variants then
+            variants = {}
+            byProfile[profileId] = variants
+          end
+          variants[U.key(
+            meta.glyphKey,
+            meta.foregroundRGBA,
+            meta.backgroundRGBA,
+            meta.orientation or 0
+          )] =
+            i
+        end
       end
+      state.paintVariants[index.paint] = byProfile
     end
-    index.variants = variants
+    index.variants = byProfile[index.id] or {}
   end
   return index.variants
+end
+
+---Compare nested profile values used by profile reuse.
+---@param first any First value.
+---@param second any Second value.
+---@return boolean equal Whether the values match exactly.
+local function sameValue(first, second)
+  if type(first) ~= type(second) then
+    return false
+  end
+  if type(first) ~= "table" then
+    return first == second
+  end
+  for key, value in pairs(first) do
+    if not sameValue(value, second[key]) then
+      return false
+    end
+  end
+  for key in pairs(second) do
+    if first[key] == nil then
+      return false
+    end
+  end
+  return true
+end
+
+---Resolve a stable source identity for a stored or prepared profile.
+---@param profile AsemodeFontProfile Profile to inspect.
+---@return string? identity Source identity, or nil when no stable identity exists.
+local function profileIdentity(profile)
+  local portable = profile.portableFont or profile.portableTileset
+  if portable and portable.id then
+    return tostring(profile.kind) .. "\0portable\0" .. tostring(portable.id)
+  end
+  local source = profile.source
+  if source then
+    return table.concat({
+      tostring(source.kind or ""),
+      tostring(source.id or ""),
+      tostring(source.sha256 or ""),
+    }, "\0")
+  end
+end
+
+---Find an installed profile with the same renderer settings and source identity.
+---@param sprite Sprite Document to inspect.
+---@param jobProfile AsemodeFontProfile Prepared profile metadata.
+---@return string? profileId Matching installed profile identifier.
+function M.findMatching(sprite, jobProfile)
+  local identity = profileIdentity(jobProfile)
+  if not identity then
+    return nil
+  end
+  local keys = {
+    "kind",
+    "cellWidth",
+    "cellHeight",
+    "colorMode",
+    "maskMode",
+    "pixelSize",
+    "originX",
+    "baseline",
+    "scale",
+    "advance",
+  }
+  for _, entry in ipairs(M.profiles(sprite)) do
+    if profileIdentity(entry.profile) == identity then
+      local matches = true
+      for _, key in ipairs(keys) do
+        if not sameValue(entry.profile[key], jobProfile[key]) then
+          matches = false
+          break
+        end
+      end
+      if matches then
+        return entry.id
+      end
+    end
+  end
+end
+
+---Append or improve canonical glyph masks in an installed profile.
+---@param sprite Sprite Document containing the profile.
+---@param id string Installed profile identifier.
+---@param job AsemodeFontJob Prepared source glyphs and masks.
+local function mergeMasks(sprite, id, job)
+  local index = M.index(sprite, id)
+  local additions, upgraded = {}, {}
+  for i, glyph in ipairs(job.glyphs) do
+    local existing = index.glyphs[glyph.glyphKey]
+    if not existing or (existing.meta.renderFallback == "space" and not glyph.renderFallback) then
+      additions[#additions + 1] = { glyph = glyph, image = job.masks[i], existing = existing }
+      if existing and existing.meta.renderFallback == "space" and not glyph.renderFallback then
+        upgraded[glyph.glyphKey] = true
+      end
+    end
+  end
+  for _, addition in ipairs(additions) do
+    local tile = addition.existing and addition.existing.tile or sprite:newTile(index.masks)
+    tile.image = addition.image
+    Base.setMeta(tile, Repertoire.metadata(addition.glyph, tile.image))
+  end
+  if #additions > 0 then
+    M.invalidate()
+    if next(upgraded) then
+      index = M.index(sprite, id)
+      for i = 1, #index.paint - 1 do
+        local tile = index.paint:tile(i)
+        local metadata = Base.meta(tile)
+        local glyph = metadata.glyphKey
+        if
+          metadata.fontProfileId == id
+          and upgraded[glyph]
+          and metadata.foregroundRGBA
+          and metadata.backgroundRGBA
+        then
+          local source = index.glyphs[glyph]
+          local orientation = metadata.orientation or 0
+          tile.image = M.renderVariantImage(
+            index.profile,
+            source.tile.image,
+            metadata.foregroundRGBA,
+            metadata.backgroundRGBA,
+            orientation
+          )
+          Base.setMeta(
+            tile,
+            paintMeta(
+              id,
+              glyph,
+              metadata.foregroundRGBA,
+              metadata.backgroundRGBA,
+              orientation ~= 0 and orientation or nil,
+              tile.image
+            )
+          )
+        end
+      end
+      M.invalidate()
+    end
+  end
 end
 
 ---Install a completed font job and optional paint variants in the document.
@@ -182,7 +377,8 @@ end
 ---@param job AsemodeFontJob Completed font job.
 ---@param allowClipping boolean Whether clipped glyphs are approved.
 ---@param variants? table[] Prepared paint variants.
----@return string id New profile identifier.
+---@return string id Installed or reused profile identifier.
+---@return table<integer, integer> variantTileIndices Prepared variant index to paint tile index.
 function M.install(sprite, job, allowClipping, variants)
   local geometry = Base.geometry(sprite)
   U.check(job.position == #job.glyphs, "Font import is not complete")
@@ -194,46 +390,109 @@ function M.install(sprite, job, allowClipping, variants)
     job.profile.clippedGlyphs == 0 or allowClipping,
     "Glyphs would be clipped; confirm clipping in the preview"
   )
-  local id = tostring(Uuid())
-  app.transaction("Import Asemode Font", function()
-    local profile = U.copy(job.profile)
-    profile.id = id
-    local masks =
-      sprite:newTileset(Grid({ 0, 0, geometry.cellWidth, geometry.cellHeight }), #job.glyphs + 1)
-    masks.name = "Asemode masks: " .. profile.name
-    Base.setMeta(
-      masks,
-      { schemaVersion = 1, fontProfileId = id, role = "masks", profileJson = json.encode(profile) }
-    )
-    for i, glyph in ipairs(job.glyphs) do
-      local tile = masks:tile(i)
-      tile.image = job.masks[i]
-      Base.setMeta(tile, Repertoire.metadata(glyph, tile.image))
+  local version = Base.schemaVersion(sprite)
+  U.check(version == 1 or version == 2, "Initialize the Asemode document before installing fonts")
+  local id = (version == 2 and M.findMatching(sprite, job.profile)) or tostring(Uuid())
+  local reused = false
+  for _, entry in ipairs(M.profiles(sprite)) do
+    if entry.id == id then
+      reused = true
+      break
     end
-    local paint = sprite:newTileset(
-      Grid({ 0, 0, geometry.cellWidth, geometry.cellHeight }),
-      1 + #(variants or {})
-    )
-    paint.name = "Asemode paint: " .. profile.name
-    Base.setMeta(paint, { schemaVersion = 1, fontProfileId = id, role = "paint" })
-    for i, variant in ipairs(variants or {}) do
-      local tile = paint:tile(i)
-      tile.image = variant.image
-      Base.setMeta(
-        tile,
-        M.paintMeta(
-          id,
-          variant.glyphKey,
-          variant.foregroundRGBA,
-          variant.backgroundRGBA,
-          variant.orientation,
-          tile.image
-        )
+  end
+  local variantTileIndices = {}
+  app.transaction("Import Asemode Font", function()
+    if reused then
+      mergeMasks(sprite, id, job)
+    else
+      local profile = U.copy(job.profile)
+      profile.id = id
+      local masks =
+        sprite:newTileset(Grid({ 0, 0, geometry.cellWidth, geometry.cellHeight }), #job.glyphs + 1)
+      masks.name = "Asemode masks: " .. profile.name
+      Base.setMeta(masks, {
+        schemaVersion = 1,
+        fontProfileId = id,
+        role = "masks",
+        profileJson = json.encode(profile),
+      })
+      for i, glyph in ipairs(job.glyphs) do
+        local tile = masks:tile(i)
+        tile.image = job.masks[i]
+        Base.setMeta(tile, Repertoire.metadata(glyph, tile.image))
+      end
+    end
+
+    local paint
+    if version == 2 then
+      local duplicate
+      paint, duplicate = Base.sharedPaintTileset(sprite)
+      U.check(not duplicate, "Document has more than one shared paint tileset")
+      if not paint then
+        paint = Base.createSharedPaint(sprite, geometry.cellWidth, geometry.cellHeight)
+      end
+      for i, variant in ipairs(variants or {}) do
+        if reused then
+          variantTileIndices[i] = M.variant(
+            sprite,
+            id,
+            variant.glyphKey,
+            variant.foregroundRGBA,
+            variant.backgroundRGBA,
+            variant.orientation
+          )
+        else
+          local countOk, bytesOk =
+            M.checkVariantBudget(#paint - 1, geometry.cellWidth, geometry.cellHeight)
+          U.check(countOk, "Font has 65535 color variants; use a new font profile")
+          U.check(bytesOk, "Paint tiles exceed 128 MiB; use a smaller cell size or fewer colors")
+          local tile = sprite:newTile(paint)
+          tile.image = variant.image
+          Base.setMeta(
+            tile,
+            paintMeta(
+              id,
+              variant.glyphKey,
+              variant.foregroundRGBA,
+              variant.backgroundRGBA,
+              variant.orientation,
+              tile.image
+            )
+          )
+          variantTileIndices[i] = tile.index
+        end
+      end
+    else
+      -- A Schema v1 profile cannot be indexed until its paint tileset exists.
+      -- Use the completed job metadata while creating that first tileset.
+      local profile = U.copy(job.profile)
+      profile.id = id
+      paint = sprite:newTileset(
+        Grid({ 0, 0, geometry.cellWidth, geometry.cellHeight }),
+        1 + #(variants or {})
       )
+      paint.name = "Asemode paint: " .. profile.name
+      Base.setMeta(paint, { schemaVersion = 1, fontProfileId = id, role = "paint" })
+      for i, variant in ipairs(variants or {}) do
+        local tile = paint:tile(i)
+        tile.image = variant.image
+        Base.setMeta(
+          tile,
+          paintMeta(
+            id,
+            variant.glyphKey,
+            variant.foregroundRGBA,
+            variant.backgroundRGBA,
+            variant.orientation,
+            tile.image
+          )
+        )
+        variantTileIndices[i] = tile.index
+      end
     end
   end)
   M.invalidate()
-  return id
+  return id, variantTileIndices
 end
 
 ---Composite foreground and background colors through a glyph mask.
@@ -295,8 +554,9 @@ function M.ensureCharacters(sprite, id, keys)
     wanted[key] = true
   end
   for i = 1, #index.paint - 1 do
+    local metadata = Base.meta(index.paint:tile(i))
     U.check(
-      not wanted[Base.meta(index.paint:tile(i)).glyphKey],
+      metadata.fontProfileId ~= id or not wanted[metadata.glyphKey],
       "A stored tile has no matching glyph. Try undoing recent edits or restoring an earlier .aseprite file."
     )
   end
@@ -312,6 +572,32 @@ function M.ensureCharacters(sprite, id, keys)
   return missing
 end
 
+---Return whether a profile uses native full-color RGBA tiles instead of monochrome color remapping.
+---@param profile? AsemodeFontProfile Font or tileset profile.
+---@return boolean native True when profile is a native-color tileset.
+function M.isNativeColor(profile)
+  return type(profile) == "table" and profile.kind == "tileset" and profile.colorMode == "native"
+end
+
+---Render a paint variant image from a canonical mask/tile image, orientation, and colors.
+---@param profile AsemodeFontProfile Font or tileset profile.
+---@param mask Image Canonical glyph mask or native RGBA tile image.
+---@param fg string Foreground RGBA hex color.
+---@param bg string Background RGBA hex color.
+---@param orientation? integer Native tile orientation flags.
+---@param checkpoint? fun() Cooperative progress callback.
+---@return Image image Rendered paint tile image.
+function M.renderVariantImage(profile, mask, fg, bg, orientation, checkpoint)
+  local oriented = orientation
+      and orientation ~= 0
+      and Transforms.renderMask(mask, orientation, checkpoint)
+    or mask
+  if M.isNativeColor(profile) then
+    return oriented == mask and mask:clone() or oriented
+  end
+  return M.colorize(oriented, fg, bg, checkpoint)
+end
+
 ---Find or create a colorized glyph variant in the profile paint tileset.
 ---@param sprite Sprite Document containing the profile.
 ---@param id string Font profile identifier.
@@ -323,6 +609,9 @@ end
 function M.variant(sprite, id, glyph, fg, bg, orientation)
   orientation = orientation or 0
   local index = M.index(sprite, id)
+  if M.isNativeColor(index.profile) then
+    fg, bg = "#ffffffff", "#00000000"
+  end
   Repertoire.scalar(glyph)
   local source = index.glyphs[glyph]
   if not source then
@@ -343,6 +632,7 @@ function M.variant(sprite, id, glyph, fg, bg, orientation)
   )
   local key = U.key(glyph, fg, bg, orientation)
   local variants = M.paintVariants(index)
+  local paintVariants = cacheFor(sprite).paintVariants[index.paint]
   if variants[key] then
     local candidate = index.paint:tile(variants[key])
     local meta = candidate and Base.meta(candidate)
@@ -366,20 +656,24 @@ function M.variant(sprite, id, glyph, fg, bg, orientation)
     M.checkVariantBudget(#index.paint - 1, index.profile.cellWidth, index.profile.cellHeight)
   U.check(countOk, "Font has 65535 color variants; use a new font profile")
   U.check(bytesOk, "Paint tiles exceed 128 MiB; use a smaller cell size or fewer colors")
-  local mask = orientation ~= 0 and Transforms.renderMask(source.tile.image, orientation)
-    or source.tile.image
-  local image = M.colorize(mask, fg, bg)
+  local image = M.renderVariantImage(index.profile, source.tile.image, fg, bg, orientation)
   local tile
   app.transaction("Prepare Asemode Stamp", function()
     tile = sprite:newTile(index.paint)
     tile.image = image
     Base.setMeta(
       tile,
-      M.paintMeta(id, glyph, fg, bg, orientation ~= 0 and orientation or nil, tile.image)
+      paintMeta(id, glyph, fg, bg, orientation ~= 0 and orientation or nil, tile.image)
     )
   end)
-  -- A sprite change event may have invalidated the module cache during the transaction.
+  -- Sprite change events can invalidate the cache during the transaction. Reuse
+  -- the existing shared index and add this tile without rescanning the tileset.
   variants[key] = tile.index
+  local state = cacheFor(sprite)
+  state.profiles[id] = index
+  paintVariants[id] = variants
+  state.paintVariants[index.paint] = paintVariants
+  index.variants = variants
   return tile.index
 end
 

@@ -11,39 +11,17 @@ function init(plugin)
   end
   local Controller = require("src.ui.controller")
   local Model = require("src.document.model")
-  local Stamps = require("src.actions.stamps")
+  local Stamps = require("src.session.stamps")
   controller = Controller.new(plugin)
   plugin:newMenuGroup({ id = "asemode_menu", title = "Asemode", group = "sprite_properties" })
   local stampGroups = {}
-  local targets = Stamps.TARGETS
-    or {
-      {
-        id = "primary",
-        groupId = "asemode_stamps_primary",
-        title = "Primary",
-        target = "primary",
-      },
-      {
-        id = "secondary",
-        groupId = "asemode_stamps_secondary",
-        title = "Secondary",
-        target = "secondary",
-      },
-      { id = "both", groupId = "asemode_stamps_both", title = "Both", target = "both" },
-    }
-  for _, target in ipairs(targets) do
+  for _, target in ipairs(Stamps.TARGETS) do
     local groupCommands = {}
+    local prefix = target.commandPrefix or "Asemode"
+    local shortPrefix = prefix:gsub("^Asemode", "")
     for _, action in ipairs(Stamps.definitions) do
-      local commandId = action.command
-      if target.id == "secondary" then
-        commandId = action.command:match("^Asemode")
-            and action.command:gsub("^Asemode", "AsemodeSecondary")
-          or ("Secondary" .. action.command)
-      elseif target.id == "both" then
-        commandId = action.command:match("^Asemode")
-            and action.command:gsub("^Asemode", "AsemodeBoth")
-          or ("Both" .. action.command)
-      end
+      local commandId = action.command:match("^Asemode") and action.command:gsub("^Asemode", prefix)
+        or (shortPrefix .. action.command)
       groupCommands[#groupCommands + 1] = {
         commandId,
         action.title,
@@ -71,7 +49,7 @@ function init(plugin)
     },
     {
       "AsemodeImport",
-      "Import Textmode JSON..",
+      "Import Textmode Document..",
       function()
         controller.portable:importDocument()
       end,
@@ -132,7 +110,7 @@ function init(plugin)
     },
     {
       "AsemodeFont",
-      "Fonts..",
+      "Fonts & Tilesets..",
       function()
         controller.font:importFont()
       end,

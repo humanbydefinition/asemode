@@ -17,26 +17,29 @@ function M.new(sprite, layer, frame)
   return Task.new(function(checkpoint)
     local geometry = Model.geometry(sprite)
     U.check(Model.layerManaged(layer) and layer.sprite == sprite, "Select an Asemode text layer")
-    local id = Model.meta(layer).fontProfileId
-    local index = Profile.index(sprite, id)
-    local binding = Model.meta(layer.tileset)
-    U.check(
-      layer.tileset == index.paint and binding.fontProfileId == id and binding.role == "paint",
-      "Missing or foreign font tileset"
-    )
     local w, h = geometry.cellWidth, geometry.cellHeight
-    U.check(
-      index.profile.cellWidth == w and index.profile.cellHeight == h,
-      "Font profile grid differs from document"
-    )
-    U.check(
-      index.paint.grid.tileSize.width == w and index.paint.grid.tileSize.height == h,
-      "Paint tileset dimensions differ from document"
-    )
-    local entries, byKey, decoded, masks = {}, {}, {}, {}
+    local entries, byKey, indices, decoded, masks = {}, {}, {}, {}, {}
     local invalid, visited = 0, 0
-    local function decode(value)
-      local cached = decoded[value]
+    local function indexFor(id)
+      local index = indices[id]
+      if not index then
+        index = Profile.index(sprite, id)
+        U.check(index.paint == layer.tileset, "Missing or foreign Asemode paint tileset")
+        U.check(
+          index.profile.cellWidth == w and index.profile.cellHeight == h,
+          "Font profile grid differs from document"
+        )
+        U.check(
+          index.paint.grid.tileSize.width == w and index.paint.grid.tileSize.height == h,
+          "Paint tileset dimensions differ from document"
+        )
+        indices[id] = index
+      end
+      return index
+    end
+    local function decode(id, index, value)
+      local cacheKey = id .. "\0" .. tostring(value)
+      local cached = decoded[cacheKey]
       if cached ~= nil then
         return cached or nil
       end
@@ -53,16 +56,17 @@ function M.new(sprite, layer, frame)
         U.check(meta.fontProfileId == id, "Foreign font binding")
         local source = index.glyphs[meta.glyphKey]
         U.check(source and source.tile, "Missing glyph mask")
-        local tile = layer.tileset:tile(pc.tileI(value))
+        local tile = index.paint:tile(pc.tileI(value))
         local mask = source.tile.image
         U.check(
           tile.image.width == w and tile.image.height == h and mask.width == w and mask.height == h,
           "Edited tile dimensions"
         )
-        local validMask = masks[meta.glyphKey]
+        local maskKey = id .. "\0" .. meta.glyphKey
+        local validMask = masks[maskKey]
         if validMask == nil then
           validMask = source.meta.imageHash == U.hash(mask.bytes, checkpoint)
-          masks[meta.glyphKey] = validMask
+          masks[maskKey] = validMask
         end
         U.check(
           validMask and meta.imageHash == U.hash(tile.image.bytes, checkpoint),
@@ -81,11 +85,13 @@ function M.new(sprite, layer, frame)
           bg = meta.backgroundRGBA:lower(),
         }
       end)
-      decoded[value] = ok and result or false
-      return decoded[value] or nil
+      decoded[cacheKey] = ok and result or false
+      return decoded[cacheKey] or nil
     end
     for _, cel in ipairs(layer.cels) do
       if not frame or cel.frameNumber == frame then
+        local id = Model.celProfileId(sprite, layer, cel)
+        local index = indexFor(id)
         U.check(cel.image.colorMode == ColorMode.TILEMAP, "Cel is not a tilemap")
         U.check(
           (cel.position.x - geometry.originX) % w == 0
@@ -107,7 +113,7 @@ function M.new(sprite, layer, frame)
             if left < sprite.width and top < sprite.height and left + w > 0 and top + h > 0 then
               local value = image:getPixel(x, y)
               if pc.tileI(value) ~= 0 then
-                local cell = decode(value)
+                local cell = decode(id, index, value)
                 if cell then
                   local key = cell.glyph .. "\0" .. cell.flags
                   local entry = byKey[key]

@@ -1,9 +1,12 @@
 local U = require("src.core.util")
-local JSON = require("src.portable.json")
+local JSON = require("src.core.json")
 local Codec = require("src.portable.codec")
+local Migrate = require("src.document.migrate")
 local Model = require("src.document.model")
 local Profile = require("src.document.profile")
+local StampState = require("src.document.stamp_state")
 local Loader = require("src.fonts.loader")
+local Identity = require("src.fonts.identity")
 local Repertoire = require("src.fonts.repertoire")
 local Transforms = require("src.document.transforms")
 local M = {}
@@ -19,6 +22,13 @@ local function safeLabel(value)
     result[#result + 1] = (cp < 32 or (cp >= 0xd800 and cp <= 0xdfff)) and "?" or utf8.char(cp)
   end
   return table.concat(result)
+end
+
+---Resolve the raw display label for a portable layer snapshot.
+---@param layer table Portable document layer.
+---@return string label Explicit layer name or an untitled fallback.
+function M.rawLayerLabel(layer)
+  return layer.name or "Untitled"
 end
 
 ---Capture the destination state used to detect changes during an import.
@@ -301,9 +311,19 @@ end
 ---@param options table? Decoder limits and optional checkpoint.
 ---@return table result Decoded document or structured error.
 function M.read(bytes, options)
+  if type(bytes) == "string" and bytes:sub(1, 4) == "TMP2" then
+    return {
+      ok = false,
+      error = {
+        code = "UNSUPPORTED_FORMAT",
+        path = "$",
+        message = "This is a Create project. Open it in Create and export it as a Textmode Document.",
+      },
+    }
+  end
   local invalidFonts = {}
-  local result = Codec.decodeWithFontRecovery(bytes, options, function(id, sourceIndex, name)
-    invalidFonts[sourceIndex] = { id = id, name = name }
+  local result = Codec.decodeWithFontRecovery(bytes, options, function(id, sourceIndex, name, kind)
+    invalidFonts[sourceIndex] = { id = id, name = name, kind = kind or "font" }
   end)
   if result.ok and next(invalidFonts) then
     result.invalidFonts = invalidFonts
@@ -391,6 +411,7 @@ function M.prepareImport(document, options, target)
     layerVariants = {},
     fonts = {},
     diagnostics = {},
+    missingCharacters = { cells = 0, frames = 0, layers = {} },
     bytes = 0,
     verifyResources = options.verifyResources,
     allowClipping = options.allowClipping,
@@ -436,7 +457,8 @@ function M.prepareImport(document, options, target)
     plan.fonts[#plan.fonts + 1] = plan.blankFont
   end
   local fontByJob = {}
-  local rotationRounded, missingGlyph, hiddenCells = false, false, false
+  local rotationRounded, hiddenCells = false, false
+  local missingFrames = {}
   local presentationWarnings = {}
   local extent = target.sprite and Model.coverage(target.sprite, g)
   plan.firstCol, plan.firstRow = extent and extent.firstCol or 0, extent and extent.firstRow or 0
@@ -474,7 +496,7 @@ function M.prepareImport(document, options, target)
         .. ", layer "
         .. layerIndexFor[i]
         .. " ("
-        .. safeLabel(layer.id)
+        .. safeLabel(M.rawLayerLabel(layer))
         .. ")"
       local grid, job =
         layer.grid,
@@ -493,6 +515,32 @@ function M.prepareImport(document, options, target)
           options.substitutes and options.substitutes[i],
           "FONT_SUBSTITUTE_REQUIRED: choose an explicit substitute for " .. label
         )
+      end
+      if layer.tileset then
+        local exactTileset = job.profile.portableTileset
+          and layer.tileset.id == job.profile.portableTileset.id
+        if job.profile.kind == "tileset" then
+          U.check(
+            (job.profile.colorMode or "remap") == layer.tileset.colorMode
+              and (
+                layer.tileset.colorMode == "native"
+                or (job.profile.maskMode or "textmode") == "textmode"
+              ),
+            "Prepare the tileset with the document color mode and standard remap mask for " .. label
+          )
+        end
+        local fontAlias = job.profile.portableFont
+          and Identity.matchesTilesetFontAlias(
+            layer.tileset.id,
+            layer.tileset.colorMode,
+            job.profile.portableFont.id
+          )
+        if not exactTileset and not fontAlias then
+          U.check(
+            options.substitutes and options.substitutes[i],
+            "FONT_SUBSTITUTE_REQUIRED: choose an explicit substitute for " .. label
+          )
+        end
       end
       requireValid(gridProblem(grid, frameIndexFor[i], layerIndexFor[i]))
       U.check(
@@ -525,13 +573,16 @@ function M.prepareImport(document, options, target)
           font.glyphs[glyph.glyphKey] = n
         end
         if job.profile.clippedGlyphs > 0 then
+          local clipped = job.profile.clippedGlyphs
           diagnostic(
             plan,
             "FONT_CLIPPING",
-            job.profile.name
-              .. ": "
-              .. job.profile.clippedGlyphs
-              .. " glyph(s) clip. Review the font preview."
+            string.format(
+              "%s: %d %s may clip. See Preview.",
+              job.profile.name,
+              clipped,
+              clipped == 1 and "glyph" or "glyphs"
+            )
           )
         end
       end
@@ -544,12 +595,16 @@ function M.prepareImport(document, options, target)
         font = font,
         opacity = opacity,
         blendMode = mode,
-        name = safeLabel(layer.id),
+        rawName = M.rawLayerLabel(layer),
+        name = safeLabel(M.rawLayerLabel(layer)),
         values = {},
       }
-      if entry.name ~= layer.id then
+      if entry.name ~= entry.rawName then
         presentationWarnings.layerName = true
       end
+      local nativeColor = (Profile.isNativeColor and Profile.isNativeColor(job.profile))
+        or (job.profile.kind == "tileset" and job.profile.colorMode == "native")
+      local missingCells = 0
       for y, row in ipairs(layer.cells.rows) do
         validatedRows = validatedRows + 1
         checkpoint(
@@ -558,39 +613,61 @@ function M.prepareImport(document, options, target)
         )
         local values = {}
         for x, cell in ipairs(row) do
-          local flags = Transforms.portableToNative(cell.transform, g)
-          if Transforms.quantizeRotation(cell.transform.rotation) ~= cell.transform.rotation then
-            rotationRounded = true
-          end
-          if job.glyphs[font.glyphs[cell.character]].renderFallback then
-            missingGlyph = true
-          end
-          addPaletteColor(cell.foreground)
-          addPaletteColor(cell.background)
-          local fg, bg = rgba(cell.foreground), rgba(cell.background)
-          local orientation = flags
-          local key = U.key(cell.character, fg, bg, orientation)
-          local index = font.byKey[key]
-          if not index then
-            reserve(g.cellWidth * g.cellHeight * 4)
-            local countOk, bytesOk =
-              Profile.checkVariantBudget(#font.variants, g.cellWidth, g.cellHeight)
-            U.check(countOk and bytesOk, "LIMIT_EXCEEDED: paint tiles exceed the profile budget")
-            index = #font.variants + 1
-            font.byKey[key] = index
-            font.variants[index] = {
-              glyphKey = cell.character,
-              foregroundRGBA = fg,
-              backgroundRGBA = bg,
-              orientation = orientation,
-            }
-          end
-          values[x] = app.pixelColor.tile(index, 0)
-          if extent and (x > extent.columns or y > extent.rows) then
-            hiddenCells = true
+          if nativeColor and cell.foreground.a == 0 and cell.background.a == 0 then
+            values[x] = 0
+          else
+            local flags = Transforms.portableToNative(cell.transform, g)
+            if Transforms.quantizeRotation(cell.transform.rotation) ~= cell.transform.rotation then
+              rotationRounded = true
+            end
+            if job.glyphs[font.glyphs[cell.character]].renderFallback then
+              missingCells = missingCells + 1
+            end
+            local fg, bg
+            if nativeColor then
+              fg, bg = "#ffffffff", "#00000000"
+            else
+              addPaletteColor(cell.foreground)
+              addPaletteColor(cell.background)
+              fg, bg = rgba(cell.foreground), rgba(cell.background)
+            end
+            local orientation = flags
+            local key = U.key(cell.character, fg, bg, orientation)
+            local index = font.byKey[key]
+            if not index then
+              reserve(g.cellWidth * g.cellHeight * 4)
+              local countOk, bytesOk =
+                Profile.checkVariantBudget(#font.variants, g.cellWidth, g.cellHeight)
+              U.check(countOk and bytesOk, "LIMIT_EXCEEDED: paint tiles exceed the profile budget")
+              index = #font.variants + 1
+              font.byKey[key] = index
+              font.variants[index] = {
+                glyphKey = cell.character,
+                foregroundRGBA = fg,
+                backgroundRGBA = bg,
+                orientation = orientation,
+              }
+            end
+            values[x] = app.pixelColor.tile(index, 0)
+            if extent and (x > extent.columns or y > extent.rows) then
+              hiddenCells = true
+            end
           end
         end
         entry.values[y] = values
+      end
+      if missingCells > 0 then
+        local missing = plan.missingCharacters
+        missing.cells = missing.cells + missingCells
+        if not missingFrames[entry.frameIndex] then
+          missingFrames[entry.frameIndex] = true
+          missing.frames = missing.frames + 1
+        end
+        missing.layers[#missing.layers + 1] = {
+          frame = entry.frameIndex,
+          layer = entry.layerIndex,
+          cells = missingCells,
+        }
       end
       plan.layers[#plan.layers + 1] = entry
       plan.maxCols, plan.maxRows =
@@ -601,7 +678,7 @@ function M.prepareImport(document, options, target)
     diagnostic(
       plan,
       "CELL_METRICS_CHANGED",
-      "Some source cell sizes differ from the selected cell size."
+      string.format("Mixed cell sizes. Importing at %d × %d px.", g.cellWidth, g.cellHeight)
     )
   end
   if presentationWarnings.layerPresentation then
@@ -612,27 +689,19 @@ function M.prepareImport(document, options, target)
     )
   end
   if presentationWarnings.opacity then
-    diagnostic(
-      plan,
-      "OPACITY_QUANTIZED",
-      "Some opacity values will be rounded to the nearest 1/255."
-    )
+    diagnostic(plan, "OPACITY_QUANTIZED", "Some opacity values will be rounded to 1/255.")
   end
   if presentationWarnings.layerName then
     diagnostic(
       plan,
       "LAYER_LABEL_CHANGED",
-      "Unsupported characters in some layer names will be replaced with '?'."
+      "Unsupported layer name characters were replaced with '?'."
     )
   end
   if hiddenCells then
-    diagnostic(
-      plan,
-      "HIDDEN_IMPORTED_CELLS",
-      "Some imported cells are outside the canvas and are not visible."
-    )
+    diagnostic(plan, "HIDDEN_IMPORTED_CELLS", "Cells outside the canvas will not be visible.")
   end
-  if missingGlyph then
+  if plan.missingCharacters.cells > 0 then
     diagnostic(
       plan,
       "MISSING_GLYPHS_AS_SPACES",
@@ -661,7 +730,11 @@ local function createImportLayers(plan, sprite, ids, parent, insertion)
   local imported, nativeVariants = {}, {}
   for _, group in ipairs(plan.layerVariants) do
     local entry = group.first
-    local layer = Model.addLayer(sprite, ids[group.font], group.blank and "Textmode" or entry.name)
+    local layer = Model.addLayer(
+      sprite,
+      ids[group.font],
+      group.blank and "Textmode" or safeLabel(group.name or entry.name)
+    )
     layer.parent = parent
     layer.stackIndex = insertion
     insertion = insertion + 1
@@ -686,7 +759,9 @@ end
 ---@param firstFrame integer 1-based first target frame number.
 ---@param imported Layer[] Created native layers.
 ---@param nativeVariants table Map from variant group to created layer.
-local function createImportCels(plan, sprite, firstFrame, imported, nativeVariants)
+---@param ids table Map from prepared font to installed profile ID.
+---@param tileMaps table Map from prepared font to shared paint tile indices.
+local function createImportCels(plan, sprite, firstFrame, imported, nativeVariants, ids, tileMaps)
   local byFrame = {}
   for _, entry in ipairs(plan.layers) do
     local layer = nativeVariants[entry.variant]
@@ -695,21 +770,40 @@ local function createImportCels(plan, sprite, firstFrame, imported, nativeVarian
       not layer:cel(frameNumber),
       "Duplicate native layer variant in frame " .. entry.frameIndex
     )
+    local tileMap = tileMaps[entry.font]
+    local image = entry.image
+    if tileMap then
+      image = Image(entry.image.width, entry.image.height, ColorMode.TILEMAP)
+      for pixel in entry.image:pixels() do
+        local value = pixel()
+        local oldIndex, flags = app.pixelColor.tileI(value), app.pixelColor.tileF(value)
+        if oldIndex > 0 then
+          local newIndex = U.check(tileMap[oldIndex], "Imported paint tile was not installed")
+          value = app.pixelColor.tile(newIndex, flags)
+        end
+        image:drawPixel(pixel.x, pixel.y, value)
+      end
+    end
     local cel = sprite:newCel(
       layer,
       frameNumber,
-      entry.image,
+      image,
       Point(
         plan.geometry.originX + plan.firstCol * plan.geometry.cellWidth,
         plan.geometry.originY + plan.firstRow * plan.geometry.cellHeight
       )
     )
     cel.opacity = #plan.frames == 1 and 255 or (entry.source.visible and entry.opacity or 0)
+    local celMetadata = {}
     if #plan.frames > 1 then
-      Model.setMeta(
-        cel,
-        { portableHidden = not entry.source.visible, portableOpacity = entry.opacity }
-      )
+      celMetadata.portableHidden = not entry.source.visible
+      celMetadata.portableOpacity = entry.opacity
+    end
+    if entry.font ~= entry.variant.font then
+      celMetadata.fontProfileId = ids[entry.font]
+    end
+    if next(celMetadata) then
+      Model.setMeta(cel, celMetadata)
     end
     byFrame[frameNumber] = byFrame[frameNumber] or {}
     byFrame[frameNumber][#byFrame[frameNumber] + 1] = { cel = cel, layer = layer }
@@ -765,7 +859,7 @@ function M.commitImport(plan, consent)
     if target.anchor then
       app.layer = target.anchor
     end
-    app.transaction("Import Textmode JSON", function()
+    app.transaction("Import Textmode Document", function()
       if created then
         sprite.width, sprite.height =
           plan.maxCols * plan.geometry.cellWidth, plan.maxRows * plan.geometry.cellHeight
@@ -779,14 +873,18 @@ function M.commitImport(plan, consent)
           sprite:setPalette(app.defaultPalette)
         end
       end
+      if not created then
+        Migrate.ensureV2(sprite)
+      end
       Model.initialize(sprite, plan.geometry.cellWidth, plan.geometry.cellHeight)
       if created then
         sprite.gridBounds = Rectangle(0, 0, plan.geometry.cellWidth, plan.geometry.cellHeight)
       end
       local original = created and sprite.layers[1]
-      local ids = {}
+      local ids, tileMaps = {}, {}
       for _, font in ipairs(plan.fonts) do
-        ids[font] = Profile.install(sprite, font.job, consent.allowClipping, font.variants)
+        ids[font], tileMaps[font] =
+          Profile.install(sprite, font.job, consent.allowClipping, font.variants)
       end
       local parent = target.anchor
           and (target.anchor.isGroup and target.anchor or target.anchor.parent)
@@ -806,7 +904,7 @@ function M.commitImport(plan, consent)
       end
       local nativeVariants
       imported, nativeVariants = createImportLayers(plan, sprite, ids, parent, insertion)
-      createImportCels(plan, sprite, firstFrame, imported, nativeVariants)
+      createImportCels(plan, sprite, firstFrame, imported, nativeVariants, ids, tileMaps)
       active = imported[#imported]
       for i = #imported, 1, -1 do
         if imported[i].isVisible then
@@ -814,24 +912,51 @@ function M.commitImport(plan, consent)
           break
         end
       end
-      if consent.stamps and active then
-        local id = Model.meta(active).fontProfileId
-        local index = Profile.index(sprite, id)
-        local primary, secondary = Profile.defaultStamps(index)
-        Profile.variant(
-          sprite,
-          id,
-          primary,
-          consent.stamps.foregroundRGBA,
-          consent.stamps.backgroundRGBA
-        )
-        Profile.variant(
-          sprite,
-          id,
-          secondary,
-          consent.stamps.foregroundRGBA,
-          consent.stamps.backgroundRGBA
-        )
+      if consent.stamps then
+        local foregroundRGBA, backgroundRGBA =
+          consent.stamps.foregroundRGBA, consent.stamps.backgroundRGBA
+        local statesById = {}
+        for _, font in ipairs(plan.fonts) do
+          local id = ids[font]
+          local index = Profile.index(sprite, id)
+          local primary, secondary = Profile.defaultStamps(index)
+          if primary then
+            Profile.variant(sprite, id, primary, foregroundRGBA, backgroundRGBA)
+            if secondary then
+              Profile.variant(sprite, id, secondary, foregroundRGBA, backgroundRGBA)
+            end
+            local stampFg, stampBg = foregroundRGBA, backgroundRGBA
+            if Profile.isNativeColor(index.profile) then
+              stampFg, stampBg = "#ffffffff", "#00000000"
+            end
+            local state = {
+              primary = { glyph = primary, fg = stampFg, bg = stampBg, flags = 0 },
+            }
+            if secondary then
+              state.secondary = { glyph = secondary, fg = stampFg, bg = stampBg, flags = 0 }
+            end
+            statesById[id] = state
+          end
+        end
+        for _, layer in ipairs(imported) do
+          local group
+          for candidate, candidateLayer in pairs(nativeVariants) do
+            if candidateLayer == layer then
+              group = candidate
+              break
+            end
+          end
+          local byProfile = {}
+          for font in pairs(group and group.fonts or {}) do
+            local id = ids[font]
+            if statesById[id] then
+              byProfile[id] = statesById[id]
+            end
+          end
+          if next(byProfile) then
+            StampState.replaceProfiles(layer, byProfile)
+          end
+        end
       end
       if original and active then
         sprite:deleteLayer(original)
@@ -854,6 +979,42 @@ function M.commitImport(plan, consent)
     app.layer = active
   end
   return { sprite = sprite, layers = imported }
+end
+
+local MAX_IMPORT_CELL = 512
+local MAX_IMPORT_PIXELS = 65535
+
+---Resolve the shared import cell size and whether the user needs to choose one.
+---@param layers table[] Flattened source layer snapshots.
+---@param selected integer[] Selected snapshot indices.
+---@param destination table? Existing Asemode sprite geometry.
+---@param blankCols integer? Column count for a document without layers.
+---@param blankRows integer? Row count for a document without layers.
+---@return table choice Initial size, per-axis limits, and source of the size.
+function M.resolveCellSize(layers, selected, destination, blankCols, blankRows)
+  local source = layers[selected[1]]
+  local first = source and source.grid or { cellWidth = 8, cellHeight = 8 }
+  local cols, rows = math.max(1, blankCols or 1), math.max(1, blankRows or 1)
+  local mixed = false
+  for _, index in ipairs(selected) do
+    local grid = layers[index].grid
+    cols, rows = math.max(cols, grid.cols), math.max(rows, grid.rows)
+    mixed = mixed or grid.cellWidth ~= first.cellWidth or grid.cellHeight ~= first.cellHeight
+  end
+  local maxWidth = math.min(MAX_IMPORT_CELL, math.floor(MAX_IMPORT_PIXELS / cols))
+  local maxHeight = math.min(MAX_IMPORT_CELL, math.floor(MAX_IMPORT_PIXELS / rows))
+  local unsupported = first.cellWidth > maxWidth or first.cellHeight > maxHeight
+
+  return {
+    width = destination and destination.cellWidth or math.min(first.cellWidth, maxWidth),
+    height = destination and destination.cellHeight or math.min(first.cellHeight, maxHeight),
+    maxWidth = maxWidth,
+    maxHeight = maxHeight,
+    source = destination and "destination" or (source and "document" or "blank"),
+    needsChoice = not destination and (mixed or unsupported),
+    mixed = mixed,
+    unsupported = unsupported,
+  }
 end
 
 return M

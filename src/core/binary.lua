@@ -32,17 +32,19 @@ end
 ---Decode Base64 and reject invalid padding or output above the byte limit.
 ---@param text string Base64 input.
 ---@param limit integer Maximum decoded byte count.
----@param checkpoint? fun(message: string) Optional cooperative checkpoint.
+---@param checkpoint? fun(message: string, fraction?: number) Optional cooperative checkpoint.
+---@param label? string Optional progress label; defaults to "Decoding data".
 ---@return string bytes Decoded binary data.
-function M.decode(text, limit, checkpoint)
+function M.decode(text, limit, checkpoint, label)
   U.check(
     type(text) == "string" and #text % 4 == 0 and #text <= 4 * ((limit + 2) // 3),
     "Invalid or oversized Base64 resource"
   )
+  local progressLabel = label or "Decoding data"
   local out, chunks = {}, {}
   for i = 1, #text, 4 do
     if checkpoint and (i - 1) % 65536 == 0 then
-      checkpoint("Reading saved font data", (i - 1) / math.max(1, #text))
+      checkpoint(progressLabel, (i - 1) / math.max(1, #text))
     end
     local a, b, c, d =
       text:sub(i, i), text:sub(i + 1, i + 1), text:sub(i + 2, i + 2), text:sub(i + 3, i + 3)
@@ -154,8 +156,10 @@ end
 ---Calculate the SHA-256 digest of binary data.
 ---@param bytes string Binary input.
 ---@param checkpoint? fun(message: string, fraction?: number) Optional cooperative checkpoint.
+---@param label? string Optional progress label; defaults to "Hashing data".
 ---@return string digest Lowercase hexadecimal digest.
-function M.sha256(bytes, checkpoint)
+function M.sha256(bytes, checkpoint, label)
+  local progressLabel = label or "Hashing data"
   local h = {
     0x6a09e667,
     0xbb67ae85,
@@ -171,7 +175,7 @@ function M.sha256(bytes, checkpoint)
 
   for offset = 1, length, 64 do
     if checkpoint and (offset - 1) % 65536 == 0 then
-      checkpoint("Identifying font data", (offset - 1) / math.max(1, length))
+      checkpoint(progressLabel, (offset - 1) / math.max(1, length))
     end
 
     local block = offset + 63 <= #bytes and bytes:sub(offset, offset + 63)

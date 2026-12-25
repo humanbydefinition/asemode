@@ -37,17 +37,18 @@ export async function readArchive(zip) {
 }
 
 /**
- * Check release contents, manifest, font resources, and the archive checksum.
+ * Check release contents, manifest, font and tileset resources, and the archive checksum.
  * @param {Map<string, {name: string, bytes: Buffer}>} entries Validated archive entries.
  * @param {Buffer} zip Original archive bytes.
  * @param {string} archiveName Expected archive filename.
  * @param {string} checksum Contents of its SHA-256 checksum file.
  * @param {Array<{id: string, distribution?: string}>} registry Bundled font registry.
  * @param {'default'|'release'} [edition='default'] Font distribution edition.
+ * @param {Array<{id: string}>} [tilesetRegistry=[]] Bundled tileset registry.
  * @returns {object} Parsed extension manifest.
  * @throws {Error} If the archive violates release policy or its checksum differs.
  */
-export function checkRelease(entries, zip, archiveName, checksum, registry, edition = 'default') {
+export function checkRelease(entries, zip, archiveName, checksum, registry, edition = 'default', tilesetRegistry = []) {
 	for (const name of [
 		'package.json',
 		'README.md',
@@ -61,7 +62,8 @@ export function checkRelease(entries, zip, archiveName, checksum, registry, edit
 		if (!entries.has(name)) fail(`missing required file ${name}`);
 	for (const name of entries.keys()) {
 		if (name === 'examples/textmode-tycoon/textmode-tycoon.aseprite') fail(`excluded font masks ${name}`);
-		if (name.toLowerCase().endsWith('.ttf') || name.includes('PublicPixel')) fail(`raw or removed font ${name}`);
+		if (name.toLowerCase().endsWith('.ttf') || name.toLowerCase().endsWith('.otf') || name.includes('PublicPixel'))
+			fail(`raw or removed font ${name}`);
 		if (
 			name.startsWith('tools/') ||
 			name.startsWith('tests/') ||
@@ -91,11 +93,15 @@ export function checkRelease(entries, zip, archiveName, checksum, registry, edit
 		if (edition === 'default' && font.distribution === 'optional' && present)
 			fail(`unexpected font resource ${font.id}`);
 	}
-	const allowed = new Set(
-		registry
+	for (const ts of tilesetRegistry) {
+		if (!entries.has(`src/fonts/data/${ts.id}.lua`)) fail(`missing tileset resource ${ts.id}`);
+	}
+	const allowed = new Set([
+		...registry
 			.filter((font) => edition === 'release' || font.distribution !== 'optional')
-			.map((font) => `src/fonts/data/${font.id}.lua`)
-	);
+			.map((font) => `src/fonts/data/${font.id}.lua`),
+		...tilesetRegistry.map((ts) => `src/fonts/data/${ts.id}.lua`),
+	]);
 	if (edition === 'release') {
 		allowed.add('src/fonts/data/FROGBLOCK-license.txt');
 		allowed.add('src/fonts/data/KITCHEN-SINK-license.txt');

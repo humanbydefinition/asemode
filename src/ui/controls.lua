@@ -1,5 +1,96 @@
 local U = require("src.core.util")
+local Theme = require("src.ui.theme")
 local M = {}
+
+---Add a fixed-width inline label without opening a dialog label column.
+---@param d Dialog Target dialog.
+---@param id string Widget identifier.
+---@param text string Label text.
+---@param width? integer Shared logical width. Defaults to 66.
+---@param visible? boolean Initial visibility.
+---@return Dialog dialog Target dialog.
+function M.addAlignedLabel(d, id, text, width, visible)
+  return d:canvas({
+    id = id,
+    width = width or 66,
+    height = 10,
+    hexpand = false,
+    vexpand = false,
+    visible = visible,
+    onpaint = function(ev)
+      local gc = ev.context
+      local colors = gc.theme.color
+      gc.color = colors.window_face
+      gc:fillRect(Rectangle(0, 0, gc.width, gc.height))
+      local fitted = Theme.fitText(gc, text, math.max(0, gc.width - 2))
+      local measured = gc:measureText(fitted)
+      gc.color = colors.text
+      gc:fillText(fitted, 1, math.max(0, (gc.height - (measured.height or 7) + 1) // 2))
+    end,
+  })
+end
+
+---Add the shared 12x12 warning triangle icon canvas to a dialog.
+---@param dialog Dialog Destination dialog.
+---@param id? string Widget ID.
+---@param label? string Dialog row label.
+---@param visible? boolean Initial visibility.
+---@return Dialog dialog
+function M.addWarningIcon(dialog, id, label, visible)
+  return dialog:canvas({
+    id = id,
+    label = label,
+    width = 12,
+    height = 12,
+    hexpand = false,
+    vexpand = false,
+    autoscaling = true,
+    visible = visible,
+    onpaint = function(ev)
+      local gc = ev.context
+      local colors = gc.theme.color
+      gc.color = colors.window_face
+      gc:fillRect(Rectangle(0, 0, gc.width, gc.height))
+      Theme.paintWarningTriangle(gc, 0, 0, colors.window_face, colors.text)
+    end,
+  })
+end
+
+---Create a cached `modifyIfChanged` helper that avoids redundant `dialog:modify()` calls.
+---@param dialog Dialog Target Aseprite dialog.
+---@return fun(id: string, visible?: boolean, enabled?: boolean, extra?: table): boolean modifyIfChanged
+---@return table state `{ visible = table<string, boolean>, enabled = table<string, boolean> }`
+function M.createModifyCache(dialog)
+  local state = { visible = {}, enabled = {} }
+  local function modifyIfChanged(id, visible, enabled, extra)
+    local patch = {}
+    local changed = false
+    local layoutChanged = false
+    if visible ~= nil and state.visible[id] ~= visible then
+      state.visible[id] = visible
+      patch.visible = visible
+      changed = true
+      layoutChanged = true
+    end
+    if enabled ~= nil and state.enabled[id] ~= enabled then
+      state.enabled[id] = enabled
+      patch.enabled = enabled
+      changed = true
+    end
+    if extra then
+      for k, v in pairs(extra) do
+        patch[k] = v
+        changed = true
+      end
+    end
+    if changed then
+      patch.id = id
+      dialog:modify(patch)
+    end
+    return layoutChanged
+  end
+  return modifyIfChanged, state
+end
 
 ---Create helpers for adding and updating dialog controls.
 ---@return table controls Dialog control helpers.
@@ -128,12 +219,18 @@ function M.new()
       end
     end
 
+    local fieldLabel = label
+    if options.noLabel then
+      fieldLabel = nil
+    end
+    local buttonHexpand = options.compact and false or nil
     d:number({
       id = id,
-      label = label,
+      label = fieldLabel,
       text = text,
       decimals = decimals,
       enabled = options.enabled ~= false,
+      visible = options.visible,
       onchange = handleNumberChange,
     })
       :samerow()
@@ -141,6 +238,8 @@ function M.new()
         id = id .. "Increase",
         text = "+",
         enabled = options.enabled ~= false,
+        visible = options.visible,
+        hexpand = buttonHexpand,
         onclick = function()
           changeValue(1, options.step or 1)
         end,
@@ -150,6 +249,8 @@ function M.new()
         id = id .. "Decrease",
         text = "-",
         enabled = options.enabled ~= false,
+        visible = options.visible,
+        hexpand = buttonHexpand,
         onclick = function()
           changeValue(-1, options.step or 1)
         end,

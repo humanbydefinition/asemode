@@ -4,50 +4,32 @@
 
 ![Asemode header banner](../images/readme-header.png)
 
-**Native character-cell drawing, TrueType typography, and portable textmode art for Aseprite.**
+**Textmode art, custom fonts, sprite-sheet tilesets, and portable `textmode.art` workflows in Aseprite.**
 
-[Getting Started](00-getting-started.md) • [Drawing Workflow](01-panel-and-drawing.md) • [Layers & Composition](02-layers-and-composition.md) • [Typography System](03-fonts-and-typography.md) • [Grids & Canvas](04-canvas-and-grids.md)<br>
-[Portable Interchange](05-portable-interchange.md) • [Safety Guards](06-native-guards-and-safety.md) • [Settings & Shortcuts](07-settings-and-shortcuts.md) • [Quick Reference](08-quick-reference.md)
+[Getting Started](00-getting-started.md) • [Panel & Drawing](01-panel-and-drawing.md) • [Layers & Editing](02-layers-and-editing.md) • [Fonts & Tilesets](03-fonts-and-tilesets.md)<br>
+[Grids & Protected Operations](04-grids-and-protected-operations.md) • [Portable Documents](05-portable-documents.md) • [Settings & Reference](06-settings-and-reference.md)
 
 </div>
 
 ---
 
-## Overview
+## Chapters
 
-**Asemode** brings character-cell and textmode drawing to [Aseprite](https://www.aseprite.org/). It combines native Aseprite drawing tools with dedicated character stamps, independent foreground (ink) and background (cell) color channels, retro and custom TrueType typography, and full compatibility with the [`textmode.art`](https://textmode.art) ecosystem.
-
-```text
-TrueType fonts -> Glyph masks -> Paint tiles -> Textmode layer
-Asemode panel --------------------------------> Textmode layer
-Textmode layer <-> Textmode Document JSON
-Textmode layer + raster layers -> Composited RGB sprite
-```
-
-The Asemode panel edits the active textmode layer. Each textmode layer is a native Aseprite tilemap that uses paint tiles built from font glyph masks, with one tile variant for each glyph and ink/cell color pair. Aseprite composites textmode layers with standard raster layers in the RGB sprite. Textmode layers can also import from or export to Textmode Document JSON.
-
----
-
-## Guide Directory
-
-| Chapter | Topic | Description |
+| # | Chapter | What you will learn |
 | :---: | :--- | :--- |
-| **00** | [Getting Started](00-getting-started.md) | System requirements, installation, and creating your first 40×25 textmode canvas. |
-| **01** | [Panel & Drawing Workflow](01-panel-and-drawing.md) | Dual stamps, independent ink and cell colors, stamp flips/rotations, and the Unicode glyph browser. |
-| **02** | [Layers & Composition](02-layers-and-composition.md) | Mixing textmode and pixel art layers, per-layer fonts, cell clipboard actions, and search-and-replace. |
-| **03** | [Fonts & Typography](03-fonts-and-typography.md) | 18 bundled retro fonts, importing custom TrueType (.ttf) fonts, metrics previews, and library management. |
-| **04** | [Canvas, Grids & Regridding](04-canvas-and-grids.md) | Character cell dimensions vs. canvas pixels, regridding without content loss, and canvas size safety. |
-| **05** | [Portable Interchange](05-portable-interchange.md) | Exporting and importing `.textmode.json` v4 documents with `create.textmode.art`, `export.textmode.art`, and `textmode.js`. |
-| **06** | [Native Operation Guards](06-native-guards-and-safety.md) | How Asemode protects character-cell data from destructive raster operations, with safe alternative workflows. |
-| **07** | [Settings & Customization](07-settings-and-shortcuts.md) | Global sprite defaults, glyph picker cell sizing, and an ergonomic keyboard shortcut mapping layout. |
-| **08** | [Quick Reference & FAQ](08-quick-reference.md) | Master command and hotkey dictionary, bundled font specifications, Unicode blocks, and troubleshooting answers. |
+| **00** | [Getting Started](00-getting-started.md) | Requirements, installation, creating your first canvas, and adding textmode layers to existing sprites. |
+| **01** | [Panel & Drawing](01-panel-and-drawing.md) | Painting with native tools, primary and secondary stamps, ink and cell colors, stamp transforms, and the glyph browser. |
+| **02** | [Layers, Animation & Editing](02-layers-and-editing.md) | Mixing textmode and pixel layers, per-cel fonts and tilesets, cell-aware copy/paste, and selection replacement. |
+| **03** | [Fonts & Tilesets](03-fonts-and-tilesets.md) | Bundled retro fonts, importing `.ttf`/`.otf` fonts, slicing sprite-sheet tilesets (`.char` maps, monochrome and RGBA modes), previews, and managing your Library. |
+| **04** | [Grids, Transforms & Protected Operations](04-grids-and-protected-operations.md) | Resizing grids and cells, native canvas rotate and flip support, guarded Aseprite commands, and safe alternatives. |
+| **05** | [Portable Documents & `textmode.art`](05-portable-documents.md) | Importing and exporting `.textmode` and `.textmode.json` files, resolving missing fonts or clipping, and exchanging artwork with `textmode.art` tools. |
+| **06** | [Settings, Shortcuts & Quick Reference](06-settings-and-reference.md) | Preferences, glyph view history, binding keyboard shortcuts, complete command directory, and FAQ. |
 
 ---
 
-## Community & Resources
+## Resources
 
-- **Discord:** [Join the textmode.art Discord community](https://discord.gg/sjrw8QXNks) to share artwork, exchange tips, and get support.
-- **Web Editor:** Create and edit textmode artwork directly in your browser at [create.textmode.art](https://create.textmode.art/).
-- **Converter:** Convert images and media to textmode documents at [export.textmode.art](https://export.textmode.art/).
-- **Screenshots:** Browse complete UI captures in light and dark themes in [`SCREENSHOTS.md`](../SCREENSHOTS.md).
-- **Source Code & Issues:** Star and track releases on [GitHub](https://github.com/humanbydefinition/Asemode).
+- **Screenshots:** Browse all UI panels, dialogs, warning states, and alerts in light and dark themes in [SCREENSHOTS.md](../SCREENSHOTS.md).
+- **Community:** Join the [textmode.art Discord](https://discord.gg/sjrw8QXNks) to share artwork and get help.
+- **Web tools:** Edit in the browser at [create.textmode.art](https://create.textmode.art/) or convert images and video at [export.textmode.art](https://export.textmode.art/).
+- **Releases & Issues:** Download releases and report bugs on [GitHub](https://github.com/humanbydefinition/Asemode).

@@ -1,11 +1,11 @@
 local U = require("src.core.util")
 local Profile = require("src.document.profile")
+local Transforms = require("src.document.transforms")
 local UnicodeBlocks = require("src.unicode.blocks")
 local UnicodeNames = require("src.unicode.names")
-local Settings = require("src.core.settings")
-local RecentHistory = require("src.core.recent_history")
+local Settings = require("src.session.settings")
+local RecentHistory = require("src.session.recent_history")
 local UsedGlyphs = require("src.document.used_glyphs")
-local Transforms = require("src.document.transforms")
 local Theme = require("src.ui.theme")
 local ToolRail = require("src.ui.tool_rail")
 local M = {}
@@ -32,35 +32,7 @@ local GRID_DEFAULT_HEIGHT = math.max(
   GRID_DEFAULT_ROWS * GRID_CELL_DEFAULT + GRID_PADDING + GRID_BOTTOM_MARGIN + FOOTER_HEIGHT
 )
 
----Format native tile transform flags into a concise orientation badge.
----@param flags? integer Native tile transform flags.
----@return string badge Compact orientation string, or empty string when upright.
-local function orientationBadge(flags)
-  if not flags or flags == 0 then
-    return ""
-  end
-  local pc = app and app.pixelColor
-  if not pc then
-    return ""
-  end
-  local X, Y, D = pc.TILE_XFLIP, pc.TILE_YFLIP, pc.TILE_DFLIP
-  if flags == X then
-    return "H"
-  elseif flags == Y then
-    return "V"
-  elseif flags == (X | Y) then
-    return "180°"
-  elseif flags == (D | X) then
-    return "90°"
-  elseif flags == (D | Y) then
-    return "270°"
-  elseif flags == D then
-    return "90°H"
-  elseif flags == (D | X | Y) then
-    return "270°H"
-  end
-  return ""
-end
+local orientationBadge = Transforms.orientationBadge
 
 ---Normalize glyph view mode options with view-specific defaults.
 ---@param mode? table Optional `{ orientation = boolean?, colors = boolean? }` table.
@@ -228,7 +200,6 @@ function M.new(options)
     self.index, self.groupList, self.filtered, self.previews = index, {}, {}, {}
     self.swatchCache = {}
     self.filterValid = false
-    self.previewKey = nil
     if index then
       self.groupList = unicodeGroups(index)
       if #index.missingOrder > 0 then
@@ -613,9 +584,7 @@ function M.new(options)
     if cached and cached.key == cacheKey then
       return cached.image
     end
-    local mask = source.tile.image
-    local transformed = (flags and flags ~= 0) and Transforms.renderMask(mask, flags) or mask
-    local image = Profile.colorize(transformed, fg, bg)
+    local image = Profile.renderVariantImage(self.index.profile, source.tile.image, fg, bg, flags)
     self.swatchCache[slot] = { key = cacheKey, image = image }
     return image
   end
@@ -732,7 +701,7 @@ function M.new(options)
     elseif self.hoverGlyph then
       label = formatHoverLabel(self.hoverGlyph, nil, false)
     else
-      local name = self:glyphInfo(drawing)
+      local name = self:information(drawing)
       local badge = orientationBadge(drawing.flags)
       label = badge ~= "" and (name .. " · " .. badge) or name
     end
@@ -814,9 +783,7 @@ function M.new(options)
         visible[previewId] = true
         local image = self.previews[previewId]
         if not image then
-          local mask = source.tile.image
-          local transformed = flags ~= 0 and Transforms.renderMask(mask, flags) or mask
-          image = Profile.colorize(transformed, fg, bg)
+          image = Profile.renderVariantImage(self.index.profile, source.tile.image, fg, bg, flags)
           self.previews[previewId] = image
         end
         local previewSize = math.max(1, cell - 4)
@@ -871,7 +838,7 @@ function M.new(options)
   ---@param drawing table Drawing session snapshot.
   ---@return string name Descriptive character or stamp name.
   ---@return string range Formatted pagination count string.
-  function self:glyphInfo(drawing)
+  function self:information(drawing)
     local columns = self.gridLayout and self.gridLayout.columns or GRID_DEFAULT_COLUMNS
     local rows = self.gridLayout and self.gridLayout.rows or GRID_DEFAULT_ROWS
     local first = #self.filtered > 0 and self.currentScrollRow * columns + 1 or 0
@@ -904,7 +871,7 @@ function M.new(options)
   ---Handle keyboard navigation shortcuts across grid pages and rows.
   ---@param ev table Key event.
   ---@return boolean handled True if key navigated the browser.
-  function self:navigateGlyphs(ev)
+  function self:handleKeyDown(ev)
     if
       not self.gridLayout
       or ev.altKey
@@ -934,12 +901,6 @@ function M.new(options)
     self:setScrollRow(row)
     ev:stopPropagation()
     return true
-  end
-
-  ---Return the current grid cell size in pixels.
-  ---@return integer size Grid cell pixel size.
-  function self:cellSize()
-    return self.gridLayoutCellSize
   end
 
   ---Return the minimum allowable width for the glyph viewport.
@@ -1006,12 +967,6 @@ function M.new(options)
     return U.copy(self.filtered)
   end
 
-  ---Check whether an active font profile is bound.
-  ---@return boolean has True if font profile exists.
-  function self:hasProfile()
-    return self.index ~= nil
-  end
-
   ---Return display name of active font profile.
   ---@return string? name Font display name.
   function self:profileName()
@@ -1022,21 +977,6 @@ function M.new(options)
   ---@return integer row Current row offset.
   function self:scrollRow()
     return self.currentScrollRow
-  end
-
-  ---Format character information for display.
-  ---@param drawing table Drawing session snapshot.
-  ---@return string name Character name.
-  ---@return string range Pagination range.
-  function self:information(drawing)
-    return self:glyphInfo(drawing)
-  end
-
-  ---Handle key down navigation.
-  ---@param ev table Key event.
-  ---@return boolean handled True if key was handled.
-  function self:handleKeyDown(ev)
-    return self:navigateGlyphs(ev)
   end
 
   ---Clear active profile, cached previews, and transient pointer state.

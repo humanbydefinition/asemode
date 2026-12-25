@@ -1,14 +1,47 @@
-local U = require("src.core.util")
-local Fonts = require("src.fonts.bundled")
-local TTF = require("src.fonts.truetype")
-local Metrics = require("src.core.metrics")
-local Render = require("src.fonts.render")
 local Loader = require("src.fonts.loader")
+local Specimen = require("src.fonts.specimen")
 local Theme = require("src.ui.theme")
 local M = {}
 local TITLE, REEL = "ASEMODE", "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 "
 local STEP_SECONDS, STAGGER_SECONDS = 0.048, 0.013
+local MIN_SINGLES_BEFORE_FULL = 2
+local MAX_SINGLES_BEFORE_FULL = 6
 local SPECIMEN_ROW_GAP = 4
+
+---Choose the next wordmark animation target with randomized scheduling.
+---The first run always scrambles the full word. Later runs choose a random character
+---without repeating the previous one, with occasional full scrambles.
+---@param state table Mutable animation state (`started`, `singlesSinceFull`, `lastSingle`).
+---@param rng? fun(max: integer): integer Random integer source returning 1..max.
+---@return integer? single One-based character position, or nil for a full scramble.
+function M.nextAnimationTarget(state, rng)
+  rng = rng or math.random
+  if not state.started then
+    state.started = true
+    state.singlesSinceFull = 0
+    state.lastSingle = nil
+    return nil
+  end
+  local full = state.singlesSinceFull >= MAX_SINGLES_BEFORE_FULL
+    or (state.singlesSinceFull >= MIN_SINGLES_BEFORE_FULL and rng(4) == 1)
+  if full then
+    state.singlesSinceFull = 0
+    state.lastSingle = nil
+    return nil
+  end
+  local target
+  if state.lastSingle then
+    target = rng(#TITLE - 1)
+    if target >= state.lastSingle then
+      target = target + 1
+    end
+  else
+    target = rng(#TITLE)
+  end
+  state.lastSingle = target
+  state.singlesSinceFull = state.singlesSinceFull + 1
+  return target
+end
 
 -- Render only the specimen, without creating a document, tileset, or brush.
 ---Render a text specimen image from a font without altering the document.
@@ -17,47 +50,11 @@ local SPECIMEN_ROW_GAP = 4
 ---@param bytes? string Optional font byte content.
 ---@return Image image Rendered specimen raster.
 local function specimen(id, text, bytes)
-  local font = TTF.parse(bytes or Loader.resource(id).bytes)
-  local rows, supported, width = {}, {}, 0
-  for _, line in ipairs(type(text) == "table" and text or { text }) do
-    local row = {}
-    for _, cp in utf8.codes(line) do
-      local key = utf8.char(cp)
-      row[#row + 1] = key
-      if font.mapping[cp] then
-        supported[#supported + 1] = key
-      end
-    end
-    rows[#rows + 1] = row
-    width = math.max(width, #row)
-  end
-  local keys = table.concat(supported)
-  U.check(keys ~= "", "No specimen characters available")
-  local glyphs = font:characters(keys)
-  local profile = Metrics.measure(font, glyphs, { pixelSize = 8 })
-  local masks = {}
-  for _, glyph in ipairs(glyphs) do
-    masks[glyph.glyphKey] = Render.mask(glyph, profile)
-  end
-  local image = Image(
-    (profile.cellWidth + 1) * width - 1,
-    profile.cellHeight * #rows + SPECIMEN_ROW_GAP * (#rows - 1),
-    ColorMode.RGB
-  )
-  for rowIndex, row in ipairs(rows) do
-    for columnIndex, key in ipairs(row) do
-      if masks[key] then
-        image:drawImage(
-          masks[key],
-          Point(
-            (columnIndex - 1) * (profile.cellWidth + 1),
-            (rowIndex - 1) * (profile.cellHeight + SPECIMEN_ROW_GAP)
-          )
-        )
-      end
-    end
-  end
-  return image
+  return Specimen.renderSfnt(bytes or Loader.resource(id).bytes, {
+    lines = text,
+    rowGap = SPECIMEN_ROW_GAP,
+    requireNonEmpty = true,
+  })
 end
 
 ---Paint a font specimen into a canvas context.
@@ -87,10 +84,6 @@ function M.open(controller)
   if controller.focusDialog and controller:focusDialog("about") then
     return
   end
-  if controller.aboutPanel then
-    controller.aboutPanel:show({ wait = false })
-    return
-  end
   local d, animationTimer, banner, reel, sample
   local cache = {}
 
@@ -106,17 +99,12 @@ function M.open(controller)
     onclose = function()
       stopAnimation()
       cache, banner, reel, sample = {}, nil, nil, nil
-      controller.aboutPanel = nil
     end,
   })
-  controller.aboutPanel = d
   local options, byName, authors = {}, {}, {}
-  for _, registered in ipairs(Fonts) do
-    local font = U.copy(registered)
-    font.userId = controller.library:matchingUser(font)
-    local suffix = font.userId and " (User)"
-      or (font.available == false and " (Not installed)" or "")
-    local label = font.name .. suffix
+  local installedFonts = controller.library:installedBundledFonts()
+  for _, font in ipairs(installedFonts) do
+    local label = font.name .. (font.userId and " (User)" or "")
     options[#options + 1] = label
     byName[label] = font
     authors[font.author] = true
@@ -127,7 +115,8 @@ function M.open(controller)
   end
   banner = specimen("unscii-8", TITLE)
   reel = specimen("unscii-8", REEL)
-  local run, nextRun, flutter = nil, 0, 0
+  local run, nextRun = nil, 0
+  local animationState = { started = false, singlesSinceFull = 0, lastSingle = nil }
   local positions = {}
   for i = 1, #TITLE do
     positions[i] = REEL:find(TITLE:sub(i, i), 1, true) - 1
@@ -167,15 +156,14 @@ function M.open(controller)
     stopAnimation()
     run = nil
     if enabled and banner and reel and app.isUIAvailable then
-      nextRun, flutter = os.clock() + 0.9, 0
+      nextRun = os.clock() + 0.9
+      animationState = { started = false, singlesSinceFull = 0, lastSingle = nil }
       animationTimer = Timer({
         interval = 0.024,
         ontick = function()
           local now = os.clock()
           if not run and now >= nextRun then
-            run =
-              { started = now, single = flutter > 0 and ((flutter * 7 + 3) % #TITLE + 1) or nil }
-            flutter = flutter + 1
+            run = { started = now, single = M.nextAnimationTarget(animationState) }
           end
           if run then
             local duration = #REEL * STEP_SECONDS
@@ -196,7 +184,7 @@ function M.open(controller)
   ---Retrieve font definition currently selected in the dialog combobox.
   ---@return table font Selected font descriptor.
   local function selectedFont()
-    return byName[d.data.font] or Fonts[1]
+    return byName[d.data.font] or installedFonts[1]
   end
 
   ---Resolve cached font specimen raster.
@@ -211,7 +199,7 @@ function M.open(controller)
         if ok then
           cache[font.file] = specimen(font.id, { "AaBb 0123", "CcDd @#?!" }, resource.bytes)
         end
-      elseif font.available ~= false then
+      else
         cache[font.file] = specimen(font.id, { "AaBb 0123", "CcDd @#?!" })
       end
     end
@@ -240,7 +228,7 @@ function M.open(controller)
   if animateHeader == nil then
     animateHeader = controller.plugin.preferences.creditsAnimation
   end
-  sample = resolveSpecimen(Fonts[1])
+  sample = resolveSpecimen(installedFonts[1])
   d:canvas({
     id = "wordmark",
     width = 200,
@@ -256,7 +244,11 @@ function M.open(controller)
     :label({ text = "The artists behind the registered fonts." })
     :newrow()
     :label({
-      text = string.format("%d fonts, %d authors, a whole lot of character.", #Fonts, authorCount),
+      text = string.format(
+        "%d fonts, %d authors, a whole lot of character.",
+        #installedFonts,
+        authorCount
+      ),
     })
     :newrow()
     :label({ text = "Explore their work in the Fonts tab." })
@@ -292,7 +284,10 @@ function M.open(controller)
       option = options[1],
       onchange = updateFont,
     })
-    :label({ id = "fontAuthor", text = string.format("Created by %s", Fonts[1].author) })
+    :label({
+      id = "fontAuthor",
+      text = string.format("Created by %s", installedFonts[1].author),
+    })
     :canvas({
       id = "fontSpecimen",
       width = 180,

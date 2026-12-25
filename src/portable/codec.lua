@@ -1,5 +1,5 @@
-local JSON = require("src.portable.json")
-local M = { format = "textmode.document", version = "4.0.0", maxBytes = 64 * 1024 * 1024 }
+local JSON = require("src.core.json")
+local M = { format = "textmode.document", version = "4.2.0", maxBytes = 64 * 1024 * 1024 }
 local SAFE = 9007199254740991
 local defaults = {
   maxCells = 4000000,
@@ -96,6 +96,29 @@ end
 local function boolean(value, path)
   need(type(value) == "boolean", "Expected a boolean", path)
   return value
+end
+
+---Truncate a UTF-8 string to at most `budget` UTF-16 code units.
+---@param value string Valid UTF-8 string.
+---@param budget integer Maximum UTF-16 code units to keep.
+---@return string truncated Truncated UTF-8 string.
+function M.truncateUtf16(value, budget)
+  local positions, codepoints = {}, {}
+  for position, codepoint in utf8.codes(value) do
+    positions[#positions + 1] = position
+    codepoints[#codepoints + 1] = codepoint
+  end
+  local used, parts = 0, {}
+  for index, codepoint in ipairs(codepoints) do
+    local units = codepoint > 0xFFFF and 2 or 1
+    if used + units > budget then
+      break
+    end
+    used = used + units
+    local stop = (positions[index + 1] or (#value + 1)) - 1
+    parts[#parts + 1] = value:sub(positions[index], stop)
+  end
+  return table.concat(parts)
 end
 
 ---Validate that a value is non-empty UTF-8 text within length limits.
@@ -290,18 +313,40 @@ local function canonical(root, budget, checkpoint, recoverFont)
   record(root, "$")
   need(type(root.format) == "string", "Expected a string", "$.format")
   if root.format ~= M.format then
+    if root.format == "create.textmode.art.project" then
+      fail(
+        "UNSUPPORTED_FORMAT",
+        "This is a Create project. Open it in Create and export it as a Textmode Document.",
+        "$.format"
+      )
+    end
     fail("UNSUPPORTED_FORMAT", "Expected textmode.document artwork (not an atlas)", "$.format")
   end
   need(type(root.formatVersion) == "string", "Expected a string", "$.formatVersion")
-  local major, minor, patch = root.formatVersion:match("^(%d+)%.(%d+)%.(%d+)$")
-  if
-    not major
-    or #major > 1 and major:sub(1, 1) == "0"
-    or #minor > 1 and minor:sub(1, 1) == "0"
-    or #patch > 1 and patch:sub(1, 1) == "0"
-    or tonumber(major) < 4
-  then
-    fail("UNSUPPORTED_VERSION", "Expected document version 4.0.0 or later", "$.formatVersion")
+  local isV40 = root.formatVersion == "4.0.0"
+  local isV41 = root.formatVersion == "4.1.0"
+  local isV42 = root.formatVersion == "4.2.0"
+  if not isV40 and not isV41 and not isV42 then
+    fail(
+      "UNSUPPORTED_VERSION",
+      "Expected document version 4.0.0, 4.1.0, or " .. M.version,
+      "$.formatVersion"
+    )
+  end
+  local includeTileset = not isV40
+  local includeName = isV42
+  local warnings = {}
+  if isV40 or isV41 then
+    local sourceVersion = isV40 and "4.0.0" or "4.1.0"
+    warnings[1] = {
+      code = "DOCUMENT_VERSION_MIGRATED",
+      label = "Migration:",
+      message = "textmode.document "
+        .. sourceVersion
+        .. " will be migrated to "
+        .. M.version
+        .. ".",
+    }
   end
   for _, key in ipairs({ "layers", "target", "layer", "grid", "canvas" }) do
     need(root[key] == nil, "Obsolete root field", "$." .. key)
@@ -409,31 +454,83 @@ local function canonical(root, budget, checkpoint, recoverFont)
           layer[key] = number(value[key], path .. "." .. key)
         end
       end
-      if value.font ~= nil then
-        local sourceFont = record(value.font, path .. ".font")
-        local rawId = sourceFont.id
+      local function checkWellFormedDisplayName(nameValue, namePath)
+        local n = text(nameValue, namePath, budget.maxMetadataStringLength)
+        for _, cp in utf8.codes(n, true) do
+          need(
+            cp < 0xd800 or cp > 0xdfff,
+            "Display names must not contain unpaired surrogates",
+            namePath
+          )
+        end
+        return n
+      end
+      if includeName and value.name ~= nil then
+        layer.name = checkWellFormedDisplayName(value.name, path .. ".name")
+      end
+      ---Validate a portable font or tileset reference object with optional recovery.
+      ---@param source table Raw reference record.
+      ---@param refPath string JSON path to the reference object.
+      ---@param kind 'font'|'tileset' Asset kind.
+      ---@param expectedLen integer Exact identity string length.
+      ---@param pattern string Lua pattern matching a valid identity.
+      ---@param expectedLabel string Error suffix for invalid identity.
+      ---@return table? ref Validated reference, or nil if recovered.
+      local function parseAssetRef(source, refPath, kind, expectedLen, pattern, expectedLabel)
+        local rawId = source.id
+        local validId = type(rawId) == "string" and #rawId == expectedLen and rawId:match(pattern)
         local recoverable = recoverFont
           and type(rawId) == "string"
           and #rawId <= 4096
-          and not (#rawId == 79 and rawId:match("^sfnt%-v1%-sha256:[0-9a-f]+$"))
+          and not validId
         local id
         if not recoverable then
-          id = text(rawId, path .. ".font.id", 79)
-          need(
-            #id == 79 and id:match("^sfnt%-v1%-sha256:[0-9a-f]+$"),
-            "Expected a complete sfnt-v1-sha256 identity",
-            path .. ".font.id"
-          )
+          id = text(rawId, refPath .. ".id", expectedLen)
+          need(validId, expectedLabel, refPath .. ".id")
         end
         local name
-        if sourceFont.name ~= nil then
-          name = text(sourceFont.name, path .. ".font.name", budget.maxMetadataStringLength)
+        if source.name ~= nil then
+          name = checkWellFormedDisplayName(source.name, refPath .. ".name")
+        end
+        local colorMode
+        if kind == "tileset" then
+          colorMode = "remap"
+          if source.colorMode ~= nil then
+            local rawMode = text(source.colorMode, refPath .. ".colorMode", 32)
+            need(
+              rawMode == "remap" or rawMode == "native",
+              'Expected tileset colorMode to be "remap" or "native"',
+              refPath .. ".colorMode"
+            )
+            colorMode = rawMode
+          end
         end
         if recoverable then
-          recoverFont(rawId, sourceIndex, name)
-        else
-          layer.font = { id = id, name = name }
+          recoverFont(rawId, sourceIndex, name, kind)
+          return nil
         end
+        return { id = id, name = name, colorMode = colorMode }
+      end
+      if value.font ~= nil then
+        layer.font = parseAssetRef(
+          record(value.font, path .. ".font"),
+          path .. ".font",
+          "font",
+          79,
+          "^sfnt%-v1%-sha256:[0-9a-f]+$",
+          "Expected a complete sfnt-v1-sha256 identity"
+        )
+      end
+      if includeTileset and value.tileset ~= nil then
+        need(value.font == nil, "A layer cannot specify both font and tileset", path .. ".tileset")
+        layer.tileset = parseAssetRef(
+          record(value.tileset, path .. ".tileset"),
+          path .. ".tileset",
+          "tileset",
+          82,
+          "^tileset%-v1%-sha256:[0-9a-f]+$",
+          "Expected a complete tileset-v1-sha256 identity"
+        )
       end
       local collection = record(value.cells, path .. ".cells")
       need(type(collection.encoding) == "string", "Expected a string", path .. ".cells.encoding")
@@ -485,7 +582,7 @@ local function canonical(root, budget, checkpoint, recoverFont)
       outputFrame.layers[i] = layer
     end
   end
-  return { ok = true, document = result, warnings = {} }
+  return { ok = true, document = result, warnings = warnings }
 end
 
 ---Execute a protected decode block, converting structured errors to status tables.

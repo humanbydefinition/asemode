@@ -1,5 +1,6 @@
 local root = assert(app.params.root)
 package.path = root .. "/?.lua;" .. root .. "/?/init.lua;" .. package.path
+local H = require("tests.host.helpers.bootstrap")
 local T = require("src.document.transforms")
 local pc = app.pixelColor
 local image = Image(8, 8, ColorMode.RGB)
@@ -24,4 +25,4 @@ for bits = 0, 7 do
   end
   assert(old.bytes == T.renderMask(image, flags).bytes, "transform mismatch " .. bits)
 end
-print("PASS square preview transform parity")
+H.pass("preview-transforms")

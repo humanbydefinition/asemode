@@ -1,5 +1,4 @@
 local Profile = require("src.document.profile")
-local Transforms = require("src.document.transforms")
 local Theme = require("src.ui.theme")
 local M = {}
 M.WIDTH, M.HEIGHT = 220, 92
@@ -65,7 +64,7 @@ end
 ---@param cell table Original cell.
 ---@param spec table Replacement settings.
 ---@return table cell Preview cell with selected attributes replaced.
-function M.resolveAfterCell(cell, spec)
+local function resolveAfterCell(cell, spec)
   return {
     col = cell.col,
     row = cell.row,
@@ -96,10 +95,13 @@ function M.createRenderer(index)
     local hasMask = source and not (source.meta and source.meta.renderFallback) and source.tile
     local mask = hasMask and source.tile.image
       or Image(index.profile.cellWidth, index.profile.cellHeight, ColorMode.RGB)
-    if flags ~= 0 and hasMask then
-      mask = Transforms.renderMask(mask, flags)
-    end
-    local image = Profile.colorize(mask, cell.foregroundRGBA, cell.backgroundRGBA)
+    local image = Profile.renderVariantImage(
+      index.profile,
+      mask,
+      cell.foregroundRGBA,
+      cell.backgroundRGBA,
+      flags
+    )
     cache[key] = image
     return image
   end
@@ -177,7 +179,7 @@ function M.paint(gc, index, selection, spec, renderCell)
   end
 
   paintGrid(gc, layout.afterWell, layout, p, selection, function(cell)
-    return M.resolveAfterCell(cell, spec)
+    return resolveAfterCell(cell, spec)
   end, renderer)
 end
 

@@ -1,5 +1,5 @@
 local U = require("src.core.util")
-local JSON = require("src.portable.json")
+local JSON = require("src.core.json")
 local Codec = require("src.portable.codec")
 local Model = require("src.document.model")
 local Profile = require("src.document.profile")
@@ -40,6 +40,41 @@ function M.export(sprite, layer, frame, options)
     end
   end
   U.check(#layers > 0, "No Asemode layers are available for export")
+  -- Split variants share one portable ID from their source layer. Give each
+  -- native variant its own export ID so downstream tools keep them separate.
+  local exportIds, baseIds, variantCounts = {}, {}, {}
+  for _, source in ipairs(layers) do
+    local metadata = Model.meta(source)
+    local baseId = metadata.portableLayerIdJson and JSON.parse(metadata.portableLayerIdJson)
+      or tostring(source.uuid)
+    baseIds[baseId] = true
+    variantCounts[baseId] = (variantCounts[baseId] or 0) + 1
+    if variantCounts[baseId] == 1 then
+      exportIds[source] = baseId
+    end
+  end
+  local assignedIds = {}
+  local function variantId(baseId, suffix)
+    local tail = "-" .. suffix
+    return Codec.truncateUtf16(baseId, 1024 - #tail) .. tail
+  end
+  for _, source in ipairs(layers) do
+    if not exportIds[source] then
+      local metadata = Model.meta(source)
+      local baseId = metadata.portableLayerIdJson and JSON.parse(metadata.portableLayerIdJson)
+        or tostring(source.uuid)
+      local suffix = 2
+      local candidate = variantId(baseId, suffix)
+      while baseIds[candidate] or assignedIds[candidate] do
+        suffix = suffix + 1
+        candidate = variantId(baseId, suffix)
+      end
+      exportIds[source] = candidate
+      assignedIds[candidate] = true
+    else
+      assignedIds[exportIds[source]] = true
+    end
+  end
   local result = { format = Codec.format, formatVersion = Codec.version, frames = JSON.array() }
   local frameNumbers = {}
   if options.frames == "all" then
@@ -78,7 +113,7 @@ function M.export(sprite, layer, frame, options)
       "LIMIT_EXCEEDED: document layer or cell budget exceeded"
     )
   end
-  local outside, partial = 0, false
+  local outside, partial, usesLocalTileMasks = 0, false, false
   local totalRows, exportedRows = totalLayers * extent.rows, 0
   result.metadata = {
     createdAt = options.createdAt or os.date("!%Y-%m-%dT%H:%M:%SZ"),
@@ -132,9 +167,7 @@ function M.export(sprite, layer, frame, options)
       if entry.cel then
         local source, cel = entry.layer, entry.cel
 
-        local metadata = Model.meta(source)
-        local layerId = metadata.portableLayerIdJson and JSON.parse(metadata.portableLayerIdJson)
-          or tostring(source.uuid)
+        local layerId = exportIds[source]
         U.check(
           not seenIds[layerId],
           "Conflicting layer variants in frame " .. frameNumber .. ": " .. layerId
@@ -172,10 +205,26 @@ function M.export(sprite, layer, frame, options)
           },
           cells = { encoding = "object-rows-v1", rows = JSON.array() },
         }
-        local profile = Profile.index(sprite, Model.meta(source).fontProfileId).profile
-        local reference = Loader.reference(profile, options.resolveFont, options.checkpoint)
+        if type(source.name) == "string" and source.name ~= "" then
+          output.name = source.name
+        end
+        local profileId = entry.profileId or Model.celProfileId(sprite, source, cel)
+        local profile = Profile.index(sprite, profileId).profile
+        local reference, refKind =
+          Loader.reference(profile, options.resolveFont, options.checkpoint)
         if reference then
-          output.font = U.copy(reference)
+          if refKind == "tileset" then
+            output.tileset = U.copy(reference)
+            if
+              reference.colorMode == "remap"
+              and profile.maskMode
+              and profile.maskMode ~= "textmode"
+            then
+              usesLocalTileMasks = true
+            end
+          else
+            output.font = U.copy(reference)
+          end
         end
         for y = 1, extent.rows do
           exportedRows = exportedRows + 1
@@ -205,18 +254,34 @@ function M.export(sprite, layer, frame, options)
     end
   end
   local encodeOptions = U.copy(options)
-  encodeOptions.pretty = true
+  encodeOptions.pretty = options.pretty ~= false
   local encoded = Codec.encode(result, encodeOptions)
-  U.check(encoded.ok, not encoded.ok and Codec.message(encoded) or "")
+  if not encoded.ok then
+    local message = Codec.message(encoded)
+    if
+      encoded.error
+      and encoded.error.code == "LIMIT_EXCEEDED"
+      and type(encoded.error.message) == "string"
+      and encoded.error.message:find("Serialized JSON", 1, true)
+    then
+      local guidance = encodeOptions.pretty
+          and "Choose .textmode (compact JSON) or narrow the frame or layer selection."
+        or "Narrow the frame or layer selection."
+      message = message .. ". " .. guidance
+    end
+    U.check(false, message)
+  end
   return {
     document = result,
     text = encoded.text,
     outside = outside,
     excluded = excluded,
     partial = partial,
+    usesLocalTileMasks = usesLocalTileMasks,
     review = {
       minLayers = minLayers or 0,
       maxLayers = maxLayers,
+      layerCount = includedCount,
       layerName = includedCount == 1 and singleName or nil,
     },
   }

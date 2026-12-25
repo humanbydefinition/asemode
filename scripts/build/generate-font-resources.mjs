@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync, mkdirSync, readdirSync, existsSync, realpa
 import { resolve, dirname, basename, relative, isAbsolute, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadFontRegistry, loadFontIdentities, verifyFontIdentity } from './font-verification.mjs';
+import { loadTilesetRegistry, loadAndVerifyTileset } from './tileset-resources.mjs';
 
 /**
  * Calculate the FNV-1a source hash stored with a bundled font.
@@ -73,7 +74,7 @@ export function generateFontResources(root, check = false, edition = 'default') 
 		}
 		if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(font.id) || ids.has(font.id))
 			throw new Error(`Invalid or duplicate font ID: ${font.id}`);
-		if (basename(font.file) !== font.file || !/^[^/\\]+\.ttf$/.test(font.file) || files.has(font.file))
+		if (basename(font.file) !== font.file || !/^[^/\\]+\.(ttf|otf)$/.test(font.file) || files.has(font.file))
 			throw new Error(`Invalid or duplicate font file: ${font.file}`);
 		for (const key of ['authorUrl', 'sourceUrl'])
 			if (new URL(font[key]).protocol !== 'https:') throw new Error(`Use HTTPS for ${key}`);
@@ -136,6 +137,49 @@ export function generateFontResources(root, check = false, edition = 'default') 
 			'\n}\n'
 	);
 	generated.set(resolve(root, 'src/fonts/resources.lua'), banner + 'return {\n' + resources.join('\n') + '\n}\n');
+	const tilesets = loadTilesetRegistry(root);
+	if (tilesets.length > 0) {
+		const tilesetGoldenPath = resolve(root, 'tests/fixtures/tileset-identities.json');
+		const tilesetGolden = existsSync(tilesetGoldenPath)
+			? JSON.parse(readFileSync(tilesetGoldenPath, 'utf8'))
+			: null;
+		const tsResources = [];
+		const tsCatalog = [];
+		for (const entry of tilesets) {
+			if (ids.has(entry.id)) throw new Error(`Duplicate tileset/font ID: ${entry.id}`);
+			ids.add(entry.id);
+			const verified = loadAndVerifyTileset(root, entry, tilesetGolden);
+			const chunks = [];
+			for (let offset = 0; offset < verified.rleBytes.length; offset += 64) {
+				chunks.push(
+					'  "' +
+						[...verified.rleBytes.subarray(offset, offset + 64)]
+							.map((byte) => '\\' + String(byte).padStart(3, '0'))
+							.join('') +
+						'",'
+				);
+			}
+			generated.set(
+				resolve(root, `src/fonts/data/${entry.id}.lua`),
+				banner + 'return table.concat{\n' + chunks.join('\n') + '\n}\n'
+			);
+			const charsLua = '{ ' + verified.characters.map((ch) => quote(ch)).join(', ') + ' }';
+			tsResources.push(
+				`  [${quote(entry.id)}] = { rleBytes = require(${quote('src.fonts.data.' + entry.id)}), tileWidth = ${verified.tileWidth}, tileHeight = ${verified.tileHeight}, columns = ${verified.columns}, rows = ${verified.rows}, count = ${verified.count}, marginX = ${verified.marginX}, marginY = ${verified.marginY}, spacingX = ${verified.spacingX}, spacingY = ${verified.spacingY}, hasExplicitMap = ${String(verified.hasExplicitMap)}, characters = ${charsLua}, pixelEncoding = "rle-rgba-v1", byteLength = ${verified.tilePixels.length}, sha256 = ${quote(verified.sha256)}, sourceHash = ${quote(contentHash(verified.tilePixels))}, defaultColorMode = ${quote(entry.defaultColorMode || 'remap')}, defaultMaskMode = ${quote(entry.defaultMaskMode || 'textmode')}, portableTileset = { id = ${quote(verified.portableTileset.id)}, name = ${quote(verified.portableTileset.name)} } },`
+			);
+			tsCatalog.push(
+				`  { id = ${quote(entry.id)}, name = ${quote(entry.name)}, assetKind = "tileset", image = ${quote(entry.image)}, ${entry.charMap ? `charMap = ${quote(entry.charMap)}, ` : ''}author = ${quote(entry.author)}, authorUrl = ${quote(entry.authorUrl)}, sourceUrl = ${quote(entry.sourceUrl)}, distribution = ${quote(entry.distribution || 'default')}, available = true, tileWidth = ${verified.tileWidth}, tileHeight = ${verified.tileHeight}, columns = ${verified.columns}, rows = ${verified.rows}, count = ${verified.count}, defaultColorMode = ${quote(entry.defaultColorMode || 'remap')}, portableTileset = { id = ${quote(verified.portableTileset.id)}, name = ${quote(verified.portableTileset.name)} } },`
+			);
+		}
+		generated.set(
+			resolve(root, 'src/fonts/bundled_tilesets.lua'),
+			banner + 'return {\n' + tsCatalog.join('\n') + '\n}\n'
+		);
+		generated.set(
+			resolve(root, 'src/fonts/tileset_resources.lua'),
+			banner + 'return {\n' + tsResources.join('\n') + '\n}\n'
+		);
+	}
 	const dataDir = resolve(root, 'src/fonts/data');
 	const stale = existsSync(dataDir)
 		? readdirSync(dataDir)

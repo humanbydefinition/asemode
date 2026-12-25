@@ -9,8 +9,8 @@ Run all commands from the repository root after installing dependencies with `np
 | Script | Command | Purpose |
 | :--- | :--- | :--- |
 | `lint-lua.mjs` | `mise exec -- npm run lint:lua` | Run Lua Language Server diagnostics against `.luarc.ci.json`. Logs are written to `.test-output/luals/`. |
-| `test-lua.mjs` | `npm run test:lua` | Execute the pure Lua unit test suite (`tests/pure/run.lua`) under Lua 5.4.6. |
-| `test-portable.mjs` | `npm run test:portable` | Validate Lua portable document decoding against the `@textmode/document` reference library using fixtures and mutation cases. |
+| `test-lua.mjs` | `npm run test:lua` | Verify layered suite registration and execute `tests/pure/run.lua` under Lua 5.4.6 (forward and `--reverse --check-leaks`). |
+| `test-portable.mjs` | `npm run test:portable` | Validate Lua portable document decoding against `@textmode/document` via `tests/pure/portable/parity_driver.lua`. |
 | `test-font-resources.mjs` | `npm run test:fonts` | Test font table generation and parser logic using temporary test fixtures. |
 | `test-font-identities.mjs` | `npm run test:font-identities` | Verify cryptographic and metric identities of default fonts against committed fixtures. Outputs `.test-output/font-identities.json`. |
 | `check-package.mjs` | `npm run test:package` | Validate package structure, manifest entries, bundled fonts, and SHA-256 checksums in `dist/`. |
@@ -32,26 +32,31 @@ mise exec -- npm run lint:lua
 
 ### 2. Pure Lua Unit Tests (`test-lua.mjs`)
 
-The pure Lua test suite verifies business logic without running an Aseprite UI instance:
+The pure Lua test suite verifies business logic and UI helpers without running an Aseprite UI instance:
 
 ```sh
 npm run test:lua
+npm run test:lua -- --suite tests/pure/document/validate.lua --check-leaks
+npm run test:lua -- --filter "buildSplitLayerGroups" --reverse --check-leaks
 ```
 
-- Exercises core math, cell geometry, font metrics, TrueType decoding, document models, and stamp operations.
+- Verifies that every suite under `tests/pure/{core,unicode,portable,fonts,document,session,ui}/` (excluding `portable/parity_driver.lua`) is registered in `tests/pure/run.lua`.
+- In default mode (no extra arguments), runs both `--check-leaks` and `--reverse --check-leaks` and asserts identical `ASEMODE_PURE_OK <count>` totals.
+- Forwards `--suite`, `--filter`, `--reverse`, and `--check-leaks` when passed after `--`.
 - Requires Lua 5.4.6. If `lua` is not in your `PATH`, set `LUA_BIN` to your executable path.
 
 ### 3. Portable Document Parity (`test-portable.mjs`)
 
-Asemode exchanges artwork with web tools across the `textmode.art` ecosystem using `.textmode.json` files:
+Asemode exchanges artwork with web tools across the `textmode.art` ecosystem using `.textmode` and `.textmode.json` Textmode Documents:
 
 ```sh
 npm run test:portable
 ```
 
-- Compares Asemode's Lua portable document reader against `@textmode/document` (v4.0.0).
-- Tests valid document fixtures, layer order, color conversions, transforms, and negative edge cases.
-- Validates that invalid documents and schema violations are rejected cleanly.
+- Compares Asemode's Lua portable document reader against `@textmode/document` for compact and formatted inputs via `tests/pure/portable/parity_driver.lua`.
+- Checks both compact and formatted 4.2.0 encoder output, decoded values across implementations, and byte-budget failures.
+- Tests valid document fixtures, layer order, color conversions, font and tileset references, transforms, and negative edge cases.
+- Validates that invalid documents and schema violations are rejected cleanly against schemas 4.0, 4.1, and 4.2.
 
 ### 4. Font Verification (`test-font-resources.mjs` & `test-font-identities.mjs`)
 

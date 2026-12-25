@@ -1,0 +1,57 @@
+{
+	"format": "textmode.document",
+	"formatVersion": "4.1.0",
+	"metadata": {
+		"createdAt": "2026-08-28T12:00:00.000Z",
+		"generator": {
+			"name": "textmode.export.js",
+			"version": "1.8.1"
+		}
+	},
+	"frames": [
+		{
+			"durationMs": 100,
+			"layers": [
+				{
+					"id": "Poster",
+					"visible": true,
+					"opacity": 1,
+					"blendMode": "normal",
+					"offsetX": 0,
+					"offsetY": 0,
+					"rotationZ": 0,
+					"font": {
+						"id": "sfnt-v1-sha256:5dc3724aa3be1efcc9663bcaa87b0275b993f58ccbf17352c47f81737a2e20cb",
+						"name": "ATASCII"
+					},
+					"grid": {
+						"cols": 1,
+						"rows": 1,
+						"cellWidth": 512,
+						"cellHeight": 512
+					},
+					"cells": {
+						"encoding": "object-rows-v1",
+						"rows": [
+							[
+								{
+									"x": 0,
+									"y": 0,
+									"character": "A",
+									"foreground": "#ffffffff",
+									"background": "#000000ff",
+									"transform": {
+										"invert": false,
+										"flipX": false,
+										"flipY": false,
+										"rotation": 0
+									}
+								}
+							]
+						]
+					}
+				}
+			]
+		}
+	]
+}

@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { generateFontResources, hasOptionalFonts } from './generate-font-resources.mjs';
+import { loadTilesetRegistry } from './tileset-resources.mjs';
 import yazl from 'yazl';
 
 /**
@@ -53,11 +54,13 @@ async function build(root, output, edition = 'default') {
 			: [path];
 	}
 	const registry = JSON.parse(readFileSync(resolve(root, 'assets/fonts/registry.json'), 'utf8'));
-	const allowedFonts = new Set(
-		registry
+	const tilesetRegistry = loadTilesetRegistry(root);
+	const allowedFonts = new Set([
+		...registry
 			.filter((font) => edition === 'release' || font.distribution === 'default')
-			.map((font) => `src/fonts/data/${font.id}.lua`)
-	);
+			.map((font) => `src/fonts/data/${font.id}.lua`),
+		...tilesetRegistry.map((ts) => `src/fonts/data/${ts.id}.lua`),
+	]);
 	if (edition === 'release') {
 		allowedFonts.add('src/fonts/data/FROGBLOCK-license.txt');
 		allowedFonts.add('src/fonts/data/KITCHEN-SINK-license.txt');
@@ -72,6 +75,7 @@ async function build(root, output, edition = 'default') {
 		'CODE_OF_CONDUCT.md',
 		'SECURITY.md',
 		'docs/guide/README.md',
+		'docs/images/readme-banner.png',
 		'docs/images/readme-header.png',
 		'examples/textmode-tycoon',
 	]

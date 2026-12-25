@@ -1,5 +1,6 @@
 local root = assert(app.params.root)
 package.path = root .. "/?.lua;" .. root .. "/?/init.lua;" .. package.path
+local H = require("tests.host.helpers.bootstrap")
 local Controller = require("src.ui.controller")
 local Model = require("src.document.model")
 local Profile = require("src.document.profile")
@@ -8,14 +9,10 @@ local Validate = require("src.document.validate")
 local controller = Controller.new({ preferences = {} })
 
 local function font(size, id)
-  return controller.library
-    :job({ kind = "bundled", id = id or "atascii" }, {
-      pixelSize = size,
-      cellWidth = 8,
-      cellHeight = 8,
-      characters = "ABgp",
-    })
-    :finish()
+  return H.bundledJob(controller, id or "atascii", {
+    pixelSize = size,
+    characters = "ABgp",
+  })
 end
 
 for _, target in ipairs({ { 16, 16 }, { 16, 8 }, { 8, 16 }, { 4, 4 } }) do
@@ -27,10 +24,15 @@ for _, target in ipairs({ { 16, 16 }, { 16, 8 }, { 8, 16 }, { 4, 4 } }) do
   local smallId = Profile.install(sprite, font(8, "cpc464"), true)
   local second = Model.addLayer(sprite, smallId, "Second font")
   Edit.insert(sprite, second, 1, "A", 1, 1, "#ffffffff", "#000000ff")
+  app.layer, app.frame = layer, sprite.frames[2]
+  app.command.NewFrame({ content = "empty" })
+  local celOnlyId = Profile.install(sprite, font(10, "bescii"), true)
+  Edit.replaceCelFont(sprite, layer, 3, celOnlyId)
+  Edit.insert(sprite, layer, 3, "B", 2, 1, "#ffffffff", "#000000ff")
   local unused = Profile.install(sprite, font(32), true)
   local beforeBytes = layer:cel(1).image.bytes
   local preview = Edit.prepareRegrid(sprite, target[1], target[2])
-  assert(#preview == 2, "unused font must not be measured")
+  assert(#preview == 3, "only layer and cel profiles in use must be measured")
   local found = {}
   for _, item in ipairs(preview) do
     assert(item.oldId ~= unused)
@@ -39,16 +41,15 @@ for _, target in ipairs({ { 16, 16 }, { 16, 8 }, { 8, 16 }, { 4, 4 } }) do
   end
   local largeId = Model.meta(layer).fontProfileId
   assert(found[largeId].pixelSize == 16 and found[smallId].pixelSize == 8)
+  assert(found[celOnlyId].pixelSize == 10, "cel-only profile must be prepared for regrid")
   if target[1] == 16 and target[2] == 16 then
     assert(found[largeId].clippedGlyphs == 0, "larger cells should reveal the glyphs")
-    local expected = controller.library
-      :job({ kind = "bundled", id = "atascii" }, {
-        pixelSize = 16,
-        cellWidth = 16,
-        cellHeight = 16,
-        characters = "ABgp",
-      })
-      :finish()
+    local expected = H.bundledJob(controller, "atascii", {
+      pixelSize = 16,
+      cellWidth = 16,
+      cellHeight = 16,
+      characters = "ABgp",
+    })
     for _, item in ipairs(preview) do
       if item.oldId == largeId then
         assert(item.job.masks[1].bytes == expected.masks[1].bytes, "glyph mask was not restored")
@@ -63,6 +64,8 @@ for _, target in ipairs({ { 16, 16 }, { 16, 8 }, { 8, 16 }, { 4, 4 } }) do
   Edit.regrid(sprite, preview, target[1], target[2], true, true)
   assert(Profile.index(sprite, Model.meta(layer).fontProfileId).profile.pixelSize == 16)
   assert(Profile.index(sprite, Model.meta(second).fontProfileId).profile.pixelSize == 8)
+  local regriddedCelId = Model.celProfileId(sprite, layer, 3)
+  assert(Profile.index(sprite, regriddedCelId).profile.pixelSize == 10)
   assert(sprite.width == 4 * target[1] and sprite.height == 3 * target[2])
   assert(layer:cel(1).image.id == layer:cel(2).image.id, "linked cels must remain linked")
   assert(#Validate.run(sprite) == 0)
@@ -108,19 +111,19 @@ assert(Model.geometry(mixed).cellWidth == 8 and pixels:cel(1).image.bytes == pix
 app.redo()
 assert(Model.geometry(mixed).cellWidth == 16 and pixels:cel(1).image.bytes == pixelBytes)
 local hiddenBytes = text:cel(1).image.bytes
-local path = app.fs.joinPath(app.fs.tempPath, "asemode-regrid-" .. tostring(Uuid()) .. ".aseprite")
-mixed:saveAs(path)
-mixed:close()
-local restored = assert(app.open(path))
-local restoredText
-for _, layer in ipairs(Model.layers(restored)) do
-  if Model.layerManaged(layer) then
-    restoredText = layer
+H.withTempFile("asemode-regrid", ".aseprite", function(path)
+  mixed:saveAs(path)
+  mixed:close()
+  local restored = assert(app.open(path))
+  local restoredText
+  for _, layer in ipairs(Model.layers(restored)) do
+    if Model.layerManaged(layer) then
+      restoredText = layer
+    end
   end
-end
-assert(restoredText and restoredText:cel(1).image.bytes == hiddenBytes)
-assert(#Validate.run(restored) == 0, "saved mixed document must remain valid")
-restored:close()
-os.remove(path)
+  assert(restoredText and restoredText:cel(1).image.bytes == hiddenBytes)
+  assert(#Validate.run(restored) == 0, "saved mixed document must remain valid")
+  restored:close()
+end)
 controller:close()
-print("PASS regrid preserves font sizes, linked cels, and mixed artwork")
+H.pass("regrid-font-size")

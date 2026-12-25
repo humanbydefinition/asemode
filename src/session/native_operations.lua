@@ -62,6 +62,23 @@ function M.classify(name, params, context)
         "Asemode layers must remain tilemap layers.",
       })
     end
+  elseif name == "LinkCels" and sprite and context.range then
+    local profiles = {}
+    for _, cel in ipairs(context.range.cels or {}) do
+      if Model.layerManaged(cel.layer) then
+        profiles[Model.celProfileId(sprite, cel.layer, cel)] = true
+      end
+    end
+    local count = 0
+    for _ in pairs(profiles) do
+      count = count + 1
+    end
+    if count > 1 then
+      return block({
+        "Selected cels use different Asemode fonts or tilesets.",
+        "Set them to the same font before linking cels.",
+      })
+    end
   elseif name == "ConvertLayer" then
     if params.to ~= "tilemap" and Model.markedLayer(sprite, context.layer) then
       return block({

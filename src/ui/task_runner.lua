@@ -145,27 +145,29 @@ function M.new(options)
       return handle
     end
     local ok, err = pcall(function()
-      local title = config.title or "Preparing"
-      dialog = options.dialog(title, {
-        onclose = function()
-          handle:cancel()
-        end,
-      })
-      dialog
-        :label({ id = "progress", text = config.progress or "Preparing..." })
-        :newrow()
-        :canvas({
-          id = "progressBar",
-          width = PROGRESS_BAR_WIDTH,
-          height = PROGRESS_BAR_HEIGHT,
-          hexpand = true,
-          vexpand = false,
-          autoscaling = true,
-          onpaint = function(ev)
-            Theme.progressBar(ev.context, task.fraction or 0)
+      if config.showProgress ~= false then
+        local title = config.title or "Preparing"
+        dialog = options.dialog(title, {
+          onclose = function()
+            handle:cancel()
           end,
         })
-        :show({ wait = false })
+        dialog
+          :label({ id = "progress", text = config.progress or "Preparing..." })
+          :newrow()
+          :canvas({
+            id = "progressBar",
+            width = PROGRESS_BAR_WIDTH,
+            height = PROGRESS_BAR_HEIGHT,
+            hexpand = true,
+            vexpand = false,
+            autoscaling = true,
+            onpaint = function(ev)
+              Theme.progressBar(ev.context, task.fraction or 0)
+            end,
+          })
+          :show({ wait = false })
+      end
       if handle.state ~= "running" then
         return
       end

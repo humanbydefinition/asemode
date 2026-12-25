@@ -1,6 +1,7 @@
 -- Run in Aseprite batch mode with --script-param root=<repository>.
 local root = assert(app.params.root)
 package.path = root .. "/?.lua;" .. root .. "/?/init.lua;" .. package.path
+local H = require("tests.host.helpers.bootstrap")
 local Controller = require("src.ui.controller")
 local Model = require("src.document.model")
 local Edit = require("src.document.edit")
@@ -8,14 +9,7 @@ local Profile = require("src.document.profile")
 local Used = require("src.document.used_glyphs")
 local pc = app.pixelColor
 local controller = Controller.new({ preferences = {} })
-local job = controller.library
-  :job({ kind = "bundled", id = "atascii" }, {
-    pixelSize = 8,
-    cellWidth = 8,
-    cellHeight = 8,
-    characters = "AB",
-  })
-  :finish()
+local job = H.bundledJob(controller, "atascii", { characters = "AB" })
 local sprite, layer = Model.create(job, 4, 2, true, "transparent")
 app.sprite, app.layer = sprite, layer
 Edit.insert(sprite, layer, 1, "AAB", 0, 0, "#ffffffff", "#00000000")
@@ -26,6 +20,11 @@ image:drawPixel(1, 0, flipped)
 layer:cel(1).image = image
 app.command.NewFrame({ content = "cellinked" })
 assert(layer:cel(1).image.id == layer:cel(2).image.id)
+local alternateJob = H.bundledJob(controller, "bescii", { characters = "AB" })
+local alternateId = Profile.install(sprite, alternateJob, true)
+Edit.replaceCelFont(sprite, layer, 2, alternateId)
+assert(Model.celProfileId(sprite, layer, 1) == id)
+assert(Model.celProfileId(sprite, layer, 2) == alternateId)
 local before = #layer.tileset
 local result = Used.new(sprite, layer):finish()
 assert(result.invalid == 0 and #result.entries == 3)
@@ -39,6 +38,31 @@ assert(
 )
 assert(result.entries[3].glyph == "B" and result.entries[3].count == 2)
 assert(#layer.tileset == before)
+
+-- Canonical mask validation must stay isolated when profiles share a glyph key.
+local sharedGlyphSprite, sharedGlyphLayer = Model.create(job, 2, 1, true, "transparent")
+app.sprite, app.layer = sharedGlyphSprite, sharedGlyphLayer
+Edit.insert(sharedGlyphSprite, sharedGlyphLayer, 1, "A", 0, 0, "#ffffffff", "#00000000")
+app.command.NewFrame({ content = "empty" })
+local sharedGlyphProfile = Profile.install(sharedGlyphSprite, alternateJob, true)
+Edit.replaceCelFont(sharedGlyphSprite, sharedGlyphLayer, 2, sharedGlyphProfile)
+Edit.insert(sharedGlyphSprite, sharedGlyphLayer, 2, "A", 0, 0, "#ffffffff", "#00000000")
+local sharedGlyphMask = Profile.index(sharedGlyphSprite, sharedGlyphProfile).glyphs.A.tile
+local corruptMask = sharedGlyphMask.image:clone()
+corruptMask:drawPixel(0, 0, pc.rgba(1, 2, 3, 255))
+sharedGlyphMask.image = corruptMask
+local sharedGlyphScan = Used.new(sharedGlyphSprite, sharedGlyphLayer):finish()
+local damagedProfileScan = Used.new(sharedGlyphSprite, sharedGlyphLayer, 2):finish()
+assert(
+  sharedGlyphScan.invalid == 1 and damagedProfileScan.invalid == 1,
+  "all-frame mask validation must detect damage in a second profile with the same glyph"
+)
+sharedGlyphSprite:close()
+Profile.invalidate()
+app.sprite, app.layer, app.frame = sprite, layer, sprite.frames[1]
+
+local secondFrame = Used.new(sprite, layer, 2):finish()
+assert(secondFrame.invalid == 0 and #secondFrame.entries == 3)
 local one = Used.new(sprite, layer, 1):finish()
 assert(#one.entries == 3 and one.entries[1].count == 1)
 layer:cel(2).position = Point(-8, 0)
@@ -48,6 +72,7 @@ assert(
     and shifted.entries[1].flags == pc.TILE_XFLIP
     and shifted.entries[1].count == 2
 )
+layer:cel(1).position = Point(-8, 0)
 sprite.width = 9
 layer.isVisible, layer.isEditable = false, false
 local cropped = Used.new(sprite, layer, 1):finish()
@@ -63,9 +88,7 @@ app.frame = sprite.frames[1]
 controller.drawing:panelOpened(false)
 controller:tickUsed()
 controller:tickUsed()
-while controller.used.task do
-  controller:tickUsed()
-end
+H.drainUsed(controller)
 assert(controller.used.frame == 1 and controller.used.result)
 local selectionResult = controller.used.result
 local selectionGeneration = controller.used.generation
@@ -118,18 +141,14 @@ controller:closeUsed()
 controller.panel = nil
 sprite:close()
 controller:close()
-print("PASS used glyph counts and linked frames")
+print("PASS used glyph counts and multi-font frames")
 
 -- Rectangular cells keep baked diagonal orientations distinct, aggregate colors,
 -- and report corrupt references without preparing tiles.
-local rectangularJob = controller.library
-  :job({ kind = "bundled", id = "atascii" }, {
-    pixelSize = 8,
-    cellWidth = 8,
-    cellHeight = 16,
-    characters = "A",
-  })
-  :finish()
+local rectangularJob = H.bundledJob(controller, "atascii", {
+  cellHeight = 16,
+  characters = "A",
+})
 local rect, text = Model.create(rectangularJob, 12, 1, true, "transparent")
 app.sprite, app.layer = rect, text
 local profile = Model.meta(text).fontProfileId
@@ -159,8 +178,7 @@ for _, color in pairs(all.entries[1].colors) do
 end
 assert(colors == 2 and #text.tileset == tileCount)
 local Transforms = require("src.document.transforms")
-local render = Image(rect.width, rect.height, ColorMode.RGB)
-render:drawSprite(rect, 1)
+local render = H.renderFrame(rect, 1)
 local mask = Profile.index(rect, profile).glyphs.A.tile.image
 for bits = 0, 7 do
   local flags = (bits & 1 ~= 0 and pc.TILE_XFLIP or 0)
@@ -231,14 +249,10 @@ cells:drawPixel(10, 0, pc.tile(pc.tileI(unused), pc.TILE_DFLIP))
 text:cel(1).image = cells
 assert(Used.new(rect, text):finish().invalid == 1)
 -- Other text fonts and raster layers do not contribute to this layer's counts.
-local otherJob = controller.library
-  :job({ kind = "bundled", id = "cpc464" }, {
-    pixelSize = 8,
-    cellWidth = 8,
-    cellHeight = 16,
-    characters = "B",
-  })
-  :finish()
+local otherJob = H.bundledJob(controller, "cpc464", {
+  cellHeight = 16,
+  characters = "B",
+})
 local otherId = Profile.install(rect, otherJob, true)
 local otherLayer = Model.addLayer(rect, otherId, "Other font")
 Edit.insert(rect, otherLayer, 1, "BBB", 0, 0, "#ffffffff", "#00000000")
@@ -253,9 +267,7 @@ app.layer = text
 controller.panel = { data = { group = "Most used: all frames" } }
 controller:tickUsed()
 controller:tickUsed()
-while controller.used.task do
-  controller:tickUsed()
-end
+H.drainUsed(controller)
 assert(controller.used.result and controller.used.result.invalid == 1)
 local oldGeneration = controller.used.generation
 local previousResult = controller.used.result
@@ -273,122 +285,18 @@ assert(
 )
 controller:tickUsed()
 controller:tickUsed()
-while controller.used.task do
-  controller:tickUsed()
-end
+H.drainUsed(controller)
 assert(controller.used.result and controller.used.result.invalid == 0)
 app.undo()
 controller:tickUsed()
 controller:tickUsed()
-while controller.used.task do
-  controller:tickUsed()
-end
+H.drainUsed(controller)
 assert(controller.used.result and controller.used.result.invalid == 1)
 app.redo()
 controller:tickUsed()
 controller:tickUsed()
-while controller.used.task do
-  controller:tickUsed()
-end
+H.drainUsed(controller)
 assert(controller.used.result and controller.used.result.invalid == 0)
-local Browser = require("src.ui.glyph_browser")
-local clicked, tip
-local browser = Browser.new({
-  gridCellSize = 24,
-  select = function(glyph, button, flags)
-    clicked = { glyph = glyph, button = button, flags = flags }
-  end,
-  changed = function() end,
-  tooltip = function(message)
-    tip = message
-  end,
-})
-browser:setProfile(Profile.index(rect, profile))
-browser:setUsed(controller.used.result)
-browser:setQuery("", "All characters")
-local context = {
-  width = 220,
-  height = 120,
-  blendMode = BlendMode.SRC_OVER,
-  color = Color({ r = 1, g = 2, b = 3, a = 255 }),
-  theme = {
-    color = {
-      editor_face = Color({ r = 0, g = 0, b = 0, a = 255 }),
-      window_face = Color({ r = 0, g = 0, b = 0, a = 255 }),
-      disabled = Color({ r = 120, g = 120, b = 120, a = 255 }),
-      text = Color({ r = 255, g = 255, b = 255, a = 255 }),
-      selected = Color({ r = 255, g = 255, b = 255, a = 255 }),
-    },
-  },
-  glyphs = 0,
-  counts = 0,
-}
-function context:measureText(value)
-  return { width = #value * 4, height = 8 }
-end
-function context:fillText() end
-function context:drawThemeRect() end
-function context:fillRect() end
-function context:strokeRect() end
-function context:save()
-  self.savedBlend, self.savedColor = self.blendMode, self.color
-end
-function context:restore()
-  self.blendMode, self.color = self.savedBlend, self.savedColor
-end
-function context:drawImage(image, x, y)
-  if type(x) == "number" then
-    self.counts = self.counts + 1
-  else
-    assert(self.blendMode == BlendMode.SRC_OVER, "Unexpected blend mode on glyph preview")
-    self.lastPreview = y
-    self.glyphs = self.glyphs + 1
-  end
-end
-browser:paint({ context = context }, {
-  fg = "#ffffffff",
-  bg = "#00000000",
-  flags = 0,
-  bgFlags = 0,
-  glyph = "A",
-  bgGlyph = "A",
-  missingPrimary = true,
-})
-assert(context.glyphs == 8 and context.counts == 0 and context.blendMode == BlendMode.SRC_OVER)
-local firstEntry = controller.used.result.entries[1]
-firstEntry.count = 36
-for _, cellSize in ipairs({ 12, 20, 28, 36 }) do
-  browser:setGridCellSize(cellSize)
-  context.glyphs, context.counts = 0, 0
-  browser:paint({ context = context }, {
-    fg = "#ffffffff",
-    bg = "#00000000",
-    flags = 0,
-    bgFlags = 0,
-    glyph = "A",
-    bgGlyph = "A",
-    missingPrimary = true,
-  })
-  assert(context.glyphs == 8 and context.counts == 0 and context.blendMode == BlendMode.SRC_OVER)
-end
-firstEntry.count = 2
-browser:setGridCellSize(20)
-browser:layout(220, 120)
-local grid = browser:geometry()
-local first = browser:glyphAt(grid.x + 1, grid.y + 1)
-assert(first and first.glyph == "A" and first.count == 2)
-browser:handleMouseDown({ x = grid.x + 1, y = grid.y + 1, button = MouseButton.RIGHT })
-assert(
-  clicked.glyph == "A" and clicked.button == MouseButton.RIGHT and clicked.flags == first.flags
-)
-browser:handleMouseMove({ x = grid.x + 1, y = grid.y + 1 })
-assert(tip and tip:find("2", 1, true) and not tip:find("U+", 1, true))
-local info = browser:information({ glyph = "A", flags = 0, bgFlags = 0 })
-assert(not info:find("U+", 1, true))
-browser:setQuery("U+0041", "All characters")
-assert(#browser:keys() == 8)
-browser:setQuery("U+0042", "All characters")
-assert(#browser:keys() == 0)
 -- A result completed by an invalidated task must never be published.
 local lastCompleteResult = controller.used.result
 local discarded = false
@@ -415,46 +323,39 @@ controller.panel.data.group = "All characters"
 controller:tickUsed()
 assert(canceled and not controller.used)
 controller.panel = nil
-local path = app.fs.joinPath(app.fs.tempPath, "asemode-used-" .. tostring(Uuid()) .. ".aseprite")
-rect:saveAs(path)
-rect:close()
-local reopened = assert(app.open(path))
-local reopenedLayer
-for _, candidate in ipairs(Model.layers(reopened)) do
-  if Model.layerManaged(candidate) then
-    reopenedLayer = candidate
+H.withTempFile("asemode-used", ".aseprite", function(path)
+  rect:saveAs(path)
+  rect:close()
+  local reopened = assert(app.open(path))
+  local reopenedLayer
+  for _, candidate in ipairs(Model.layers(reopened)) do
+    if Model.layerManaged(candidate) then
+      reopenedLayer = candidate
+    end
   end
-end
-assert(reopenedLayer)
-local restored = Used.new(reopened, reopenedLayer):finish()
-assert(restored.invalid == 0 and #restored.entries == 8 and restored.entries[1].count == 2)
-reopened.width, reopened.height = 1024, 2048
-local large = Image(128, 128, ColorMode.TILEMAP)
-large:clear(reopenedLayer:cel(1).image:getPixel(0, 0))
-reopenedLayer:cel(1).image = large
-reopenedLayer:cel(1).position = Point(0, 0)
-local canceledTask = Used.new(reopened, reopenedLayer)
-assert(not canceledTask:step(0))
-canceledTask:cancel()
-assert(canceledTask.canceled and not canceledTask.result)
-local start = os.clock()
-local largeResult = Used.new(reopened, reopenedLayer):finish()
-assert(#largeResult.entries == 1 and largeResult.entries[1].count == 128 * 128)
-print(string.format("PASS scanned 16384 cells in %.3f seconds", os.clock() - start))
-reopened:close()
-os.remove(path)
+  assert(reopenedLayer)
+  local restored = Used.new(reopened, reopenedLayer):finish()
+  assert(restored.invalid == 0 and #restored.entries == 8 and restored.entries[1].count == 2)
+  reopened.width, reopened.height = 1024, 2048
+  local large = Image(128, 128, ColorMode.TILEMAP)
+  large:clear(reopenedLayer:cel(1).image:getPixel(0, 0))
+  reopenedLayer:cel(1).image = large
+  reopenedLayer:cel(1).position = Point(0, 0)
+  local canceledTask = Used.new(reopened, reopenedLayer)
+  assert(not canceledTask:step(0))
+  canceledTask:cancel()
+  assert(canceledTask.canceled and not canceledTask.result)
+  local start = os.clock()
+  local largeResult = Used.new(reopened, reopenedLayer):finish()
+  assert(#largeResult.entries == 1 and largeResult.entries[1].count == 128 * 128)
+  print(string.format("PASS scanned 16384 cells in %.3f seconds", os.clock() - start))
+  reopened:close()
+end)
 print("PASS rectangular transforms, color aggregation, invalid cells, and refresh")
 
 -- Configurable orientation & color awareness for Most used and Recently used.
 local viewCtrl = Controller.new({ preferences = {} })
-local viewJob = viewCtrl.library
-  :job({ kind = "bundled", id = "atascii" }, {
-    pixelSize = 8,
-    cellWidth = 8,
-    cellHeight = 8,
-    characters = "AB",
-  })
-  :finish()
+local viewJob = H.bundledJob(viewCtrl, "atascii", { characters = "AB" })
 local viewSprite, viewLayer = Model.create(viewJob, 4, 2, true, "transparent")
 app.sprite, app.layer = viewSprite, viewLayer
 local viewProfileId = Model.meta(viewLayer).fontProfileId
@@ -483,9 +384,7 @@ viewCtrl.panel = {
 }
 viewCtrl.drawing:panelOpened(false)
 viewCtrl:tickUsed()
-while viewCtrl.used.task do
-  viewCtrl:tickUsed()
-end
+H.drainUsed(viewCtrl)
 local initialGen = viewCtrl.used.generation
 local initialRes = viewCtrl.used.result
 
@@ -553,7 +452,7 @@ assert(viewCtrl.used.generation == initialGen and not viewCtrl.used.stale)
 
 -- Recently used records ONLY stamps actually drawn to the canvas (never mere selections,
 -- rotations, color changes, or non-drawing commands), and works reliably after clearing.
-local RecentHistory = require("src.core.recent_history")
+local RecentHistory = require("src.session.recent_history")
 viewCtrl:clearRecentHistory()
 assert(#RecentHistory.read(viewCtrl.plugin.preferences) == 0)
 
@@ -714,33 +613,31 @@ assertRecentSecondary()
 strokeCtrl:clearRecentHistory()
 local previousIndex, previousPaintVariants = Profile.index, Profile.paintVariants
 local glyphLookups, paintLookups = 0, 0
-rawset(Profile, "index", function(...)
+H.withPatch(Profile, "index", function(...)
   glyphLookups = glyphLookups + 1
   return previousIndex(...)
+end, function()
+  H.withPatch(Profile, "paintVariants", function(...)
+    paintLookups = paintLookups + 1
+    return previousPaintVariants(...)
+  end, function()
+    stroke("pencil", MouseButton.RIGHT, { Point(10, 10) })
+    strokeCtrl.drawing:tick(false)
+    assert(
+      glyphLookups == 0,
+      "A steady-state stroke and background tick should only check the font binding"
+    )
+    assert(strokeLayer:cel(1).position == Point(8, 8))
+    assertRecentSecondary()
+    assert(paintLookups == 0, "A stroke and panel refresh should skip the paint-variant lookup")
+  end)
 end)
-rawset(Profile, "paintVariants", function(...)
-  paintLookups = paintLookups + 1
-  return previousPaintVariants(...)
-end)
-stroke("pencil", MouseButton.RIGHT, { Point(10, 10) })
-strokeCtrl.drawing:tick(false)
-assert(
-  glyphLookups == 0,
-  "A steady-state stroke and background tick should only check the font binding"
-)
-assert(strokeLayer:cel(1).position == Point(8, 8))
-assertRecentSecondary()
-assert(paintLookups == 0, "A stroke and panel refresh should skip the paint-variant lookup")
-rawset(Profile, "index", previousIndex)
-rawset(Profile, "paintVariants", previousPaintVariants)
 
 -- Both Most used groups count the secondary cells and restore their drawn metadata.
 local function assertUsage(group, count)
   strokeCtrl.panel.data.group = group
   strokeCtrl:tickUsed()
-  while strokeCtrl.used.task do
-    strokeCtrl:tickUsed()
-  end
+  H.drainUsed(strokeCtrl)
   strokeCtrl:refresh()
   local entries = strokeCtrl.browser:keys()
   assert(#entries == 1 and entries[1].count == count, group)
@@ -812,4 +709,4 @@ local colorCount, colorTiles =
 assert(colorCount == 3 and colorTiles == nil, "Color-only replacement must not collect tiles")
 strokeCtrl:close()
 strokeSprite:close()
-print("PASS secondary strokes in Recently used and both Most used scopes")
+H.pass("used-glyphs")

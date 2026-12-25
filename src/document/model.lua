@@ -1,20 +1,15 @@
 local U = require("src.core.util")
 local Base = require("src.document.base")
 local Profile = require("src.document.profile")
-local M = { schemaVersion = 1 }
+local Migrate = require("src.document.migrate")
+local M = { schemaVersion = 2 }
 local pc = app.pixelColor
 M.meta, M.setMeta, M.managed, M.layerManaged, M.geometry =
   Base.meta, Base.setMeta, Base.managed, Base.layerManaged, Base.geometry
-
----Return the grid coordinates of a tilemap cel's origin.
----@param cel Cel Tilemap cel to locate.
----@param geometry table Grid geometry containing originX, originY, cellWidth, cellHeight.
----@return integer col Grid column index.
----@return integer row Grid row index.
-function M.celOrigin(cel, geometry)
-  return (cel.position.x - geometry.originX) // geometry.cellWidth,
-    (cel.position.y - geometry.originY) // geometry.cellHeight
-end
+M.celOrigin, M.coverage, M.layers, M.sharedPaintTileset =
+  Base.celOrigin, Base.coverage, Base.layers, Base.sharedPaintTileset
+M.celProfileId, M.layerProfiles, M.upgradeToV2 =
+  Base.celProfileId, Base.layerProfiles, Migrate.upgradeToV2
 
 ---Prepare an expanded tilemap image without mutating the document.
 ---@param sprite Sprite Document containing the layer.
@@ -54,7 +49,8 @@ end
 function M.checkUnmanagedTilemap(layer, message)
   local binding = M.meta(layer.tileset)
   U.check(
-    binding.schemaVersion ~= 1 or (binding.role ~= "paint" and binding.role ~= "masks"),
+    not Base.supportedSchema(binding.schemaVersion)
+      or (binding.role ~= "paint" and binding.role ~= "masks"),
     message
   )
 end
@@ -71,7 +67,7 @@ function M.eligible(sprite)
     return false
   end
   local schema = M.meta(sprite).schemaVersion
-  if schema ~= nil and schema ~= M.schemaVersion then
+  if schema ~= nil and not Base.supportedSchema(schema) then
     return false
   end
   if schema == nil then
@@ -127,9 +123,20 @@ function M.textLayer(sprite, layer)
   if not (M.supported(sprite) and M.layerManaged(layer) and layer.sprite == sprite) then
     return false
   end
-  local id = M.meta(layer).fontProfileId
+  local version = Base.schemaVersion(sprite)
+  local metadata = M.meta(layer)
+  if metadata.schemaVersion ~= version then
+    return false
+  end
+  local id = metadata.fontProfileId
   local ok, binding = pcall(Profile.binding, sprite, id)
-  return ok and binding.paint == layer.tileset
+  if not ok then
+    return false
+  end
+  if version == 2 then
+    return binding.paint == Base.sharedPaintTileset(sprite) and layer.tileset == binding.paint
+  end
+  return binding.paint == layer.tileset
 end
 
 ---Check whether a sprite contains any marked Asemode layers.
@@ -162,35 +169,6 @@ function M.ancestorsEditable(layer, sprite)
   return true
 end
 
--- Includes every cell with a nonempty intersection with the canvas.
----Calculate grid cells that intersect the sprite canvas.
----@param sprite Sprite Document whose canvas is measured.
----@param geometry table? Grid geometry; defaults to the document metadata.
----@return table coverage First row and column, dimensions, and partial-cell flag.
-function M.coverage(sprite, geometry)
-  local g = geometry or M.geometry(sprite)
-  local firstCol, firstRow = -g.originX // g.cellWidth, -g.originY // g.cellHeight
-  local lastCol = (sprite.width - 1 - g.originX) // g.cellWidth
-  local lastRow = (sprite.height - 1 - g.originY) // g.cellHeight
-  local columns, rows = lastCol - firstCol + 1, lastRow - firstRow + 1
-  U.check(
-    columns <= 4096 and rows <= 4096 and columns * rows <= 4 * 1024 * 1024,
-    "Visible Textmode grid exceeds the supported cell limits"
-  )
-  return {
-    firstCol = firstCol,
-    firstRow = firstRow,
-    columns = columns,
-    rows = rows,
-    partial = (
-      g.originX + firstCol * g.cellWidth ~= 0
-      or g.originY + firstRow * g.cellHeight ~= 0
-      or g.originX + (lastCol + 1) * g.cellWidth ~= sprite.width
-      or g.originY + (lastRow + 1) * g.cellHeight ~= sprite.height
-    ),
-  }
-end
-
 ---Initialize Asemode metadata or verify the existing cell size.
 ---@param sprite Sprite Destination document.
 ---@param width integer Cell width in pixels.
@@ -205,13 +183,23 @@ function M.initialize(sprite, width, height)
       g.cellWidth == width and g.cellHeight == height,
       "The document cell size changed; open Add Textmode Layer again"
     )
+    if Base.schemaVersion(sprite) == 1 then
+      Migrate.upgradeToV2(sprite)
+    else
+      local existing, duplicate = Base.sharedPaintTileset(sprite)
+      U.check(not duplicate, "Document has more than one shared paint tileset")
+      if not existing then
+        Base.createSharedPaint(sprite, g.cellWidth, g.cellHeight)
+      end
+    end
     return
   end
   local geometry = M.meta(sprite)
-  geometry.schemaVersion, geometry.cellWidth, geometry.cellHeight = 1, width, height
+  geometry.schemaVersion, geometry.cellWidth, geometry.cellHeight = 2, width, height
   geometry.originX, geometry.originY, geometry.background = 0, 0, "transparent"
   M.coverage(sprite, geometry)
   M.setMeta(sprite, geometry)
+  Base.createSharedPaint(sprite, width, height)
 end
 
 ---Normalize a color value or named preset into an RGBA hexadecimal string.
@@ -305,32 +293,16 @@ function M.resizeBackgrounds(backgrounds, width, height)
   end
 end
 
----List non-group layers recursively in document order.
----@param sprite Sprite Document to inspect.
----@return Layer[] layers Flattened layer list.
-function M.layers(sprite)
-  local result = {}
-  ---Recursively collect leaf layers from a layer list.
-  ---@param layers Layer[] List of layers or groups to traverse.
-  local function walk(layers)
-    for _, layer in ipairs(layers) do
-      if layer.isGroup then
-        walk(layer.layers)
-      else
-        result[#result + 1] = layer
-      end
-    end
-  end
-  walk(sprite.layers)
-  return result
-end
-
 ---Create a text tilemap layer for an installed font profile.
 ---@param sprite Sprite Destination document.
 ---@param id string Installed font profile identifier.
 ---@param name? string Layer name; defaults to the profile name.
 ---@return Layer layer Created layer.
 function M.addLayer(sprite, id, name)
+  if Base.schemaVersion(sprite) == 1 then
+    Migrate.upgradeToV2(sprite)
+  end
+  U.check(Base.schemaVersion(sprite) == 2, "Create or attach an Asemode layer first")
   local index = Profile.index(sprite, id)
   app.sprite = sprite
   local layer
@@ -350,7 +322,7 @@ function M.addLayer(sprite, id, name)
     local emptyTileset = layer.tileset
     layer.tileset = index.paint
     sprite:deleteTileset(emptyTileset)
-    M.setMeta(layer, { schemaVersion = 1, fontProfileId = id })
+    M.setMeta(layer, { schemaVersion = 2, fontProfileId = id })
   end)
   return layer
 end
@@ -465,14 +437,7 @@ function M.create(job, cols, rows, allowClipping, background)
   end
   local ok, result = pcall(function()
     app.transaction("Create Textmode Sprite", function()
-      M.setMeta(sprite, {
-        schemaVersion = 1,
-        cellWidth = w,
-        cellHeight = h,
-        originX = 0,
-        originY = 0,
-        background = background,
-      })
+      M.initialize(sprite, w, h)
       sprite.gridBounds = Rectangle(0, 0, w, h)
     end)
     local id = Profile.install(sprite, job, allowClipping)
@@ -507,15 +472,16 @@ end
 ---Validate a text layer and its ancestors for editing.
 ---@param sprite Sprite Managed document.
 ---@param layer Layer Candidate layer.
----@return string id Layer font profile identifier.
-function M.editable(sprite, layer)
+---@param frame? Cel|Frame|integer Target cel or frame; defaults to app.frame.
+---@return string id Effective cel font profile identifier.
+function M.editable(sprite, layer, frame)
   M.geometry(sprite)
   U.check(M.layerManaged(layer), "Select an Asemode tilemap layer")
   U.check(
     M.ancestorsEditable(layer, sprite),
     "Unlock and show the text layer and its parent groups"
   )
-  return M.meta(layer).fontProfileId
+  return M.celProfileId(sprite, layer, frame)
 end
 
 return M
