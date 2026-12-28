@@ -58,7 +58,7 @@
 	},
 	"private": true,
 	"devDependencies": {
-		"@johnnymorganz/stylua-bin": "2.6.0",
+		"@johnnymorganz/stylua-bin": "2.7.0",
 		"@semantic-release/commit-analyzer": "^14.0.0",
 		"@semantic-release/exec": "^7.1.0",
 		"@semantic-release/git": "^11.0.1",
